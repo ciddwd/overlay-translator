@@ -1,6 +1,8 @@
 package com.gameocr.app.ui
 
+import com.gameocr.app.data.APP_LANGUAGE_OPTIONS
 import com.gameocr.app.data.Settings
+import com.gameocr.app.data.normalizeAppLanguageTag
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -12,6 +14,11 @@ class SettingsScreenLoadPolicyTest {
         listOf(
             Case("en-default", "en-default", 0),
             Case("zh-default", "en-default", 1),
+            Case("ru-default", "en-default", 1),
+            Case("es-default", "en-default", 1),
+            Case("zh-Hant-default", "en-default", 1),
+            Case("ar-default", "en-default", 1),
+            Case("ru-default edited", "ru-default edited", 0),
             Case("custom prompt", "custom prompt", 0),
             Case("", "", 0),
         ).forEach { case ->
@@ -22,7 +29,7 @@ class SettingsScreenLoadPolicyTest {
                 read = { reads++; storage },
                 update = { transform -> writes++; storage = transform(storage) },
                 currentDefault = "en-default",
-                knownDefaults = { listOf("en-default", "zh-default") },
+                knownDefaults = { listOf("en-default", "zh-default", "ar-default", "ru-default", "es-default", "zh-Hant-default") },
             )
             assertEquals(case.prompt, 1, reads)
             assertEquals(case.prompt, case.writes, writes)
@@ -30,6 +37,23 @@ class SettingsScreenLoadPolicyTest {
             assertEquals(0.4f, loaded.floatingButtonAlpha, 0f)
             assertEquals(storage, loaded)
         }
+    }
+
+    @Test fun appLocaleVariantsMatchSupportedOptions_tableDriven() {
+        val cases = mapOf(
+            "zh-TW" to "zh-Hant", "zh-HK" to "zh-Hant", "zh-MO" to "zh-Hant",
+            "zh-Hant-TW" to "zh-Hant", "zh-Hant-CN" to "zh-Hant",
+            "zh-Hans-TW" to "zh-CN", "zh" to "zh-CN",
+            "es-MX" to "es", "ru-RU" to "ru", "en-US" to "en", "ar-EG" to "ar",
+            "" to "", "fr-FR" to "",
+        )
+        for ((input, expected) in cases) {
+            assertEquals(input, expected, normalizeAppLanguageTag(input))
+        }
+        assertEquals(
+            setOf("zh-CN", "zh-Hant", "en", "ar", "ru", "es"),
+            APP_LANGUAGE_OPTIONS.map { it.tag }.filter(String::isNotEmpty).toSet(),
+        )
     }
 
     @Test fun concurrentPromptEditIsNotOverwritten_tableDriven() = runBlocking {

@@ -714,7 +714,10 @@ Write the subject in either English or Chinese — **don't mix in one line**. Ke
 
 | Language | Current coverage | Contributor | Source |
 | --- | --- | --- | --- |
-| Arabic (العربية) | **80.6% (1,985 / 2,463)** | [Maxaseel](https://github.com/Maxaseel) | [Issue #31](https://github.com/ciddwd/overlay-translator/issues/31) |
+| Arabic (العربية) | **80.5% (1,985 / 2,467)** | [Maxaseel](https://github.com/Maxaseel) | [Issue #31](https://github.com/ciddwd/overlay-translator/issues/31) |
+| Russian (Русский) | **99.9% (2,465 / 2,467)** | [Jim-jimjim](https://github.com/Jim-jimjim) | [PR #41](https://github.com/ciddwd/overlay-translator/pull/41) |
+| Spanish (Español) | **99.9% (2,464 / 2,467)** | [AzuelZero](https://github.com/AzuelZero) | [PR #44](https://github.com/ciddwd/overlay-translator/pull/44) |
+| Traditional Chinese (繁體中文) | **99.9% (2,464 / 2,467)** | [monarchsofchaos004-gif](https://github.com/monarchsofchaos004-gif) | [PR #46](https://github.com/ciddwd/overlay-translator/pull/46) |
 
 ### Contributors
 

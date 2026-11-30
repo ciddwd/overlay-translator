@@ -73,6 +73,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.HelpOutline
+import com.gameocr.app.data.APP_LANGUAGE_OPTIONS
 import java.util.Locale
 import kotlin.math.roundToInt
 import androidx.compose.foundation.text.KeyboardOptions
@@ -10602,19 +10603,6 @@ internal fun SecretTextField(
  * 增加新语言时只需在 [APP_LANGUAGE_OPTIONS] 追加一行 + `values-xxx/strings.xml` 提供翻译
  * + `xml/locales_config.xml` 声明，无需改 UI 代码。
  */
-private data class AppLanguageOption(
-    val tag: String,
-    @androidx.annotation.StringRes val labelRes: Int
-)
-
-private val APP_LANGUAGE_OPTIONS: List<AppLanguageOption> = listOf(
-    AppLanguageOption("", R.string.settings_app_lang_follow_system),
-    AppLanguageOption("zh-CN", R.string.settings_app_lang_zh),
-    AppLanguageOption("en", R.string.settings_app_lang_en),
-    AppLanguageOption("ar", R.string.settings_app_lang_ar),
-    // 未来扩展：zh-TW（繁中）/ mn（蒙）/ ug（维）等只需在此追加
-)
-
 /**
  * 应用专属语言切换。基于 [androidx.appcompat.app.AppCompatDelegate] 的 Per-App Languages，
  * 由系统持久化（LocaleManager），无需我们写本地存储；Android 13+ 切换后 framework 自动
@@ -10625,22 +10613,8 @@ private val APP_LANGUAGE_OPTIONS: List<AppLanguageOption> = listOf(
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun AppLanguageSelector() {
-    // 归一化系统返回的 BCP-47（"zh-Hans-CN" / "zh" / "en-US" 等）到 options 里精确 tag。
-    fun normalize(raw: String): String {
-        if (raw.isEmpty()) return ""
-        val exact = APP_LANGUAGE_OPTIONS.firstOrNull {
-            it.tag.isNotEmpty() && raw.equals(it.tag, ignoreCase = true)
-        }
-        if (exact != null) return exact.tag
-        val primary = raw.substringBefore('-').lowercase()
-        return APP_LANGUAGE_OPTIONS
-            .firstOrNull { it.tag.startsWith(primary, ignoreCase = true) && it.tag.isNotEmpty() }
-            ?.tag
-            ?: ""
-    }
-
     val context = LocalContext.current
-    val initial = remember { normalize(com.gameocr.app.data.AppLocalePrefs.read(context)) }
+    val initial = remember { com.gameocr.app.data.normalizeAppLanguageTag(com.gameocr.app.data.AppLocalePrefs.read(context)) }
     var tag by remember { mutableStateOf(initial) }
     var expanded by remember { mutableStateOf(false) }
 

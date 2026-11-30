@@ -182,7 +182,7 @@ class SettingsViewModel @Inject constructor(
             update = repo::update,
             currentDefault = activityContext.getString(R.string.default_prompt),
             knownDefaults = {
-                listOf("zh-CN", "en").map { tag ->
+                com.gameocr.app.data.APP_LANGUAGE_OPTIONS.map { it.tag }.filter(String::isNotEmpty).map { tag ->
                     val cfg = android.content.res.Configuration(activityContext.resources.configuration)
                         .apply { setLocale(java.util.Locale.forLanguageTag(tag)) }
                     activityContext.createConfigurationContext(cfg).getString(R.string.default_prompt)

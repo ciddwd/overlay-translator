@@ -714,7 +714,10 @@ i18n: 翻译相关
 
 | 语言 | 当前覆盖率 | 贡献者 | 来源 |
 | --- | --- | --- | --- |
-| 阿拉伯语（العربية） | **80.6%（1,985 / 2,463）** | [Maxaseel](https://github.com/Maxaseel) | [Issue #31](https://github.com/ciddwd/overlay-translator/issues/31) |
+| 阿拉伯语（العربية） | **80.5%（1,985 / 2,467）** | [Maxaseel](https://github.com/Maxaseel) | [Issue #31](https://github.com/ciddwd/overlay-translator/issues/31) |
+| 俄语（Русский） | **99.9%（2,465 / 2,467）** | [Jim-jimjim](https://github.com/Jim-jimjim) | [PR #41](https://github.com/ciddwd/overlay-translator/pull/41) |
+| 西班牙语（Español） | **99.9%（2,464 / 2,467）** | [AzuelZero](https://github.com/AzuelZero) | [PR #44](https://github.com/ciddwd/overlay-translator/pull/44) |
+| 繁体中文（繁體中文） | **99.9%（2,464 / 2,467）** | [monarchsofchaos004-gif](https://github.com/monarchsofchaos004-gif) | [PR #46](https://github.com/ciddwd/overlay-translator/pull/46) |
 
 ### 贡献者
 

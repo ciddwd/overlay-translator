@@ -380,6 +380,7 @@
     <string name="settings_app_lang_follow_system">跟随系统</string>
     <string name="settings_app_lang_zh">简体中文</string>
     <string name="settings_app_lang_en">English</string>
+    <string name="settings_model_picker_count">%1$d 个模型</string>
     <string name="settings_app_lang_hint">切换后立即生效；同样可在系统"设置 → 应用 → 语言"中调整。</string>
     <string name="settings_baidu_image_limit_hint">图片限制：最长边 ≤ 4096px / 最短边 ≥ 15px、宽高比 1:4 ~ 4:1、base64 后 &lt; 4MB。开启 2× 上采样后图片会放大一倍，截屏区域过窄或过大时容易触发 216202 错误。</string>
     <string name="settings_section_theme_mode">主题模式</string>
