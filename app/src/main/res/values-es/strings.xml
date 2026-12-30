@@ -44,7 +44,6 @@
     <string name="region_info_full">Actual: pantalla completa</string>
     <string name="region_info_set">Región: %1$d × %2$d @ (%3$d, %4$d)</string>
 
-    <string name="main_logs">Registros</string>
     <string name="main_settings">Ajustes</string>
     <string name="main_action_grant_overlay_first">Concede primero la superposición</string>
     <string name="main_action_stop">Detener servicio de captura</string>
@@ -59,7 +58,6 @@
     <string name="quick_settings_tile_title">Icono de ajustes rápidos</string>
     <string name="quick_settings_tile_description">Inicia o detiene la captura de pantalla desde los ajustes rápidos.</string>
     <string name="quick_settings_tile_add">Añadir a los ajustes rápidos</string>
-    <string name="settings_btn_a11y_enabled">Servicio de accesibilidad activado ✓</string>
     <string name="main_btn_pick_region">Elegir región</string>
     <string name="main_btn_clear_region">Quitar región (usar pantalla completa)</string>
     <string name="main_clear_region_dialog_title">¿Quitar la región de captura?</string>
@@ -509,10 +507,6 @@
     <!-- TTS output -->
     <string name="settings_tts_enable">Activar salida TTS</string>
     <string name="settings_tts_enable_hint">Muestra botones de altavoz tras el texto de origen y el traducido en la traducción por selección de palabras. La lectura solo empieza al pulsar un botón de altavoz.</string>
-    <string name="settings_tts_provider_label">Proveedor de TTS</string>
-    <string name="settings_tts_group_on_device">En el dispositivo (motor del sistema, sin coste de API)</string>
-    <string name="settings_tts_group_local">Local (servicio HTTP de PC/LAN)</string>
-    <string name="settings_tts_group_online">En línea (API del proveedor, puede tener coste)</string>
     <string name="settings_tts_provider_system">Integrado del sistema</string>
     <string name="settings_tts_provider_generic_http">HTTP genérico</string>
     <string name="settings_tts_provider_volc">Volcengine</string>
@@ -768,7 +762,6 @@
     <string name="settings_preprocess_binarize">Binarización Otsu (fondo complejo)</string>
     <string name="settings_overlay_style_adaptive">Adaptar a la pantalla</string>
     <string name="settings_overlay_style_adaptive_desc">Para bloques anclados al texto de origen: adapta colores, fondo y tamaño de texto. Con PaddleOCR o Manga OCR, las burbujas de manga verificadas usan además borrado consciente de la forma y disposición; ante fallo, se recurre a la visualización rectangular existente.</string>
-    <string name="settings_overlay_adaptive_layout_locked">Al activarlo, la colocación se fija para superponerse sin desplazamientos, con ajuste de línea activado y evitación de colisiones desactivada. Al desactivarlo, se restaura la disposición guardada.</string>
     <string name="settings_overlay_theme_label">Tema de la superposición</string>
     <string name="settings_theme_classic_dark">Oscuro clásico</string>
     <string name="settings_theme_amber_gold">Ámbar dorado</string>
@@ -831,12 +824,8 @@
     <string name="settings_overlay_preview_sample">Hola, mundo.\nHoy hace un tiempo estupendo.</string>
     <string name="settings_render_mode_label">Modo de visualización</string>
     <string name="settings_render_blocks_chip">Pegado al texto</string>
-    <string name="settings_translation_block_interaction_label">Copia en bloques de traducción</string>
     <string name="settings_translation_block_interaction_copy_button">Pulsación larga para seleccionar</string>
-    <string name="settings_translation_block_interaction_open_panel">Pulsar para seleccionar</string>
     <string name="settings_translation_block_interaction_vertical_help">Los bloques de traducción verticales no admiten la selección directa de texto por pulsación larga. Para copiar texto vertical, usa Pulsar para seleccionar y cópialo desde el panel de texto seleccionable.</string>
-    <string name="settings_translation_block_interaction_copy_button_hint">Mantén pulsado un bloque de traducción para mostrar los controles de selección del sistema y copiar cualquier fragmento. Pulsar sigue cerrando la capa de traducción.</string>
-    <string name="settings_translation_block_interaction_open_panel_hint">Pulsa un bloque de traducción para abrir un panel donde puedes seleccionar parte del texto o copiar el origen o la traducción completos.</string>
     <string name="settings_render_banner_chip">Banner inferior</string>
     <string name="settings_render_floating_window_chip">Ventana flotante</string>
     <string name="settings_floating_window_content_label">Contenido de la ventana flotante</string>
@@ -857,9 +846,6 @@
     <string name="settings_placement_above_chip">Encima</string>
     <string name="settings_offset_x_format">Desplazamiento horizontal (X): %1$d px</string>
     <string name="settings_offset_y_format">Desplazamiento vertical (Y): %1$d px</string>
-    <string name="settings_allow_wrap">Permitir ajuste de línea (desactivado = forzar una sola línea)</string>
-    <string name="settings_avoid_collision">Evitar tapar otro texto (detección de colisiones en 4 direcciones)</string>
-    <string name="settings_avoid_collision_hint">Con la detección de colisiones: la superposición no invade el siguiente cuadro de texto a la derecha; las líneas ajustadas reducen su altura para caber en el cuadro de abajo.</string>
     <string name="settings_merge_adjacent">Fusionar cuadros adyacentes de la misma fila (evita solapamientos fragmentados)</string>
     <string name="settings_merge_adjacent_hint">En cómics y subtítulos, el OCR suele partir una frase en cuadros pequeños adyacentes (\"WHEN SHE | SOBERS UP. | THANK\"), lo que provoca solapamientos entre superposiciones. Al activarlo, se fusionan en un solo cuadro antes de traducir, eliminando el solapamiento de raíz.</string>
     <string name="settings_merge_strength_label">Intensidad de fusión</string>
@@ -912,8 +898,6 @@
     <string name="performance_overlay_memory">Memoria: %1$s</string>
     <string name="performance_overlay_cpu">CPU: %1$s</string>
     <string name="performance_overlay_cpu_cores_value">%1$s núcleos</string>
-    <string name="settings_batch_cumulative_completion_time_label">Tiempo acumulado de finalización del lote</string>
-    <string name="settings_batch_cumulative_completion_time_hint">Activado, los registros de traducción muestran el tiempo transcurrido desde el inicio del lote completo hasta cada elemento terminado. Desactivado, muestran la duración del elemento individual o del grupo nativo.</string>
     <string name="settings_ocr_screenshot_saving_label">Guardar capturas del OCR</string>
     <string name="settings_ocr_screenshot_saving_hint">Guarda las capturas usadas por el OCR y las adjunta a los registros en tiempo de ejecución. Manga OCR guarda además los cuadriláteros del OCR, una máscara de borrado de texto y una máscara del interior de las burbujas para validar el prototipo. Limitado a 8 capturas y 4 conjuntos de máscaras de manga por proceso de la app.</string>
     <string name="settings_hide_ocr_no_text_hint_label">Ocultar avisos del OCR sin texto válido</string>
@@ -1076,7 +1060,6 @@
     <string name="settings_manga_ocr_imported_format">Se importaron %1$d archivos → %2$s</string>
 
     <!-- Logs page -->
-    <string name="log_title">Registros</string>
     <string name="log_copy">Copiar al portapapeles</string>
     <string name="log_share">Compartir registros</string>
     <string name="log_clear">Borrar registros</string>
@@ -1086,7 +1069,6 @@
     <string name="log_filter_capture">Captura</string>
     <string name="log_empty_no_logs">Aún no hay registros: aparecerán aquí cuando el servicio de captura se ejecute.</string>
     <string name="log_empty_no_match">Ningún registro coincide con el filtro actual</string>
-    <string name="log_load_more_format">Mostrando %1$d/%2$d. Cargar registros anteriores</string>
     <string name="log_all_loaded_format">Los %1$d registros están cargados</string>
     <string name="log_category_capture">Captura</string>
     <string name="log_category_speech">Voz</string>
@@ -1552,7 +1534,6 @@
     <string name="input_translation_cancelled">Traducción de entrada cancelada</string>
     <string name="input_translation_accessibility_required">Activa antes Screen Translator en los ajustes de Accesibilidad del sistema</string>
     <string name="input_translation_no_focused_input">Toca antes el campo de entrada que quieres traducir</string>
-    <string name="input_translation_wechat_unsupported">WeChat no admite por ahora la traducción de entrada.</string>
     <string name="input_translation_password_rejected">Nunca se leen los campos de contraseña</string>
     <string name="input_translation_not_editable">Este campo de entrada no se puede leer ni sustituir</string>
     <string name="input_translation_empty_input">El campo de entrada actual está vacío</string>
@@ -1689,7 +1670,6 @@
     <string name="settings_translation_preset_missing_models_format">Falta(n) modelo(s) necesario(s): %1$s. Descárgalos o impórtalos antes de aplicar este preajuste.</string>
     <string name="settings_translation_preset_local_llm_unsupported">LLM en el dispositivo no compatible con este dispositivo</string>
     <string name="settings_translation_preset_android_unsupported_title">Versión de Android no compatible</string>
-    <string name="settings_translation_preset_android_unsupported_message">Este preajuste incluye un modelo local que requiere Android 13 o posterior.\nDispositivo actual: Android %1$s\n\nConsidera usar otro motor de traducción u OCR disponible.</string>
     <string name="settings_translation_preset_android_unsupported_confirm">Entendido</string>
     <string name="settings_translation_preset_missing_llm_format">%1$s</string>
     <string name="settings_translation_preset_missing_paddle_format">PP-OCR %1$s</string>
@@ -1729,7 +1709,6 @@
     <string name="settings_bundle_import_confirm_message">Esto importa %1$d preset(s); presets reemplazados por nombre: %2$s. Archivos de fuente: %3$d. Elementos de terminología: %4$d. Campos de ajuste incompatibles que se omitirán: %5$d. Este dispositivo conserva %6$d campos protegidos de credenciales, conexiones privadas, entorno de ejecución y geometría.</string>
     <string name="settings_bundle_imported_format">Ajustes importados: %1$d preset(s), %3$d fuente(s) y %4$d elemento(s) de terminología; se reemplazaron %2$d preset(s) y se omitieron %5$d campo(s) de ajuste incompatibles.</string>
     <string name="preset_quick_title">Cambiar de preset</string>
-    <string name="preset_quick_summary_format">OCR: %1$s\nTraductor: %2$s\nIdiomas: %3$s → %4$s\nTTS: %5$s</string>
     <string name="preset_quick_applied_format">Preset aplicado: %1$s</string>
     <string name="language_quick_title">Origen → Destino</string>
     <string name="language_quick_updated_format">Idioma: %1$s → %2$s</string>
@@ -1835,7 +1814,6 @@
     <string name="settings_openai_system_suffix">Sufijo del prompt de sistema</string>
     <string name="settings_openai_system_suffix_hint">Se añade después del prompt principal. Déjalo en blanco si el servidor exige su prompt de sistema exacto.</string>
     <string name="settings_thinking_parameter_format">Formato del parámetro de razonamiento</string>
-    <string name="settings_thinking_parameter_format_hint">Cambia solo los campos de razonamiento, no la dirección de la API ni el protocolo de petición. Auto solo reconoce endpoints oficiales; los servicios compatibles desconocidos no reciben campos de razonamiento.</string>
     <string name="settings_thinking_format_auto">Detección automática</string>
     <string name="settings_thinking_format_openai_chat">OpenAI Chat Completions</string>
     <string name="settings_thinking_format_openai_responses">Campos de OpenAI Responses</string>
@@ -2063,7 +2041,6 @@
     <string name="onboarding_method_offline">Traducción sin conexión</string>
     <string name="onboarding_method_offline_desc">Descarga los paquetes de idioma seleccionados y funciona en este dispositivo. No requiere clave de API.</string>
     <string name="onboarding_method_offline_manga_desc">Recomendado para manga de japonés → chino simplificado: reconocimiento con Manga OCR + traducción en el dispositivo con Sakura. Los componentes necesarios se descargan automáticamente.</string>
-    <string name="onboarding_method_offline_manga_multilingual_desc">Recomendado para este idioma: OCR del idioma de origen + traducción en el dispositivo con Hy-MT2.</string>
     <string name="onboarding_method_offline_mlkit_fallback_desc">Este dispositivo no puede ejecutar el LLM local, así que la traducción sin conexión usará ML Kit. El reconocimiento de manga sigue usando el OCR recomendado.</string>
     <string name="onboarding_method_cloud">LLM en la nube</string>
     <string name="onboarding_method_cloud_desc">Solo esta opción admite la traducción por selección de palabras. Elige un proveedor e introduce su URL, clave de API y nombre de modelo.</string>
@@ -2156,14 +2133,12 @@
     <string name="onboarding_tts_online_desc">Usa la API del proveedor. Añade sus credenciales y opciones de voz en Ajustes de TTS después de la instalación.</string>
 
     <string name="onboarding_summary_title">Listo para traducir</string>
-    <string name="onboarding_summary_body">Revisa la configuración base de abajo. Al guardar solo cambian los ajustes de traducción y visualización relacionados.</string>
     <string name="onboarding_summary_languages">Idiomas</string>
     <string name="onboarding_summary_usage">Uso principal</string>
     <string name="onboarding_summary_display">Visualización</string>
     <string name="onboarding_summary_translation">Traductor</string>
     <string name="onboarding_summary_tts">TTS</string>
     <string name="onboarding_summary_manga_offline">Manga OCR + Sakura</string>
-    <string name="onboarding_summary_manga_multilingual_offline">OCR del idioma de origen + Hy-MT2</string>
     <string name="onboarding_summary_mlkit_offline">OCR recomendado + traducción sin conexión de ML Kit</string>
     <string name="onboarding_summary_manga_defaults">Las recomendaciones de manga están activadas: estilo de imagen adaptativo y traducción separada para cada región de texto detectada.</string>
     <string name="settings_translation_mode">Modo de traducción</string>
@@ -2331,7 +2306,6 @@
     <string name="model_init_auto_hint">Déjalo en blanco para la selección automática.</string>
     <string name="model_memory_idle_hint">0 desactiva la descarga automática.</string>
     <string name="model_init_gpu_layers_hint">-1 usa todas las capas.</string>
-    <string name="model_init_experimental_hint">La aceleración por GPU y las cachés cuantizadas pueden no funcionar con el dispositivo o modelo actual.</string>
     <string name="gallery_import_title">Nueva tarea</string>
     <string name="gallery_import_subtitle">¿Dónde están las imágenes?</string>
     <string name="gallery_import_pick">Elegir imágenes</string>
@@ -2340,13 +2314,9 @@
     <string name="gallery_import_album_sub">Traduce un álbum completo. Pide acceso a las fotos una sola vez.</string>
     <string name="gallery_import_album_sub_denied">Necesita acceso a las fotos, que está desactivado</string>
     <string name="gallery_import_folder">Elegir carpeta</string>
-    <string name="gallery_import_folder_sub">Cualquier carpeta, como un capítulo de manga. Ordenadas por nombre de archivo.</string>
     <string name="gallery_import_reading">Leyendo la carpeta…</string>
     <string name="gallery_import_reading_sub">Buscando imágenes y ordenando por nombre de archivo</string>
     <string name="gallery_import_folder_empty">No hay imágenes en esta carpeta.</string>
-    <string name="gallery_access_title">Permite el acceso a las fotos para listar álbumes</string>
-    <string name="gallery_access_message">Android solo comparte álbumes completos con apps que pueden leer tus fotos. Screen Translator las lee únicamente para crear esta tarea.</string>
-    <string name="gallery_access_alt">¿Prefieres no hacerlo? Elegir imágenes y Elegir carpeta funcionan sin este permiso.</string>
     <string name="gallery_access_continue">Continuar</string>
     <string name="gallery_access_not_now">Ahora no</string>
     <string name="gallery_access_denied">El acceso a las fotos está desactivado. Elegir imágenes y Elegir carpeta siguen funcionando.</string>
@@ -2446,9 +2416,7 @@
     <string name="a11y_speech_pause">Pausar reconocimiento de voz</string>
     <string name="a11y_speech_resume">Reanudar reconocimiento de voz</string>
     <string name="asr_permission_explanation">Se necesita el permiso de grabación de audio para capturar el audio de la reproducción de vídeo. Esta función no usa el micrófono.</string>
-    <string name="asr_error_audio_denied">No se concedió el permiso de grabación de audio. No se puede reconocer el audio de la reproducción.</string>
     <string name="asr_error_projection_canceled">No se autorizó la captura de audio del sistema. El reconocimiento no se ha iniciado.</string>
-    <string name="asr_error_capture_stopped">La captura de audio del sistema se ha detenido.</string>
     <string name="asr_notice_no_audio">No se detecta audio de reproducción. Comprueba que el vídeo se esté reproduciendo y que el reproductor permita la captura de audio.</string>
     <string name="asr_error_model_unavailable">Descarga o importa antes un modelo de reconocimiento.</string>
     <string name="asr_error_cloud_not_configured">Introduce antes la clave de API del reconocimiento en la nube.</string>

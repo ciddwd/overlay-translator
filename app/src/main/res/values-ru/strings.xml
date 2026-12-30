@@ -44,7 +44,6 @@
     <string name="region_info_full">Сейчас: весь экран</string>
     <string name="region_info_set">Область: %1$d × %2$d, координаты (%3$d, %4$d)</string>
 
-    <string name="main_logs">Журналы</string>
     <string name="main_settings">Настройки</string>
     <string name="main_action_grant_overlay_first">Сначала разрешите отображение поверх приложений</string>
     <string name="main_action_stop">Остановить захват экрана</string>
@@ -59,7 +58,6 @@
     <string name="quick_settings_tile_title">Плитка быстрых настроек</string>
     <string name="quick_settings_tile_description">Запуск и остановка захвата экрана из панели быстрых настроек.</string>
     <string name="quick_settings_tile_add">Добавить в быстрые настройки</string>
-    <string name="settings_btn_a11y_enabled">Служба специальных возможностей включена ✓</string>
     <string name="main_btn_pick_region">Выбрать область</string>
     <string name="main_btn_clear_region">Сбросить область (весь экран)</string>
     <string name="main_clear_region_dialog_title">Сбросить область захвата?</string>
@@ -509,10 +507,6 @@
     <!-- TTS output -->
     <string name="settings_tts_enable">Включить озвучивание</string>
     <string name="settings_tts_enable_hint">Добавляет кнопки динамика рядом с оригиналом и переводом в карточке перевода выделенного текста. Озвучивание начинается только при нажатии на динамик.</string>
-    <string name="settings_tts_provider_label">Сервис озвучивания</string>
-    <string name="settings_tts_group_on_device">На устройстве (системный движок, без платы за API)</string>
-    <string name="settings_tts_group_local">Локальный (HTTP-сервис на ПК или в локальной сети)</string>
-    <string name="settings_tts_group_online">Онлайн (API провайдера, возможна плата)</string>
     <string name="settings_tts_provider_system">Встроенный системный</string>
     <string name="settings_tts_provider_generic_http">Универсальный HTTP</string>
     <string name="settings_tts_provider_volc">Volcengine</string>
@@ -768,7 +762,6 @@
     <string name="settings_preprocess_binarize">Бинаризация методом Оцу (сложный фон)</string>
     <string name="settings_overlay_style_adaptive">Подстроить под изображение</string>
     <string name="settings_overlay_style_adaptive_desc">Для перевода рядом с оригиналом: автоматически подбирает цвета, фон и размер текста. С PaddleOCR или Manga OCR в подтверждённых облачках манги также стирает оригинал и размещает перевод с учётом формы. При ошибке используется обычное прямоугольное отображение.</string>
-    <string name="settings_overlay_adaptive_layout_locked">При включении перевод размещается поверх оригинала без смещения, с переносом строк и без предотвращения перекрытий. При отключении восстанавливается сохранённое расположение.</string>
     <string name="settings_overlay_theme_label">Тема перевода</string>
     <string name="settings_theme_classic_dark">Классическая тёмная</string>
     <string name="settings_theme_amber_gold">Янтарная</string>
@@ -831,12 +824,8 @@
     <string name="settings_overlay_preview_sample">Привет, мир!\nСегодня прекрасная погода.</string>
     <string name="settings_render_mode_label">Режим отображения</string>
     <string name="settings_render_blocks_chip">Рядом с оригиналом</string>
-    <string name="settings_translation_block_interaction_label">Копирование блока перевода</string>
     <string name="settings_translation_block_interaction_copy_button">Выделение удержанием</string>
-    <string name="settings_translation_block_interaction_open_panel">Выделение нажатием</string>
     <string name="settings_translation_block_interaction_vertical_help">В вертикальных блоках перевода нельзя выделять текст удержанием. Выберите «Выделение нажатием» и копируйте текст из панели выделения.</string>
-    <string name="settings_translation_block_interaction_copy_button_hint">Удерживайте блок перевода, чтобы открыть системное выделение и скопировать любой фрагмент. Обычное нажатие по-прежнему скрывает перевод.</string>
-    <string name="settings_translation_block_interaction_open_panel_hint">Нажмите на блок перевода, чтобы открыть панель выделения фрагмента или копирования всего оригинала либо перевода.</string>
     <string name="settings_render_banner_chip">Панель внизу экрана</string>
     <string name="settings_render_floating_window_chip">Плавающее окно</string>
     <string name="settings_floating_window_content_label">Содержимое плавающего окна</string>
@@ -857,9 +846,6 @@
     <string name="settings_placement_above_chip">Сверху</string>
     <string name="settings_offset_x_format">Смещение по горизонтали (X): %1$d пкс</string>
     <string name="settings_offset_y_format">Смещение по вертикали (Y): %1$d пкс</string>
-    <string name="settings_allow_wrap">Перенос строк (выкл. — одна строка)</string>
-    <string name="settings_avoid_collision">Не перекрывать другой текст (проверка по четырём направлениям)</string>
-    <string name="settings_avoid_collision_hint">При проверке перекрытий перевод не заходит в соседний блок справа; высота перенесённых строк уменьшается, чтобы они не перекрывали блок снизу.</string>
     <string name="settings_merge_adjacent">Объединять соседние блоки в строке (против перекрытия фрагментов)</string>
     <string name="settings_merge_adjacent_hint">В комиксах и субтитрах распознавание часто разбивает предложение на соседние блоки («КОГДА ОНА | ОЧНЁТСЯ. | СПАСИБО»), и переводы перекрываются. Эта настройка объединяет блоки до перевода, устраняя причину перекрытия.</string>
     <string name="settings_merge_strength_label">Степень объединения</string>
@@ -912,8 +898,6 @@
     <string name="performance_overlay_memory">Память: %1$s</string>
     <string name="performance_overlay_cpu">Процессор: %1$s</string>
     <string name="performance_overlay_cpu_cores_value">Ядер: %1$s</string>
-    <string name="settings_batch_cumulative_completion_time_label">Общее время выполнения пакета</string>
-    <string name="settings_batch_cumulative_completion_time_hint">При включении журнал перевода показывает время от начала всего пакета до завершения каждого элемента. При отключении показывается длительность отдельного элемента или группы, обработанной вместе.</string>
     <string name="settings_ocr_screenshot_saving_label">Сохранять снимки для распознавания</string>
     <string name="settings_ocr_screenshot_saving_hint">Сохраняет снимки, используемые при распознавании, и прикрепляет их к журналу работы. Manga OCR также сохраняет четырёхугольники текста, маску его стирания и маску внутренней области облачка для проверки прототипа. Не более 8 снимков и 4 наборов масок за один запуск приложения.</string>
     <string name="settings_hide_ocr_no_text_hint_label">Скрывать сообщения об отсутствии текста</string>
@@ -1076,7 +1060,6 @@
     <string name="settings_manga_ocr_imported_format">Импортировано файлов: %1$d → %2$s</string>
 
     <!-- Logs page -->
-    <string name="log_title">Журналы</string>
     <string name="log_copy">Скопировать в буфер обмена</string>
     <string name="log_share">Поделиться журналами</string>
     <string name="log_clear">Очистить журналы</string>
@@ -1086,7 +1069,6 @@
     <string name="log_filter_capture">Захват</string>
     <string name="log_empty_no_logs">Записей пока нет. Они появятся после запуска службы захвата экрана.</string>
     <string name="log_empty_no_match">Нет записей для выбранного фильтра</string>
-    <string name="log_load_more_format">Показано %1$d/%2$d. Загрузить более ранние записи</string>
     <string name="log_all_loaded_format">Загружены все записи: %1$d</string>
     <string name="log_category_capture">Захват</string>
     <string name="log_category_speech">Речь</string>
@@ -1553,7 +1535,6 @@
     <string name="input_translation_cancelled">Перевод вводимого текста отменён</string>
     <string name="input_translation_accessibility_required">Сначала включите Экранный переводчик в системных специальных возможностях</string>
     <string name="input_translation_no_focused_input">Сначала нажмите на поле ввода, которое хотите перевести</string>
-    <string name="input_translation_wechat_unsupported">Перевод вводимого текста в WeChat пока не поддерживается.</string>
     <string name="input_translation_password_rejected">Поля паролей никогда не считываются</string>
     <string name="input_translation_not_editable">Текст этого поля нельзя прочитать и заменить</string>
     <string name="input_translation_empty_input">Текущее поле ввода пусто</string>
@@ -1690,7 +1671,6 @@
     <string name="settings_translation_preset_missing_models_format">Не хватает моделей: %1$s. Скачайте или импортируйте их перед применением предустановки.</string>
     <string name="settings_translation_preset_local_llm_unsupported">языковая модель на устройстве не поддерживается</string>
     <string name="settings_translation_preset_android_unsupported_title">Версия Android не поддерживается</string>
-    <string name="settings_translation_preset_android_unsupported_message">Эта предустановка включает локальную модель, требующую Android 13 или новее.\nНа устройстве: Android %1$s\n\nВыберите другой доступный движок перевода или распознавания.</string>
     <string name="settings_translation_preset_android_unsupported_confirm">Понятно</string>
     <string name="settings_translation_preset_missing_llm_format">%1$s</string>
     <string name="settings_translation_preset_missing_paddle_format">PP-OCR %1$s</string>
@@ -1730,7 +1710,6 @@
     <string name="settings_bundle_import_confirm_message">Будет импортировано предустановок: %1$d; замена по названию: %2$s. Файлов шрифтов: %3$d. Терминов: %4$d. Несовместимых параметров для пропуска: %5$d. На устройстве сохранятся защищённые параметры учётных данных, частных подключений, состояния работы и расположения элементов: %6$d.</string>
     <string name="settings_bundle_imported_format">Импортированы настройки, предустановки (%1$d), шрифты (%3$d) и термины (%4$d); заменено предустановок: %2$d, пропущено несовместимых параметров: %5$d.</string>
     <string name="preset_quick_title">Сменить предустановку</string>
-    <string name="preset_quick_summary_format">OCR: %1$s\nПеревод: %2$s\nЯзыки: %3$s → %4$s\nРечь: %5$s</string>
     <string name="preset_quick_applied_format">Предустановка применена: %1$s</string>
     <string name="language_quick_title">Исходный язык → Язык перевода</string>
     <string name="language_quick_updated_format">Языки: %1$s → %2$s</string>
@@ -1836,7 +1815,6 @@
     <string name="settings_openai_system_suffix">Дополнение к системному промпту</string>
     <string name="settings_openai_system_suffix_hint">Добавляется после основного промпта. Оставьте пустым, если сервер требует точный системный промпт.</string>
     <string name="settings_thinking_parameter_format">Формат параметров рассуждения</string>
-    <string name="settings_thinking_parameter_format_hint">Меняет только поля рассуждения, не адрес API и не протокол запросов. Автоопределение распознаёт только официальные адреса; неизвестным совместимым сервисам поля рассуждения не отправляются.</string>
     <string name="settings_thinking_format_auto">Автоопределение</string>
     <string name="settings_thinking_format_openai_chat">OpenAI Chat Completions</string>
     <string name="settings_thinking_format_openai_responses">Поля OpenAI Responses</string>
@@ -2064,7 +2042,6 @@
     <string name="onboarding_method_offline">Без интернета</string>
     <string name="onboarding_method_offline_desc">Скачивает выбранные языковые пакеты и переводит на устройстве. Ключ API не нужен.</string>
     <string name="onboarding_method_offline_manga_desc">Для манги с японского на упрощённый китайский рекомендуется Manga OCR и перевод на устройстве через Sakura. Необходимые компоненты скачиваются автоматически.</string>
-    <string name="onboarding_method_offline_manga_multilingual_desc">Для этого языка рекомендуется подходящий движок распознавания и перевод на устройстве через Hy-MT2.</string>
     <string name="onboarding_method_offline_mlkit_fallback_desc">Устройство не поддерживает локальную языковую модель, поэтому для перевода без интернета будет использован ML Kit. Для манги сохранится рекомендуемое распознавание.</string>
     <string name="onboarding_method_cloud">Облачная языковая модель</string>
     <string name="onboarding_method_cloud_desc">Только этот вариант поддерживает перевод выделенного текста. Выберите провайдера и укажите URL, ключ API и название модели.</string>
@@ -2157,14 +2134,12 @@
     <string name="onboarding_tts_online_desc">Использует API провайдера. После завершения добавьте учётные данные и параметры голоса в настройках озвучивания.</string>
 
     <string name="onboarding_summary_title">Всё готово к переводу</string>
-    <string name="onboarding_summary_body">Проверьте основные параметры ниже. При сохранении изменятся только связанные настройки перевода и отображения.</string>
     <string name="onboarding_summary_languages">Языки</string>
     <string name="onboarding_summary_usage">Основная задача</string>
     <string name="onboarding_summary_display">Отображение</string>
     <string name="onboarding_summary_translation">Переводчик</string>
     <string name="onboarding_summary_tts">Озвучивание</string>
     <string name="onboarding_summary_manga_offline">Manga OCR + Sakura</string>
-    <string name="onboarding_summary_manga_multilingual_offline">Распознавание исходного языка + Hy-MT2</string>
     <string name="onboarding_summary_mlkit_offline">Рекомендуемое распознавание + перевод ML Kit без интернета</string>
     <string name="onboarding_summary_manga_defaults">Рекомендации для манги включены: оформление под изображение и отдельный перевод каждой обнаруженной области текста.</string>
     <string name="settings_translation_mode">Режим перевода</string>
@@ -2332,7 +2307,6 @@
     <string name="model_init_auto_hint">Оставьте пустым для автоматического выбора.</string>
     <string name="model_memory_idle_hint">0 отключает автоматическую выгрузку.</string>
     <string name="model_init_gpu_layers_hint">-1 — все слои.</string>
-    <string name="model_init_experimental_hint">Ускорение на GPU и квантованные кэши могут не поддерживаться текущим устройством или моделью.</string>
     <string name="gallery_import_title">Новая задача</string>
     <string name="gallery_import_subtitle">Где находятся изображения?</string>
     <string name="gallery_import_pick">Выбрать изображения</string>
@@ -2341,13 +2315,9 @@
     <string name="gallery_import_album_sub">Перевести весь альбом. Один раз потребуется доступ к фото.</string>
     <string name="gallery_import_album_sub_denied">Нужен доступ к фото, сейчас он отключён</string>
     <string name="gallery_import_folder">Выбрать папку</string>
-    <string name="gallery_import_folder_sub">Любая папка, например глава манги. Сортировка по имени файла.</string>
     <string name="gallery_import_reading">Чтение папки…</string>
     <string name="gallery_import_reading_sub">Поиск изображений и сортировка по имени файла</string>
     <string name="gallery_import_folder_empty">В этой папке нет изображений.</string>
-    <string name="gallery_access_title">Разрешите доступ к фото для списка альбомов</string>
-    <string name="gallery_access_message">Android предоставляет доступ к целым альбомам только приложениям с разрешением на чтение фото. Экранный переводчик читает их только для создания этой задачи.</string>
-    <string name="gallery_access_alt">Можно обойтись без разрешения: используйте «Выбрать изображения» или «Выбрать папку».</string>
     <string name="gallery_access_continue">Продолжить</string>
     <string name="gallery_access_not_now">Не сейчас</string>
     <string name="gallery_access_denied">Доступ к фото отключён. Можно использовать «Выбрать изображения» или «Выбрать папку».</string>
@@ -2447,9 +2417,7 @@
     <string name="a11y_speech_pause">Приостановить распознавание речи</string>
     <string name="a11y_speech_resume">Продолжить распознавание речи</string>
     <string name="asr_permission_explanation">Для захвата звука воспроизводимого видео нужно разрешение на запись аудио. Микрофон не используется.</string>
-    <string name="asr_error_audio_denied">Разрешение на запись аудио не предоставлено. Распознавание воспроизводимого звука невозможно.</string>
     <string name="asr_error_projection_canceled">Не предоставлено разрешение на захват системного аудио. Распознавание не запущено.</string>
-    <string name="asr_error_capture_stopped">Захват системного аудио остановлен.</string>
     <string name="asr_notice_no_audio">Воспроизводимый звук не обнаружен. Убедитесь, что видео воспроизводится и проигрыватель разрешает захват аудио.</string>
     <string name="asr_error_model_unavailable">Сначала скачайте или импортируйте модель распознавания.</string>
     <string name="asr_error_cloud_not_configured">Сначала введите ключ API облачного распознавания.</string>

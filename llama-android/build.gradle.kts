@@ -62,6 +62,12 @@ abstract class PrepareLlamaBindingSources : DefaultTask() {
         val patched = cleanedError.prependIndent("                ")
         check(source.contains(original)) { "Upstream Error cleanup no longer matches the resource-release patch" }
         source = source.replace(original, patched)
+        // ART cannot suspend a FastNative thread for GC. Even background model loading
+        // can stall UI allocations for seconds. Use regular JNI throughout this binding.
+        source = source.lineSequence().filterNot {
+            it.trim() == "@FastNative" || it.trim() == "import dalvik.annotation.optimization.FastNative"
+        }.joinToString("\n")
+        check("FastNative" !in source) { "Unexpected FastNative usage in upstream llama binding" }
         binding.writeText(source)
     }
 }
@@ -165,6 +171,8 @@ android {
             // incoherent Qwen2 output. Keep DOTPROD + FP16 but exclude every competing
             // CPU variant so ggml's runtime scorer deterministically loads armv8.2_2.
             excludes += setOf(
+                // The OpenCL link stub must never shadow Android's vendor driver.
+                "**/libOpenCL.so",
                 "**/libggml-cpu-android_armv8.0_1.so",
                 "**/libggml-cpu-android_armv8.2_1.so",
                 "**/libggml-cpu-android_armv8.6_1.so",

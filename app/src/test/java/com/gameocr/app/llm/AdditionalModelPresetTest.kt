@@ -32,7 +32,7 @@ class AdditionalModelPresetTest {
     @Test
     fun approvedModelsHaveDistinctStableIdentitiesAndCorrectQuantization_tableDriven() {
         assertEquals(listOf("LFM2.5-1.2B-Instruct", "Gemma-4-E2B-it", "Gemma-4-E4B-it",
-            "Gemma-3-4B-it", "TranslateGemma-4B-it"),
+            "Gemma-3-4B-it", "TranslateGemma-4B-it", "Hy-MT3-1.8B (Q4_K_M)"),
             models.map { it.displayName })
         assertEquals(LlmModelKind.entries.size, LlmModelKind.entries.map { it.fileName }.distinct().size)
         for (kind in models) {
@@ -40,7 +40,7 @@ class AdditionalModelPresetTest {
             assertEquals(kind, LlmModelKind.fromBuiltInId(id))
             assertTrue(kind.name, kind.usesGgufTemplate)
             assertTrue(kind.name, kind.managedViaGeneric)
-            assertEquals(kind == LlmModelKind.TRANSLATEGEMMA_4B_Q4_K_M, kind.specialized)
+            assertEquals(kind in setOf(LlmModelKind.TRANSLATEGEMMA_4B_Q4_K_M, LlmModelKind.HY_MT3_1_8B_Q4_K_M), kind.specialized)
             assertEquals(if (kind.name.startsWith("GEMMA4")) "Q4_0" else "Q4_K_M", kind.quantization)
             assertTrue(kind.name, kind.downloadUrl.endsWith("/" + kind.fileName))
             assertTrue(kind.name, kind.approxSizeMb > 0)
@@ -56,7 +56,7 @@ class AdditionalModelPresetTest {
             val id = LocalModelCatalog.builtInId(kind)
             val base = Settings(sourceLang = "ko", targetLang = "en")
             val selected = modelManagementSelectionSettings(base, kind, id)
-            assertEquals(kind.name, TranslatorEngine.LOCAL_QWEN3, selected.translatorEngine)
+            assertEquals(kind.name, TranslatorEngine.LOCAL_GGUF, selected.translatorEngine)
             assertEquals(id, selected.localModelId)
             assertEquals(id, selectedLocalModelId(selected))
             assertEquals("ko" to "en", selected.sourceLang to selected.targetLang)
@@ -89,6 +89,7 @@ class AdditionalModelPresetTest {
         val expected = models.associateWith { kind -> when (kind) {
             LlmModelKind.GEMMA4_E2B_Q4_0, LlmModelKind.GEMMA4_E4B_Q4_0 -> LocalLlmSamplingConfig(1f, 0.95f, 64, 1f, 0f, 0f)
             LlmModelKind.TRANSLATEGEMMA_4B_Q4_K_M -> LocalLlmSamplingConfig(0f, 1f, 0, 1f, 0f, 0f)
+            LlmModelKind.HY_MT3_1_8B_Q4_K_M -> LocalLlmSamplingConfig(0.7f, 0.6f, 20, 1.05f, 0f, 0f)
             else -> neutral
         } }
         for ((kind, config) in expected) {

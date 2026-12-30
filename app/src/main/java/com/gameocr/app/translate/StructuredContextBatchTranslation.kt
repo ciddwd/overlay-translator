@@ -1,8 +1,16 @@
 package com.gameocr.app.translate
 
+import com.gameocr.app.ocr.OcrPerfTrace
+import com.gameocr.app.ocr.measure
+import kotlin.coroutines.coroutineContext
 import com.gameocr.app.data.RuntimeTranslationPromptContext
 import com.gameocr.app.data.OpenAiRequestOptions
 import com.gameocr.app.data.TranslationContextMode
+import kotlinx.serialization.DeserializationStrategy
+import kotlinx.serialization.descriptors.buildClassSerialDescriptor
+import kotlinx.serialization.encoding.CompositeDecoder
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.decodeStructure
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -31,6 +39,11 @@ internal data class StructuredBatchParseResult(
     val duplicateIds: Set<Int> = emptySet(),
     val unknownIds: Set<Int> = emptySet(),
     val structuredPayloadFound: Boolean,
+)
+
+internal fun OpenAiRequestOptions.withSourceEncoding(value: StructuredSourceEncoding) = copy(
+    encodeUserTextBase64 = value == StructuredSourceEncoding.BASE64_UTF8,
+    encodeUserTextUnicode = value == StructuredSourceEncoding.UNICODE_ESCAPES,
 )
 
 internal enum class StructuredSourceEncoding {
@@ -251,16 +264,7 @@ internal object StructuredBatchResponseParser {
                 unknownIds += id
                 return@forEach
             }
-            val value = obj.entries
-                .takeIf { obj.size == 2 }
-                ?.singleOrNull { (name, _) -> name != "id" }
-                ?.value as? JsonPrimitive
-            val translation = value
-                ?.takeIf(JsonPrimitive::isString)
-                ?.contentOrNull
-                ?.trim()
-                ?.takeIf(String::isNotBlank)
-            occurrences.getOrPut(id) { mutableListOf() } += translation
+            occurrences.getOrPut(id) { mutableListOf() } += obj.itemTranslation()
         }
         val duplicateIds = occurrences.filterValues { it.size > 1 }.keys
         val translations = linkedMapOf<Int, String>()
@@ -273,15 +277,53 @@ internal object StructuredBatchResponseParser {
         return EvaluatedCandidate(translations, duplicateIds, unknownIds)
     }
 
-    private fun JsonObject.numericId(): Int? {
+    /** The single translation value of one result item; shared with [StructuredBatchStreamPreview]. */
+    internal fun JsonObject.itemTranslation(): String? {
+        val value = entries
+            .takeIf { size == 2 }
+            ?.singleOrNull { (name, _) -> name != "id" }
+            ?.value as? JsonPrimitive
+        return value
+            ?.takeIf(JsonPrimitive::isString)
+            ?.contentOrNull
+            ?.trim()
+            ?.takeIf(String::isNotBlank)
+    }
+
+    internal fun JsonObject.numericId(): Int? {
         val primitive = this["id"] as? JsonPrimitive ?: return null
         return primitive.intOrNull ?: primitive.contentOrNull?.toIntOrNull()
     }
 
     internal fun candidateObjects(raw: String, json: Json): List<JsonObject> =
         jsonCandidates(raw).mapNotNull { candidate ->
-            runCatching { json.parseToJsonElement(candidate) as? JsonObject }.getOrNull()
+            runCatching {
+                val root = json.parseToJsonElement(candidate) as? JsonObject
+                    ?: return@runCatching null
+                if (root.keys != setOf("translations")) return@runCatching root
+                // JsonObject keeps only the last repeated key. Preserve every result array
+                // before the existing completeness and duplicate-ID checks run.
+                JsonObject(mapOf("translations" to json.decodeFromString(TranslationArrays, candidate)))
+            }.getOrNull()
         }
+
+    private object TranslationArrays : DeserializationStrategy<JsonArray> {
+        override val descriptor = buildClassSerialDescriptor("StructuredTranslationArrays") {
+            element("translations", JsonArray.serializer().descriptor)
+        }
+
+        override fun deserialize(decoder: Decoder): JsonArray = decoder.decodeStructure(descriptor) {
+            val items = mutableListOf<JsonElement>()
+            while (true) {
+                when (val index = decodeElementIndex(descriptor)) {
+                    CompositeDecoder.DECODE_DONE -> break
+                    0 -> items.addAll(decodeSerializableElement(descriptor, index, JsonArray.serializer()))
+                    else -> error("Unexpected translation array field: $index")
+                }
+            }
+            JsonArray(items)
+        }
+    }
 
     private fun jsonCandidates(raw: String): List<String> {
         if (raw.isBlank()) return emptyList()
@@ -341,6 +383,63 @@ internal object StructuredBatchResponseParser {
     )
 }
 
+/**
+ * Previews result items of a structured batch reply while it is still streaming.
+ *
+ * An item is previewed once its whole JSON object has arrived and it passes the same per-item
+ * rules as [StructuredBatchResponseParser] (requested numeric id, one non-blank string value).
+ * Previews are display-only: the complete reply is still validated as a whole afterwards, and
+ * that result replaces every preview, including when the batch turns out to be invalid.
+ */
+internal class StructuredBatchStreamPreview(
+    private val expectedIds: Set<Int>,
+    private val json: Json,
+    private val onItem: (index: Int, translation: String) -> Unit,
+) {
+    private val buffer = StringBuilder()
+    private val objectStarts = ArrayList<Int>()
+    private val seenIds = HashSet<Int>()
+    private var scanned = 0
+    private var inString = false
+    private var escaped = false
+
+    fun append(chunk: String) {
+        buffer.append(chunk)
+        while (scanned < buffer.length) {
+            val ch = buffer[scanned]
+            if (inString) {
+                when {
+                    escaped -> escaped = false
+                    ch == '\\' -> escaped = true
+                    ch == '"' -> inString = false
+                }
+            } else {
+                when (ch) {
+                    '"' -> inString = true
+                    '{' -> objectStarts += scanned
+                    '}' -> if (objectStarts.isNotEmpty()) {
+                        val start = objectStarts.removeAt(objectStarts.lastIndex)
+                        // The outermost object is the reply itself; items are nested inside it.
+                        if (objectStarts.isNotEmpty()) preview(buffer.substring(start, scanned + 1))
+                    }
+                }
+            }
+            scanned++
+        }
+    }
+
+    private fun preview(candidate: String) {
+        val item = runCatching { json.parseToJsonElement(candidate) as? JsonObject }.getOrNull() ?: return
+        with(StructuredBatchResponseParser) {
+            val id = item.numericId() ?: return
+            // A repeated id is left to the final check, which rejects duplicates.
+            if (id !in expectedIds || !seenIds.add(id)) return
+            val translation = item.itemTranslation() ?: return
+            onItem(id - 1, translation)
+        }
+    }
+}
+
 internal object StructuredBatchTranslationRunner {
     private const val DEFAULT_MAX_REQUESTS = 8
     private const val DEFAULT_MAX_SPLIT_DEPTH = 3
@@ -394,6 +493,7 @@ internal object StructuredBatchTranslationRunner {
         }
 
         private suspend fun process(task: RetryTask, queue: ArrayDeque<RetryTask>) {
+            val perf = coroutineContext[OcrPerfTrace]
             val attemptIndexes = task.activeIndexes.filter { results[it] == null }
             if (attemptIndexes.isEmpty() || requestCount >= maxRequests) return
             requestCount += 1
@@ -419,19 +519,23 @@ internal object StructuredBatchTranslationRunner {
                 }
                 throw error
             }
-            val parsed = StructuredBatchResponseParser.parse(raw, attemptIndexes, json)
-            onParsed(attempt, parsed)
+            val parsed = perf.measure("translation.structured.request[$requestCount].parse") {
+                StructuredBatchResponseParser.parse(raw, attemptIndexes, json)
+            }
+            perf.measure("translation.structured.request[$requestCount].parsedCallback") { onParsed(attempt, parsed) }
             parsed.translationsByIndex.forEach { (index, translation) ->
                 if (results[index] != null) return@forEach
                 results[index] = translation
-                onUpdate(
-                    BatchTranslationUpdate(
-                        index = index,
-                        text = translation,
-                        elapsedMs = ((System.nanoTime() - startedAtNs) / 1_000_000L)
-                            .coerceAtLeast(0L),
+                perf.measure("translation.structured[$index].dispatch") {
+                    onUpdate(
+                        BatchTranslationUpdate(
+                            index = index,
+                            text = translation,
+                            elapsedMs = ((System.nanoTime() - startedAtNs) / 1_000_000L)
+                                .coerceAtLeast(0L),
+                        )
                     )
-                )
+                }
             }
 
             val unresolved = parsed.unresolvedIndexes.filter { results[it] == null }

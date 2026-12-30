@@ -263,6 +263,7 @@ fun MainScreen(
     // 一键设置：悬浮窗 → 截屏方式（Shizuku → 无障碍 → 系统截屏）→ 启动；离开去系统设置后在 ON_RESUME 继续。
     var captureSetup by remember { mutableStateOf(CaptureSetupUiState()) }
     var captureSetupActive by rememberSaveable { mutableStateOf(false) }
+    var captureSetupShizukuAttempted by rememberSaveable { mutableStateOf(false) }
     var captureSetupAwaiting by rememberSaveable { mutableStateOf<String?>(null) }
     var captureSetupResumeTick by remember { mutableIntStateOf(0) }
     var showSharePrompt by rememberSaveable { mutableStateOf(false) }
@@ -448,7 +449,7 @@ fun MainScreen(
             confirmButton = {
                 TextButton(onClick = {
                     showClearRegionDialog = false
-                    launchSettingsWrite {
+                    scope.launch {
                         viewModel.clearRegion()
                         region = null
                     }
@@ -476,6 +477,7 @@ fun MainScreen(
             locked = serviceRunning,
             onSelect = { mode ->
                 CaptureStartPreference.select(mode)
+                captureSetupShizukuAttempted = false
                 showCaptureMethodSheet = false
             },
             onDismiss = { showCaptureMethodSheet = false },
@@ -535,7 +537,12 @@ fun MainScreen(
                 val mayUseShizuku = preferredForSetup == null ||
                     preferredForSetup == StartMode.ROOT || preferredForSetup == StartMode.SHIZUKU
                 val shizukuReady = !rootGranted && mayUseShizuku &&
-                    isShizukuUsableForCapture(shizukuAvail) && viewModel.requestShizukuCapture()
+                    isShizukuUsableForCapture(shizukuAvail) && run {
+                        // Returning from overlay Settings must not reopen a dismissed Shizuku dialog.
+                        val allowPermissionRequest = !captureSetupShizukuAttempted
+                        captureSetupShizukuAttempted = true
+                        viewModel.requestShizukuCapture(allowPermissionRequest)
+                    }
                 // Detect first; disabled Accessibility falls through without prompting.
                 val result = captureSetupMethodResult(
                     preferred = CaptureStartPreference.mode.value,
@@ -601,6 +608,7 @@ fun MainScreen(
     LaunchedEffect(initialCaptureSetupPending) {
         if (!initialCaptureSetupPending) {
             captureSetupActive = false
+            captureSetupShizukuAttempted = false
             captureSetupAwaiting = null
             captureSetup = CaptureSetupUiState()
         }
@@ -858,9 +866,13 @@ fun MainScreen(
                         onOpenHelp = { showHelpConfirmDialog = true },
                     )
                 },
-                galleryPage = { pageModifier ->
+                galleryPage = { pageModifier, onNaturalHeightChanged ->
                     // 图库翻译：与截屏卡同样的卡头；任务以带进度环的一行展示，“任务列表”放在卡头右侧。
-                    HomeSectionCard(modifier = pageModifier, fillContentHeight = true) {
+                    HomeSectionCard(
+                        modifier = pageModifier,
+                        fillContentHeight = true,
+                        onNaturalHeightChanged = onNaturalHeightChanged,
+                    ) {
                         HomeCardHeader(
                             title = stringResource(R.string.gallery_main_title),
                             subtitle = stringResource(R.string.gallery_main_empty),
@@ -908,6 +920,7 @@ fun MainScreen(
 
             // 预设：独立卡片，位于截屏/图库翻转卡下方；横向 3D 轮播停稳 600ms 后自动应用。
             PresetCarouselCard(
+                currentAsr = com.gameocr.app.data.AsrPresetSettings.fromSettings(appSettings ?: AppSettings()),
                 modifier = Modifier.padding(horizontal = MainScreenHorizontalPadding),
                 presets = presets,
                 activePresetId = presetPlans?.currentPresetId.orEmpty(),
@@ -1376,7 +1389,7 @@ private fun CaptureGalleryCarousel(
     showDiscoveryHint: Boolean,
     onCarouselSeen: () -> Unit,
     capturePage: @Composable (Modifier, (Int) -> Unit) -> Unit,
-    galleryPage: @Composable (Modifier) -> Unit,
+    galleryPage: @Composable (Modifier, (Int) -> Unit) -> Unit,
 ) {
     val initialPage = remember { captureGalleryCarouselInitialPage(initialPageIndex) }
     val pagerState = rememberPagerState(initialPage = initialPage) { Int.MAX_VALUE }
@@ -1384,6 +1397,7 @@ private fun CaptureGalleryCarousel(
     val currentOnCarouselSeen by rememberUpdatedState(onCarouselSeen)
     val density = LocalDensity.current
     var captureHeightPx by remember { mutableIntStateOf(0) }
+    var galleryHeightPx by remember { mutableIntStateOf(0) }
     var discoveryHintPlayed by rememberSaveable { mutableStateOf(false) }
     var discoveryGuideVisible by remember { mutableStateOf(false) }
     var discoveryScrollObserved by remember(pagerState) { mutableStateOf(false) }
@@ -1438,6 +1452,7 @@ private fun CaptureGalleryCarousel(
     }
     val commonHeightPx = captureGalleryCarouselCommonHeightPx(
         captureHeightPx = captureHeightPx,
+        galleryHeightPx = galleryHeightPx,
     )
     val commonHeight = commonHeightPx?.let { with(density) { it.toDp() } }
     val indicatorPage = captureGalleryCarouselPageIndex(pagerState.currentPage)
@@ -1477,6 +1492,7 @@ private fun CaptureGalleryCarousel(
                     )
                     GALLERY_CAROUSEL_PAGE -> galleryPage(
                         if (commonHeightPx != null) Modifier.fillMaxHeight() else Modifier,
+                        { height -> if (height > 0) galleryHeightPx = height },
                     )
                 }
                 if (discoveryGuideVisible && page == pagerState.currentPage) {
@@ -1541,7 +1557,8 @@ internal fun captureGalleryCarouselRotation(pageOffset: Float): Float =
 
 internal fun captureGalleryCarouselCommonHeightPx(
     captureHeightPx: Int,
-): Int? = captureHeightPx.takeIf { it > 0 }
+    galleryHeightPx: Int,
+): Int? = maxOf(captureHeightPx, galleryHeightPx).takeIf { it > 0 }
 
 internal fun shouldRunHorizontalDiscoveryHint(
     hintEnabled: Boolean,
@@ -1876,6 +1893,7 @@ internal fun mainGalleryTaskPresetLabel(
 
 @Composable
 internal fun PresetCarouselCard(
+    currentAsr: com.gameocr.app.data.AsrPresetSettings,
     presets: List<TranslationPreset>,
     activePresetId: String,
     modelIssuesByPreset: Map<String, List<TranslationPresetModelIssue>>?,
@@ -1897,7 +1915,7 @@ internal fun PresetCarouselCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(
-            modifier = Modifier.padding(top = 16.dp, bottom = 12.dp),
+            modifier = Modifier.padding(vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             HomeCardHeader(
@@ -1926,6 +1944,7 @@ internal fun PresetCarouselCard(
                 }
             } else {
                 PresetCarousel(
+                    currentAsr = currentAsr,
                     presets = presets,
                     activePresetId = activePresetId,
                     modelIssuesByPreset = modelIssuesByPreset,
@@ -1941,6 +1960,7 @@ internal fun PresetCarouselCard(
 
 @Composable
 internal fun PresetCarousel(
+    currentAsr: com.gameocr.app.data.AsrPresetSettings,
     presets: List<TranslationPreset>,
     activePresetId: String,
     modelIssuesByPreset: Map<String, List<TranslationPresetModelIssue>>?,
@@ -2060,14 +2080,10 @@ internal fun PresetCarousel(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(140.dp),
-    ) {
+    Box(Modifier.fillMaxWidth()) {
         HorizontalPager(
             state = pagerState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 46.dp),
             pageSpacing = 12.dp,
             verticalAlignment = Alignment.CenterVertically,
@@ -2091,7 +2107,6 @@ internal fun PresetCarousel(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(132.dp)
                     .presetAutoApplyFlowBorder(
                         visible = waitingForAutoApply,
                         progress = autoApplyProgress.value,
@@ -2126,7 +2141,7 @@ internal fun PresetCarousel(
             ) {
                 Column(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     horizontalAlignment = Alignment.Start,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -2160,7 +2175,7 @@ internal fun PresetCarousel(
                             )
                         }
                     }
-                    mainPresetDetailLines(translationPresetSummary(preset)).forEach { detail ->
+                    mainPresetDetailLines(translationPresetSummary(preset, currentAsr)).forEach { detail ->
                         val (label, value) = presetDetailLabelValue(detail)
                         Row {
                             if (label != null) {
@@ -2217,16 +2232,17 @@ internal fun presetCarouselPlans(
     unsavedPresetName: String,
     credentialMatchedPresetIds: Set<String>? = null,
 ): PresetCarouselPlans {
-    val savedPresets = TranslationPresetCatalog.all(settings.translationPresets)
+    val savedPresets = TranslationPresetCatalog.all(settings)
         .filterNot { it.id == TranslationPresetCatalog.UNSAVED_DRAFT_ID }
     val settingsHash = TranslationPresetCatalog.hashForSettings(settings)
+    val legacySettingsHash = TranslationPresetCatalog.hashForSettings(settings, includeAsr = false)
     val matchingPreset = savedPresets.firstOrNull {
         it.id == settings.activeTranslationPresetId &&
             (credentialMatchedPresetIds == null || it.id in credentialMatchedPresetIds) &&
-            TranslationPresetCatalog.matchesHash(it, settingsHash)
+            TranslationPresetCatalog.matchesHash(it, settingsHash, legacySettingsHash)
     } ?: savedPresets.firstOrNull {
         (credentialMatchedPresetIds == null || it.id in credentialMatchedPresetIds) &&
-        TranslationPresetCatalog.matchesHash(it, settingsHash)
+        TranslationPresetCatalog.matchesHash(it, settingsHash, legacySettingsHash)
     }
     if (matchingPreset != null) {
         return PresetCarouselPlans(
@@ -2292,7 +2308,7 @@ private fun PresetStateChip(text: String, container: Color, content: Color) {
     )
 }
 
-private const val MAIN_PRESET_DETAIL_COUNT = 4
+private const val MAIN_PRESET_DETAIL_COUNT = 5
 private const val PRESET_AUTO_APPLY_SETTLE_DELAY_MS = 600L
 
 internal data class PresetFlowSegment(
@@ -2513,7 +2529,8 @@ class MainViewModel @Inject constructor(
     fun refreshRoot() = rootShell.refreshInstalled()
     /** May show the root manager's prompt once; a refusal is remembered for the session. */
     suspend fun requestRoot(): Boolean = rootShell.ensureGranted()
-    suspend fun requestShizukuCapture(): Boolean = shizukuManager.ensureReady()
+    suspend fun requestShizukuCapture(allowPermissionRequest: Boolean): Boolean =
+        shizukuManager.ensureReady(allowPermissionRequest)
     /** Grants the overlay through root; false when root is missing, refused, or the grant did not stick. */
     suspend fun grantOverlayViaRoot(): Boolean {
         if (!rootUsableForAuto(rootShell.access.value) || !rootShell.ensureGranted()) return false
@@ -2555,7 +2572,7 @@ class MainViewModel @Inject constructor(
         presets.associate { preset -> preset.id to modelIssuesFor(preset) }
     }
     suspend fun applyTranslationPreset(id: String): Boolean {
-        val preset = TranslationPresetCatalog.find(repo.get().translationPresets, id)
+        val preset = TranslationPresetCatalog.find(repo.get(), id)
             ?: return false
         val canApply = withContext(Dispatchers.IO) {
             translationPresetCanApply(modelIssuesFor(preset))
@@ -2569,7 +2586,7 @@ class MainViewModel @Inject constructor(
         presetToSave: TranslationPreset,
         targetId: String,
     ): Boolean {
-        val target = TranslationPresetCatalog.find(repo.get().translationPresets, targetId)
+        val target = TranslationPresetCatalog.find(repo.get(), targetId)
             ?: return false
         val canApply = withContext(Dispatchers.IO) {
             translationPresetCanApply(modelIssuesFor(target))

@@ -14,7 +14,7 @@ class MlKitJapaneseColumnShadowWiringTest {
 
         data class Case(val name: String, val marker: String)
         listOf(
-            Case("shadow path is guarded by debug build", "if (BuildConfig.DEBUG)"),
+            Case("shadow path is guarded by debug build", "if (BuildConfig.DEV_BUILD)"),
             Case("symbol geometry is collected during first pass", "japaneseGlyphCollector = glyphs"),
             Case("geometry conflict policy gates extra recognition", "if (!columnPlan.shouldRunShadowRecognition) return"),
             Case("every detected region receives an upright attempt", "regions.forEachIndexed"),

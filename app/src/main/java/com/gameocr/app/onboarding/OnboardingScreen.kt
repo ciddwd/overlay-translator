@@ -4,7 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +24,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -31,6 +37,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.ViewInAr
@@ -62,6 +70,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
@@ -70,16 +79,28 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.gameocr.app.R
 import com.gameocr.app.ui.CatalystAlertDialog
+import com.gameocr.app.ui.PresetNameDialog
+import com.gameocr.app.data.AsrAudioSource
+import com.gameocr.app.data.AsrCloudProvider
 import com.gameocr.app.data.Languages
+import com.gameocr.app.data.Settings
+import com.gameocr.app.asr.AsrModelId
+import com.gameocr.app.asr.SpeechStartPolicy
+import com.gameocr.app.ui.AsrModelUiPolicy
+import com.gameocr.app.ui.CloudEngineSection
 import com.gameocr.app.ui.LanguagePicker
 import com.gameocr.app.ui.SettingsOptionDropdown
 import com.gameocr.app.ui.rememberModelDownloadNotificationPermissionGate
@@ -125,6 +146,14 @@ private sealed interface MangaOfflineDownloadState {
     ) : MangaOfflineDownloadState
 }
 
+private sealed interface SpeechModelDownloadState {
+    data object Checking : SpeechModelDownloadState
+    data object Missing : SpeechModelDownloadState
+    data class Downloading(val progress: WorkInfo? = null) : SpeechModelDownloadState
+    data object Ready : SpeechModelDownloadState
+    data object Failed : SpeechModelDownloadState
+}
+
 private sealed interface RecommendedModelsDownloadState {
     data object Checking : RecommendedModelsDownloadState
     data class Ready(val readiness: RecommendedModelsReadiness) : RecommendedModelsDownloadState
@@ -155,6 +184,9 @@ fun OnboardingScreen(
     var cloudMangaOcrReady by rememberSaveable { mutableStateOf(false) }
     var navigating by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
+    var existingNames by remember { mutableStateOf<List<String>?>(null) }
+    var saveFailed by remember { mutableStateOf(false) }
+    var testing by remember { mutableStateOf(false) }
     var showSkipConfirmation by rememberSaveable { mutableStateOf(false) }
     var checkedDownloadState by remember { mutableStateOf<MlKitDownloadState>(MlKitDownloadState.Checking) }
     var mangaDownloadState by remember {
@@ -205,6 +237,50 @@ fun OnboardingScreen(
     val steps = OnboardingPolicy.stepsFor(currentDraft, localLlmSupported, cloudMangaOcrReady)
     if (stepIndex > steps.lastIndex) stepIndex = steps.lastIndex
     val currentStep = steps[stepIndex]
+    val speechModel = OnboardingPolicy.recommendedSpeechModel(currentDraft.sourceLang)
+    var speechModelDownloadState by remember(speechModel) {
+        mutableStateOf<SpeechModelDownloadState>(SpeechModelDownloadState.Checking)
+    }
+
+    LaunchedEffect(currentStep, speechModel) {
+        if (currentStep == OnboardingStep.SPEECH_CONFIG &&
+            currentDraft.speechChoice == OnboardingSpeechChoice.ON_DEVICE &&
+            speechModelDownloadState !is SpeechModelDownloadState.Downloading
+        ) {
+            speechModelDownloadState = if (viewModel.isSpeechModelInstalled(speechModel)) {
+                SpeechModelDownloadState.Ready
+            } else {
+                SpeechModelDownloadState.Missing
+            }
+        }
+    }
+
+    fun requestSpeechModelDownload() {
+        continueModelDownloadAfterNotificationPermission {
+            if (speechModelDownloadState == SpeechModelDownloadState.Missing ||
+                speechModelDownloadState == SpeechModelDownloadState.Failed
+            ) {
+                speechModelDownloadState = SpeechModelDownloadState.Downloading()
+                scope.launch {
+                    try {
+                        viewModel.downloadSpeechModel(speechModel) { info ->
+                            speechModelDownloadState = SpeechModelDownloadState.Downloading(info)
+                        }
+                        speechModelDownloadState = if (viewModel.isSpeechModelInstalled(speechModel)) {
+                            SpeechModelDownloadState.Ready
+                        } else {
+                            SpeechModelDownloadState.Failed
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        Timber.w(error, "Speech model download failed")
+                        speechModelDownloadState = SpeechModelDownloadState.Failed
+                    }
+                }
+            }
+        }
+    }
 
     LaunchedEffect(currentStep, currentDraft.sourceLang, currentDraft.targetLang) {
         if (currentStep != OnboardingStep.OFFLINE_LANGUAGE_DOWNLOAD ||
@@ -357,15 +433,81 @@ fun OnboardingScreen(
         if (stepIndex > 0) moveStep(forward = false)
     }
 
+    val initialName = stringResource(R.string.setup_initial_preset)
+    val builtInName = stringResource(R.string.settings_translation_preset_builtin_manga)
+    fun finishSetup(name: String?) {
+        if (saving) return
+        existingNames = null
+        saving = true
+        scope.launch {
+            try {
+                viewModel.save(currentDraft, name, initialName, builtInName)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SetupNameRequired) {
+                existingNames = e.existing
+                saving = false
+                return@launch
+            } catch (e: Exception) {
+                saving = false
+                saveFailed = true
+                return@launch
+            }
+            onFinished()
+        }
+    }
+    existingNames?.let { names ->
+        PresetNameDialog(names, onDismiss = { existingNames = null }, onConfirm = ::finishSetup)
+    }
+    if (saveFailed) CatalystAlertDialog(
+        onDismissRequest = { saveFailed = false },
+        text = { Text(stringResource(R.string.setup_save_failed)) },
+        confirmButton = { TextButton(onClick = { saveFailed = false }) { Text(stringResource(android.R.string.ok)) } },
+    )
+    var suggestTest by rememberSaveable { mutableStateOf(false) }
+    var offeredTest by rememberSaveable { mutableStateOf(false) }
+    if (currentStep == OnboardingStep.SUMMARY &&
+        OnboardingPolicy.offersPerformanceTest(currentDraft, localLlmSupported)
+    ) {
+        LaunchedEffect(currentDraft) {
+            if (!offeredTest && viewModel.shouldSuggestBenchmark(currentDraft)) {
+                offeredTest = true
+                suggestTest = true
+            }
+        }
+        if (suggestTest) {
+            val skipTest = {
+                viewModel.skipBenchmark()
+                suggestTest = false
+            }
+            CatalystAlertDialog(
+                onDismissRequest = skipTest,
+                title = { Text(stringResource(R.string.setup_performance_test)) },
+                text = { Text(stringResource(R.string.setup_performance_suggestion)) },
+                confirmButton = {
+                    TextButton(onClick = { suggestTest = false; testing = true }) {
+                        Text(stringResource(R.string.setup_performance_test))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = skipTest) { Text(stringResource(R.string.onboarding_skip)) }
+                },
+            )
+        }
+        if (testing) SetupBenchmarkDialog(currentDraft, viewModel) { testing = false }
+    }
+
     fun continueSetup() {
         if (saving || navigating) return
+        if (!canContinue(
+                currentStep, currentDraft, downloadState, recommendedModelsDownloadState,
+                speechModelDownloadState, localLlmSupported,
+            )
+        ) {
+            return
+        }
         if (currentStep == OnboardingStep.SUMMARY) {
-            saving = true
-            scope.launch {
-                runCatching { viewModel.save(currentDraft) }
-                    .onSuccess { onFinished() }
-                    .onFailure { saving = false }
-            }
+            finishSetup(null)
         } else {
             moveStep(forward = true)
         }
@@ -443,10 +585,13 @@ fun OnboardingScreen(
                         downloadState = downloadState,
                         mangaDownloadState = mangaDownloadState,
                         recommendedModelsDownloadState = recommendedModelsDownloadState,
+                        speechModelDownloadState = speechModelDownloadState,
+                        onDownloadSpeechModel = ::requestSpeechModelDownload,
                         localLlmSupported = localLlmSupported,
                         saving = saving || navigating,
                         onDraftChange = { draft = it },
                         onTestCloudConnection = viewModel::testCloudConnection,
+                        onFetchAsrModels = viewModel::fetchAsrModels,
                         onDownload = ::startMlKitDownload,
                         onStopMlKitDownload = ::stopWaitingForMlKitDownload,
                         onDownloadRecommendedModels = ::requestRecommendedModelsDownload,
@@ -464,10 +609,13 @@ fun OnboardingScreen(
                         downloadState = downloadState,
                         mangaDownloadState = mangaDownloadState,
                         recommendedModelsDownloadState = recommendedModelsDownloadState,
+                        speechModelDownloadState = speechModelDownloadState,
+                        onDownloadSpeechModel = ::requestSpeechModelDownload,
                         localLlmSupported = localLlmSupported,
                         saving = saving || navigating,
                         onDraftChange = { draft = it },
                         onTestCloudConnection = viewModel::testCloudConnection,
+                        onFetchAsrModels = viewModel::fetchAsrModels,
                         onDownload = ::startMlKitDownload,
                         onStopMlKitDownload = ::stopWaitingForMlKitDownload,
                         onDownloadRecommendedModels = ::requestRecommendedModelsDownload,
@@ -600,14 +748,17 @@ private fun OnboardingPageSurface(
     downloadState: MlKitDownloadState,
     mangaDownloadState: MangaOfflineDownloadState,
     recommendedModelsDownloadState: RecommendedModelsDownloadState,
+    speechModelDownloadState: SpeechModelDownloadState,
     localLlmSupported: Boolean,
     saving: Boolean,
     onDraftChange: (OnboardingDraft) -> Unit,
     onTestCloudConnection: suspend (OnboardingDraft) -> TestResult,
+    onFetchAsrModels: suspend (Settings) -> TestResult,
     onDownload: () -> Unit,
     onStopMlKitDownload: () -> Unit,
     onDownloadRecommendedModels: () -> Unit,
     onDownloadMangaModels: () -> Unit,
+    onDownloadSpeechModel: () -> Unit,
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -696,6 +847,15 @@ private fun OnboardingPageSurface(
                             onTestCloudConnection,
                         )
                         OnboardingStep.TTS -> TtsPage(draft, onDraftChange)
+                        OnboardingStep.SPEECH_RECOGNITION -> SpeechRecognitionPage(draft, onDraftChange)
+                        OnboardingStep.SPEECH_CONFIG -> SpeechConfigPage(
+                            draft = draft,
+                            downloadState = speechModelDownloadState,
+                            onDownload = onDownloadSpeechModel,
+                            onDraftChange = onDraftChange,
+                            onFetchAsrModels = onFetchAsrModels,
+                        )
+                        OnboardingStep.MENU_STYLE -> MenuStylePage(draft, onDraftChange)
                         OnboardingStep.SUMMARY -> SummaryPage(draft, localLlmSupported)
                     }
                     HorizontalDivider()
@@ -706,6 +866,7 @@ private fun OnboardingPageSurface(
                             draft,
                             downloadState,
                             recommendedModelsDownloadState,
+                            speechModelDownloadState,
                             localLlmSupported,
                         ) && !saving,
                         modifier = Modifier
@@ -736,6 +897,47 @@ private fun OnboardingPageSurface(
             }
         }
     }
+}
+
+@Composable
+private fun SetupBenchmarkDialog(
+    draft: OnboardingDraft,
+    viewModel: OnboardingViewModel,
+    close: () -> Unit,
+) {
+    var failed by remember { mutableStateOf(false) }
+    var applying by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf(0f) }
+    LaunchedEffect(draft) {
+        try {
+            viewModel.benchmark(draft) { done, total ->
+                progress = done.toFloat() / total
+                applying = done == total
+            }
+            close()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failed = true
+            applying = false
+        }
+    }
+    CatalystAlertDialog(
+        onDismissRequest = { if (!applying) close() },
+        title = { Text(stringResource(R.string.setup_performance_test)) },
+        text = {
+            if (failed) Text(stringResource(R.string.setup_test_failed))
+            else Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                if (progress == 0f || applying) CircularProgressIndicator()
+                else CircularProgressIndicator(progress = { progress })
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = close, enabled = !applying) {
+                Text(stringResource(if (failed) android.R.string.ok else R.string.settings_model_delete_confirm_no))
+            }
+        },
+    )
 }
 
 @Composable
@@ -856,30 +1058,81 @@ private fun DisplayModePage(
         title = stringResource(R.string.onboarding_display_title),
         body = stringResource(R.string.onboarding_display_body),
     )
-    ChoiceCard(
-        selected = draft.displayMode == OnboardingDisplayMode.ADAPTIVE_OVERLAY,
-        title = stringResource(R.string.onboarding_display_adaptive),
-        description = stringResource(R.string.onboarding_display_adaptive_desc),
-        onClick = {
-            onDraftChange(draft.copy(displayMode = OnboardingDisplayMode.ADAPTIVE_OVERLAY))
-        },
-    )
-    ChoiceCard(
-        selected = draft.displayMode == OnboardingDisplayMode.BELOW_SOURCE,
-        title = stringResource(R.string.onboarding_display_below),
-        description = stringResource(R.string.onboarding_display_below_desc),
-        onClick = {
-            onDraftChange(draft.copy(displayMode = OnboardingDisplayMode.BELOW_SOURCE))
-        },
-    )
-    ChoiceCard(
-        selected = draft.displayMode == OnboardingDisplayMode.FLOATING_WINDOW,
-        title = stringResource(R.string.onboarding_display_floating),
-        description = stringResource(R.string.onboarding_display_floating_desc),
-        onClick = {
-            onDraftChange(draft.copy(displayMode = OnboardingDisplayMode.FLOATING_WINDOW))
-        },
-    )
+    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        val options = listOf(
+            Triple(OnboardingDisplayMode.ADAPTIVE_OVERLAY, R.string.onboarding_display_adaptive,
+                R.string.onboarding_display_adaptive_desc),
+            Triple(OnboardingDisplayMode.BELOW_SOURCE, R.string.onboarding_display_below,
+                R.string.onboarding_display_below_desc),
+            Triple(OnboardingDisplayMode.FLOATING_WINDOW, R.string.onboarding_display_floating,
+                R.string.onboarding_display_floating_desc),
+        )
+        options.forEach { (mode, title, description) ->
+            PreviewChoiceCard(
+                selected = draft.displayMode == mode,
+                title = stringResource(title),
+                description = stringResource(description),
+                onClick = { onDraftChange(draft.copy(displayMode = mode)) },
+                previewHeight = 112.dp,
+            ) { DisplayModePreview(mode) }
+        }
+    }
+}
+
+@Composable
+private fun DisplayModePreview(mode: OnboardingDisplayMode) {
+    val source = stringResource(R.string.onboarding_display_preview_source)
+    val translation = stringResource(R.string.onboarding_display_preview_translation)
+    val colors = MaterialTheme.colorScheme
+    val windowShape = RoundedCornerShape(8.dp)
+    Box(Modifier.fillMaxSize().clearAndSetSemantics { }.padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth(if (mode == OnboardingDisplayMode.FLOATING_WINDOW) 0.8f else 1f)
+                .align(Alignment.TopStart)
+                .background(colors.surface, windowShape)
+                .border(1.dp, colors.outlineVariant, windowShape)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Box(Modifier.width(36.dp).height(4.dp).background(colors.outlineVariant, CircleShape))
+            DisplayPreviewText(
+                if (mode == OnboardingDisplayMode.ADAPTIVE_OVERLAY) translation else source,
+                colors.onSurface,
+            )
+        }
+        when (mode) {
+            OnboardingDisplayMode.ADAPTIVE_OVERLAY -> Unit
+            OnboardingDisplayMode.BELOW_SOURCE -> Box(
+                Modifier.align(Alignment.BottomStart)
+                    .background(Color(0xE6000000), RoundedCornerShape(5.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                DisplayPreviewText(translation, Color.White)
+            }
+            OnboardingDisplayMode.FLOATING_WINDOW -> Column(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .fillMaxWidth(0.76f)
+                    .background(Color(0xE6000000), windowShape)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Box(
+                    Modifier.align(Alignment.CenterHorizontally).width(22.dp).height(3.dp)
+                        .background(Color.White.copy(alpha = 0.55f), CircleShape),
+                )
+                DisplayPreviewText(source, Color(0xFFB0BEC5))
+                DisplayPreviewText(translation, Color.White)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DisplayPreviewText(text: String, color: Color) {
+    Text(text, color = color, style = MaterialTheme.typography.labelMedium,
+        maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
@@ -1047,17 +1300,17 @@ private fun RecommendedModelsDownloadPage(
                     ready = readiness.paddleReady,
                 )
             }
-            if (readiness.includeHyMt2) {
+            if (readiness.includeHyMt3) {
                 ModelRecommendationRow(
-                    title = "Hy-MT2",
+                    title = OnboardingPolicy.mangaTranslationModel.displayName,
                     detail = stringResource(
-                        if (readiness.hyMt2Supported) {
+                        if (readiness.hyMt3Supported) {
                             R.string.onboarding_recommended_models_translation_desc
                         } else {
                             R.string.err_llm_device_unsupported
                         }
                     ),
-                    ready = readiness.hyMt2Ready,
+                    ready = readiness.hyMt3Ready,
                 )
             }
             when (state) {
@@ -1080,7 +1333,7 @@ private fun RecommendedModelsDownloadPage(
                 }
                 RecommendedModelsDownloadState.Checking -> Unit
             }
-            if (!readiness.hyMt2Supported) {
+            if (!readiness.hyMt3Supported) {
                 Text(
                     stringResource(R.string.onboarding_local_llm_fallback_mlkit),
                     color = MaterialTheme.colorScheme.error,
@@ -1116,13 +1369,14 @@ private fun MlKitDownloadPage(
     onDownload: () -> Unit,
     onStop: () -> Unit,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     PageHeading(
         icon = Icons.Default.Download,
         title = stringResource(R.string.onboarding_mlkit_title),
         body = stringResource(
             R.string.onboarding_mlkit_body,
-            Languages.nameOf(androidx.compose.ui.platform.LocalContext.current, draft.sourceLang),
-            Languages.nameOf(androidx.compose.ui.platform.LocalContext.current, draft.targetLang),
+            Languages.nameOf(context, draft.sourceLang),
+            Languages.nameOf(context, draft.targetLang),
         ),
     )
     when (state) {
@@ -1134,7 +1388,7 @@ private fun MlKitDownloadPage(
             Text(
                 stringResource(
                     R.string.onboarding_mlkit_missing,
-                    state.languages.sorted().joinToString(", "),
+                    state.languages.sorted().joinToString(", ") { Languages.nameOf(context, it) },
                 ),
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -1388,6 +1642,8 @@ private fun cloudProviderLabel(provider: CloudProvider): String = when (provider
     CloudProvider.CUSTOM -> stringResource(R.string.onboarding_cloud_custom)
     CloudProvider.MODELSCOPE -> stringResource(R.string.onboarding_cloud_provider_modelscope)
     CloudProvider.SCNET -> stringResource(R.string.onboarding_cloud_provider_scnet)
+    CloudProvider.SILICONFLOW_CN -> stringResource(R.string.onboarding_cloud_provider_siliconflow_cn)
+    CloudProvider.SILICONFLOW -> stringResource(R.string.onboarding_cloud_provider_siliconflow)
     else -> provider.displayName
 }
 
@@ -1409,6 +1665,7 @@ private fun TtsPage(
             OnboardingTtsChoice.VOLCENGINE -> R.string.onboarding_tts_volcengine
             OnboardingTtsChoice.MINIMAX -> R.string.onboarding_tts_minimax
             OnboardingTtsChoice.MIMO -> R.string.onboarding_tts_mimo
+            OnboardingTtsChoice.DEEPSEEK -> R.string.deepseek_provider_name
         }
         val descriptionRes = when (choice) {
             OnboardingTtsChoice.DISABLED -> R.string.onboarding_tts_disabled_desc
@@ -1416,13 +1673,434 @@ private fun TtsPage(
             OnboardingTtsChoice.GENERIC_HTTP -> R.string.onboarding_tts_http_desc
             OnboardingTtsChoice.VOLCENGINE -> R.string.onboarding_tts_online_desc
             OnboardingTtsChoice.MINIMAX -> R.string.onboarding_tts_online_desc
-            OnboardingTtsChoice.MIMO -> R.string.onboarding_tts_online_desc
+            OnboardingTtsChoice.MIMO,
+            OnboardingTtsChoice.DEEPSEEK -> R.string.onboarding_tts_online_desc
         }
         ChoiceCard(
             selected = draft.ttsChoice == choice,
             title = stringResource(titleRes),
             description = stringResource(descriptionRes),
             onClick = { onDraftChange(draft.copy(ttsChoice = choice)) },
+        )
+    }
+}
+
+@Composable
+private fun SpeechRecognitionPage(
+    draft: OnboardingDraft,
+    onDraftChange: (OnboardingDraft) -> Unit,
+) {
+    PageHeading(
+        icon = Icons.Default.Mic,
+        title = stringResource(R.string.onboarding_speech_title),
+        body = stringResource(R.string.onboarding_speech_body),
+    )
+    OnboardingSpeechChoice.entries.forEach { choice ->
+        ChoiceCard(
+            selected = draft.speechChoice == choice,
+            title = stringResource(speechChoiceTitleRes(choice)),
+            description = stringResource(when (choice) {
+                OnboardingSpeechChoice.SKIP -> R.string.onboarding_speech_skip_desc
+                OnboardingSpeechChoice.ON_DEVICE -> R.string.onboarding_speech_on_device_desc
+                OnboardingSpeechChoice.ONLINE -> R.string.onboarding_speech_online_desc
+            }),
+            onClick = { onDraftChange(draft.copy(speechChoice = choice)) },
+        )
+    }
+}
+
+@Composable
+private fun SpeechConfigPage(
+    draft: OnboardingDraft,
+    downloadState: SpeechModelDownloadState,
+    onDownload: () -> Unit,
+    onDraftChange: (OnboardingDraft) -> Unit,
+    onFetchAsrModels: suspend (Settings) -> TestResult,
+) {
+    when (draft.speechChoice) {
+        OnboardingSpeechChoice.SKIP -> return
+        OnboardingSpeechChoice.ON_DEVICE -> OfflineSpeechModel(
+            OnboardingPolicy.recommendedSpeechModel(draft.sourceLang), downloadState, onDownload,
+        )
+        OnboardingSpeechChoice.ONLINE -> OnlineSpeechOptions(draft, onDraftChange, onFetchAsrModels)
+    }
+    Text(
+        stringResource(R.string.settings_asr_audio_source),
+        style = MaterialTheme.typography.titleSmall,
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        AsrAudioSource.entries.forEach { source ->
+            ChoiceChip(
+                label = stringResource(
+                    when (source) {
+                        AsrAudioSource.SYSTEM_AUDIO -> R.string.settings_asr_system_audio
+                        AsrAudioSource.MICROPHONE -> R.string.settings_asr_microphone
+                    }
+                ),
+                selected = draft.speechAudioSource == source,
+                onClick = { onDraftChange(draft.copy(speechAudioSource = source)) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun <T> SpeechConfigChoices(
+    options: List<T>,
+    selected: T,
+    label: @Composable (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    options.chunked(2).forEach { row ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            row.forEach { option ->
+                ChoiceChip(
+                    label = label(option),
+                    selected = selected == option,
+                    onClick = { onSelect(option) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (row.size == 1) Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun OfflineSpeechModel(
+    model: AsrModelId,
+    state: SpeechModelDownloadState,
+    onDownload: () -> Unit,
+) {
+    PageHeading(
+        icon = Icons.Default.PhoneAndroid,
+        title = stringResource(R.string.settings_asr_current_model),
+        body = stringResource(R.string.onboarding_speech_on_device_desc),
+    )
+    Text(
+        model.displayName,
+        style = MaterialTheme.typography.titleSmall,
+    )
+    Text(
+        stringResource(R.string.settings_asr_model_size, AsrModelUiPolicy.sizeMegabytes(model)),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    when (state) {
+        SpeechModelDownloadState.Checking -> StatusRow(
+            loading = true,
+            text = stringResource(R.string.onboarding_mlkit_checking),
+        )
+        is SpeechModelDownloadState.Downloading -> OnboardingDownloadProgress(
+            state.progress,
+            stringResource(R.string.settings_asr_state_downloading, model.displayName),
+        )
+        SpeechModelDownloadState.Ready -> StatusRow(
+            loading = false,
+            text = stringResource(R.string.settings_asr_state_ready),
+        )
+        SpeechModelDownloadState.Missing, SpeechModelDownloadState.Failed -> {
+            if (state == SpeechModelDownloadState.Failed) {
+                Text(
+                    stringResource(R.string.settings_asr_state_failed),
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            OutlinedButton(onClick = onDownload) {
+                Text(stringResource(
+                    if (state == SpeechModelDownloadState.Failed) R.string.model_download_retry
+                    else R.string.settings_asr_download
+                ))
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnlineSpeechOptions(
+    draft: OnboardingDraft,
+    onDraftChange: (OnboardingDraft) -> Unit,
+    onFetchAsrModels: suspend (Settings) -> TestResult,
+) {
+    val cloud = draft.speechCloud ?: remember { Settings() }
+    PageHeading(
+        icon = Icons.Default.Cloud,
+        title = stringResource(R.string.settings_asr_group_cloud),
+        body = stringResource(R.string.onboarding_speech_online_desc),
+    )
+    SpeechConfigChoices(
+        options = AsrCloudProvider.entries,
+        selected = cloud.asrCloudProvider,
+        label = { stringResource(speechProviderLabelRes(it)) },
+        onSelect = { onDraftChange(draft.copy(speechCloud = cloud.copy(asrCloudProvider = it))) },
+    )
+    val edit: ((Settings) -> Settings) -> Unit = { transform ->
+        onDraftChange(draft.copy(speechCloud = transform(cloud)))
+    }
+    CloudEngineSection(
+        settings = cloud,
+        onFetchOpenAiModels = onFetchAsrModels,
+        save = edit,
+        onCredentialsEdited = edit,
+        savedDeepSeekToolsApiKey = "",
+    )
+    speechConfigurationError(draft)?.let { error ->
+        Text(stringResource(error), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error)
+    }
+}
+
+private fun speechProviderLabelRes(provider: AsrCloudProvider): Int = when (provider) {
+    AsrCloudProvider.ALIYUN -> R.string.settings_asr_aliyun
+    AsrCloudProvider.TENCENT -> R.string.settings_ocr_tencent
+    AsrCloudProvider.VOLCENGINE -> R.string.settings_engine_volc
+    AsrCloudProvider.OPENAI_COMPATIBLE -> R.string.settings_asr_openai
+    AsrCloudProvider.DEEPSEEK -> R.string.deepseek_provider_name
+}
+
+private fun speechConfigurationError(draft: OnboardingDraft): Int? {
+    if (draft.speechChoice != OnboardingSpeechChoice.ONLINE) return null
+    val cloud = draft.speechCloud ?: Settings()
+    return SpeechStartPolicy.blockReason(
+        OnboardingPolicy.speechSettings(cloud.copy(targetLang = draft.targetLang), draft),
+        modelInstalled = null,
+    )?.message
+}
+
+private fun speechChoiceTitleRes(choice: OnboardingSpeechChoice): Int = when (choice) {
+    OnboardingSpeechChoice.SKIP -> R.string.onboarding_speech_skip
+    OnboardingSpeechChoice.ON_DEVICE -> R.string.onboarding_speech_on_device
+    OnboardingSpeechChoice.ONLINE -> R.string.onboarding_speech_online
+}
+
+private fun menuStyleTitleRes(style: OnboardingMenuStyle): Int = when (style) {
+    OnboardingMenuStyle.ARC_MENU -> R.string.onboarding_menu_arc
+    OnboardingMenuStyle.QUICK_PANEL -> R.string.settings_quick_panel_title
+}
+
+/** Real floating-ball mode icons, shared by both previews so the two styles read as the same menu. */
+private val menuPreviewIcons = listOf(
+    R.drawable.ic_menu_full_screen,
+    R.drawable.ic_menu_word_select,
+    R.drawable.ic_menu_loop,
+    R.drawable.ic_menu_input_translate,
+    R.drawable.ic_gesture_ball,
+    R.drawable.ic_menu_speech,
+)
+
+@Composable
+private fun MenuStylePage(
+    draft: OnboardingDraft,
+    onDraftChange: (OnboardingDraft) -> Unit,
+) {
+    PageHeading(
+        icon = Icons.Default.TouchApp,
+        title = stringResource(R.string.onboarding_menu_title),
+        body = stringResource(R.string.onboarding_menu_body),
+    )
+    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        OnboardingMenuStyle.entries.forEach { style ->
+            PreviewChoiceCard(
+                selected = draft.menuStyle == style,
+                title = stringResource(menuStyleTitleRes(style)),
+                description = stringResource(
+                    when (style) {
+                        OnboardingMenuStyle.ARC_MENU -> R.string.onboarding_menu_arc_desc
+                        OnboardingMenuStyle.QUICK_PANEL -> R.string.onboarding_menu_quick_panel_desc
+                    }
+                ),
+                onClick = { onDraftChange(draft.copy(menuStyle = style)) },
+            ) {
+                when (style) {
+                    OnboardingMenuStyle.ARC_MENU -> ArcMenuPreview()
+                    OnboardingMenuStyle.QUICK_PANEL -> QuickPanelPreview()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreviewChoiceCard(
+    selected: Boolean,
+    title: String,
+    description: String,
+    onClick: () -> Unit,
+    previewHeight: androidx.compose.ui.unit.Dp = 132.dp,
+    preview: @Composable () -> Unit,
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        border = if (selected) {
+            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        },
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(previewHeight)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                preview()
+            }
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                    if (selected) {
+                        Icon(
+                            Icons.Default.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(title, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        description,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreviewBall(modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(colorResource(R.color.onboarding_floating_ball_preview)),
+    )
+}
+
+@Composable
+private fun PreviewIcon(iconRes: Int, size: androidx.compose.ui.unit.Dp) {
+    Icon(
+        painterResource(iconRes),
+        contentDescription = null,
+        modifier = Modifier.size(size),
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun ArcMenuPreview() {
+    val outline = MaterialTheme.colorScheme.outline
+    val surface = MaterialTheme.colorScheme.surface
+    // The ball is on the left edge, with buttons opening toward the screen.
+    val bubbles = listOf(
+        R.drawable.ic_menu_speech to (40 to 2),
+        R.drawable.ic_menu_word_select to (72 to 14),
+        R.drawable.ic_menu_loop to (84 to 52),
+        R.drawable.ic_menu_input_translate to (72 to 90),
+        R.drawable.ic_gesture_ball to (40 to 100),
+    )
+    Box(Modifier.fillMaxSize()) {
+        bubbles.forEach { (icon, offset) ->
+            Box(
+                modifier = Modifier
+                    .align(AbsoluteAlignment.TopLeft)
+                    .absolutePadding(left = offset.first.dp, top = offset.second.dp)
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(surface)
+                    .border(1.dp, outline, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                PreviewIcon(icon, 16.dp)
+            }
+        }
+        PreviewBall(
+            Modifier
+                .align(AbsoluteAlignment.TopLeft)
+                .absolutePadding(left = 18.dp, top = 49.dp),
+        )
+    }
+}
+
+@Composable
+private fun QuickPanelPreview() {
+    val outline = MaterialTheme.colorScheme.outline
+    val tileShape = RoundedCornerShape(6.dp)
+    Box(Modifier.fillMaxSize()) {
+        // Outline-only wireframe: no labels, so the preview reads the same in every language.
+        Column(
+            modifier = Modifier
+                .align(AbsoluteAlignment.CenterLeft)
+                .absolutePadding(left = 66.dp, right = 14.dp)
+                .width(196.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .border(1.dp, outline, RoundedCornerShape(12.dp))
+                .padding(7.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            menuPreviewIcons.chunked(3).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    row.forEach { icon ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(26.dp)
+                                .border(1.dp, outline, tileShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            PreviewIcon(icon, 14.dp)
+                        }
+                    }
+                }
+            }
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(14.dp)
+                    .border(1.dp, outline, RoundedCornerShape(5.dp)),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                repeat(4) {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(10.dp)
+                            .border(1.dp, outline, RoundedCornerShape(3.dp)),
+                    )
+                }
+            }
+        }
+        PreviewBall(
+            Modifier
+                .align(AbsoluteAlignment.CenterLeft)
+                .absolutePadding(left = 18.dp),
         )
     }
 }
@@ -1498,8 +2176,28 @@ private fun SummaryPage(
                 OnboardingTtsChoice.VOLCENGINE -> R.string.onboarding_tts_volcengine
                 OnboardingTtsChoice.MINIMAX -> R.string.onboarding_tts_minimax
                 OnboardingTtsChoice.MIMO -> R.string.onboarding_tts_mimo
+                OnboardingTtsChoice.DEEPSEEK -> R.string.deepseek_provider_name
             }
         ),
+    )
+    val speechSummary = if (draft.speechChoice == OnboardingSpeechChoice.ONLINE) {
+        val cloud = draft.speechCloud ?: Settings()
+        val providerLabel = stringResource(speechProviderLabelRes(cloud.asrCloudProvider))
+        if (cloud.asrCloudProvider == AsrCloudProvider.OPENAI_COMPATIBLE) {
+            cloud.asrCloudConnections.openAiModel.trim().ifBlank { providerLabel }
+        } else {
+            providerLabel
+        }
+    } else {
+        stringResource(speechChoiceTitleRes(draft.speechChoice))
+    }
+    SummaryRow(
+        stringResource(R.string.settings_asr_title),
+        speechSummary,
+    )
+    SummaryRow(
+        stringResource(R.string.settings_quick_panel_enabled),
+        stringResource(menuStyleTitleRes(draft.effectiveMenuStyle)),
     )
     if (draft.usage == OnboardingUsage.MANGA) {
         Text(
@@ -1736,6 +2434,7 @@ private fun canContinue(
     draft: OnboardingDraft,
     downloadState: MlKitDownloadState,
     recommendedModelsDownloadState: RecommendedModelsDownloadState,
+    speechModelDownloadState: SpeechModelDownloadState,
     localLlmSupported: Boolean,
 ): Boolean = when (step) {
     OnboardingStep.SOURCE_LANGUAGE -> draft.sourceLang.isNotBlank() &&
@@ -1751,7 +2450,7 @@ private fun canContinue(
         downloadState == MlKitDownloadState.Ready
     OnboardingStep.RECOMMENDED_MODELS_DOWNLOAD -> when (recommendedModelsDownloadState) {
         RecommendedModelsDownloadState.Checking ->
-            !OnboardingPolicy.usesHyMt2MangaTranslation(draft)
+            !OnboardingPolicy.usesHyMt3MangaTranslation(draft)
         is RecommendedModelsDownloadState.Ready ->
             recommendedModelsDownloadState.readiness.requiredModelsReady
         is RecommendedModelsDownloadState.Downloading ->
@@ -1760,5 +2459,11 @@ private fun canContinue(
             recommendedModelsDownloadState.readiness.requiredModelsReady
     }
     OnboardingStep.CLOUD_CONFIG -> OnboardingPolicy.cloudConfigError(draft) == null
+    OnboardingStep.SPEECH_CONFIG -> when (draft.speechChoice) {
+        OnboardingSpeechChoice.SKIP -> false
+        OnboardingSpeechChoice.ON_DEVICE -> speechModelDownloadState == SpeechModelDownloadState.Ready
+        OnboardingSpeechChoice.ONLINE -> speechConfigurationError(draft) == null
+    }
+    OnboardingStep.MENU_STYLE -> draft.menuStyle != null
     else -> true
 }

@@ -1,7 +1,9 @@
 package com.gameocr.app.overlay
 
 import com.gameocr.app.data.FloatingSkill
+import com.gameocr.app.data.FloatingMenu
 import com.gameocr.app.data.MenuItemId
+import com.gameocr.app.data.QuickPanelModes
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -36,13 +38,12 @@ class FloatingQuickPanelPolicyTest {
     }
 
     @Test fun sixModesAndFourActionsStayStableForEveryCurrentMode() {
-        // Speech mode is always available; every mode is listed once, speech last.
         assertEquals(FloatingSkill.entries.toSet(), FloatingQuickPanelPolicy.modes.toSet())
         assertEquals(6, FloatingQuickPanelPolicy.modes.size)
-        assertEquals(FloatingSkill.SPEECH, FloatingQuickPanelPolicy.modes.last())
-        assertEquals(listOf(MenuItemId.REGION, MenuItemId.LANGUAGE_PAIR, MenuItemId.PRESET_SWITCH,
-            MenuItemId.SETTINGS), FloatingQuickPanelPolicy.actions)
-        for (current in FloatingSkill.entries) for (target in FloatingQuickPanelPolicy.modes) {
+        assertTrue(QuickPanelModes.defaultSlots.drop(6).all { it == null })
+        assertEquals(listOf(MenuItemId.REGION, MenuItemId.LANGUAGE_PAIR,
+            MenuItemId.PRESET_SWITCH, MenuItemId.SETTINGS), FloatingQuickPanelPolicy.actions)
+        for (current in FloatingSkill.entries) for (target in FloatingSkill.entries) {
             assertEquals("$current -> $target", target.takeIf { it != current },
                 FloatingQuickPanelPolicy.modeChange(current, target))
         }
@@ -72,6 +73,31 @@ class FloatingQuickPanelPolicyTest {
         events.clear()
         MenuItemRegistry.build(listOf(MenuItemId.HOME), FloatingSkill.GESTURE, callbacks).single().onTap()
         assertEquals(listOf("HOME"), events)
+    }
+
+    @Test fun reorderedArcMenuAndQuickPanelMatchTheSettingsPresentationForEveryMode() {
+        val callbacks = MenuItemRegistry.Callbacks(
+            onSwitchToLoop = {}, onSwitchToFullScreen = {}, onSwitchToWordSelect = {},
+            onSwitchToInputTranslate = {}, onSwitchToGesture = {}, onSwitchToSpeech = {},
+            onRegion = {}, onLanguagePair = {}, onPresetSwitch = {}, onOpenSettings = {}, onOpenMain = {},
+        )
+        val order = FloatingMenu.DEFAULT_ORDER.reversed()
+        val panelModes = FloatingSkill.entries.associateWith {
+            MenuItemRegistry.buildSkillItem(it, callbacks)
+        }
+        FloatingSkill.entries.forEach { current ->
+            val arcItems = MenuItemRegistry.build(order, current, callbacks)
+            order.zip(arcItems).forEach { (id, arcItem) ->
+                val preview = MenuItemRegistry.presentation(id, current)
+                assertEquals("$id from $current icon", preview.iconRes, arcItem.iconRes)
+                assertEquals("$id from $current label", preview.labelRes, arcItem.labelRes)
+                MenuItemRegistry.targetSkill(id, current)?.let { target ->
+                    val panelItem = panelModes.getValue(target)
+                    assertEquals(panelItem.iconRes, arcItem.iconRes)
+                    assertEquals(panelItem.labelRes, arcItem.labelRes)
+                }
+            }
+        }
     }
 
     @Test fun panelFitsCornersInsetsLandscapeAndOversizedContent_tableDriven() {

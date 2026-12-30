@@ -23,6 +23,18 @@ internal data class PageOcrFrame(
     val engine: OcrEngineKind,
     val readingOrientation: TextOrientation,
 ) {
+    fun classifyRegions(blocks: List<TextBlock>): BubbleRegionClassification? {
+        val classified = manager.classifyRegions(
+            imageWidth = (CaptureContentOrientationPolicy.rotatedWidth(imageWidth, imageHeight, rotationDegrees) * coordinateScale).toInt(),
+            imageHeight = (CaptureContentOrientationPolicy.rotatedHeight(imageWidth, imageHeight, rotationDegrees) * coordinateScale).toInt(),
+            coordinateScale = coordinateScale,
+            blocks = CaptureContentOrientationPolicy.mapBlocksToOcr(blocks, imageWidth, imageHeight, rotationDegrees),
+        ) ?: return null
+        return classified.copy(blocks = blocks.mapIndexed { index, block ->
+            block.copy(regionGranularity = classified.blocks[index].regionGranularity)
+        })
+    }
+
     fun claim(blocks: List<TextBlock>): MangaDelayedMaskDebugSessionManager.Batch? = manager.claim(
         imageWidth = (CaptureContentOrientationPolicy.rotatedWidth(imageWidth, imageHeight, rotationDegrees) * coordinateScale).toInt(),
         imageHeight = (CaptureContentOrientationPolicy.rotatedHeight(imageWidth, imageHeight, rotationDegrees) * coordinateScale).toInt(),
@@ -69,25 +81,41 @@ class PageOcrPipeline @Inject constructor(
     internal suspend fun recognize(
         source: Bitmap,
         settings: Settings,
+        trace: OcrPerfTrace? = OcrPerfTrace.start(),
         diagnostic: (String) -> Unit = {},
+    ): PageOcrResult {
+        return trace.measure("page") {
+            recognizePage(source, settings, trace, diagnostic)
+        }
+    }
+
+    private suspend fun recognizePage(
+        source: Bitmap,
+        settings: Settings,
+        trace: OcrPerfTrace?,
+        diagnostic: (String) -> Unit,
     ): PageOcrResult = withContext(Dispatchers.Default) {
-        val contentHint = if (settings.captureContentOrientation != CaptureContentOrientation.AUTO &&
-            ((settings.captureContentOrientation == CaptureContentOrientation.LANDSCAPE) !=
-                (source.width >= source.height))) orientation.classifyPreOcr(source) else null
+        val contentHint = trace.measure("page.contentOrientation") {
+            if (settings.captureContentOrientation != CaptureContentOrientation.AUTO &&
+                ((settings.captureContentOrientation == CaptureContentOrientation.LANDSCAPE) !=
+                    (source.width >= source.height))) orientation.classifyPreOcr(source) else null
+        }
         val rotation = CaptureContentOrientationPolicy.resolveRotationDegrees(settings.captureContentOrientation,
             source.width, source.height, contentHint?.rawAngle ?: 0)
-        val normalized = CaptureContentOrientationPolicy.rotateForOcr(source, rotation)
+        val normalized = trace.measure("page.normalizeRotation") {
+            CaptureContentOrientationPolicy.rotateForOcr(source, rotation)
+        }
         var current: Pass? = null
         try {
             var effectiveEngine = settings.ocrEngine
             var orientationHint: OrientationResult? = null
-            val hasMangaOcr = mangaInstaller.checkInstalled() != null
+            val hasMangaOcr = trace.measure("page.mangaAvailability") { mangaInstaller.checkInstalled() != null }
             val baiduConfigured = settings.baiduOcrApiKey.isNotBlank() && settings.baiduOcrSecretKey.isNotBlank()
             if (settings.textOrientationAutoDetect) {
                 val preHint = settings.manualTextOrientation?.let { OrientationResult(it, 1f, 0, "manual") }
                     ?: if (rotation == 0 && contentHint != null) contentHint
                     else if (rotation != 0) OrientationResult(TextOrientation.UNKNOWN, 1f, 0, "content-normalized")
-                    else orientation.classifyPreOcr(normalized)
+                    else trace.measure("page.preOrientation") { orientation.classifyPreOcr(normalized) }
                 if (preHint.orientation != TextOrientation.UNKNOWN || preHint.source != "heuristic-bitmap-na") {
                     orientationHint = preHint
                 }
@@ -95,17 +123,23 @@ class PageOcrPipeline @Inject constructor(
                     preHint.orientation, settings.sourceLang, effectiveEngine, hasMangaOcr, baiduConfigured)
                 if (preEngine != null) effectiveEngine = preEngine
             }
-            val first = recognizePass(source, normalized, rotation, effectiveEngine, settings)
+            val first = trace.measure("page.firstPass") {
+                recognizePass(source, normalized, rotation, effectiveEngine, settings, trace)
+            }
             current = first
             diagnostic("first OCR engine=$effectiveEngine image=${first.processed.width}x${first.processed.height} rotation=$rotation blocks=${first.blocks.size}")
-            val weakChinese = shouldRerunLowQualityChinesePaddleOcr(settings.sourceLang, effectiveEngine,
-                settings.textOrientationAutoDetect, settings.manualTextOrientation != null,
-                first.processed.width, first.processed.height, first.blocks.size,
-                first.blocks.count { it.boundingBox.height().toFloat() / it.boundingBox.width().coerceAtLeast(1) >= 1.25f },
-                first.blocks.sumOf { it.text.count { ch -> !ch.isWhitespace() } })
-            val halfTurn = if (rotation != 0 && effectiveEngine == OcrEngineKind.PADDLE_ONNX && first.blocks.isNotEmpty()) {
-                recover(diagnostic) { paddle.probeHalfTurn(first.processed, first.blocks, settings.paddleModelVersion) }
-            } else null
+            val weakChinese = trace.measure("page.checkChineseQuality") {
+                shouldRerunLowQualityChinesePaddleOcr(settings.sourceLang, effectiveEngine,
+                    settings.textOrientationAutoDetect, settings.manualTextOrientation != null,
+                    first.processed.width, first.processed.height, first.blocks.size,
+                    first.blocks.count { it.boundingBox.height().toFloat() / it.boundingBox.width().coerceAtLeast(1) >= 1.25f },
+                    first.blocks.sumOf { it.text.count { ch -> !ch.isWhitespace() } })
+            }
+            val halfTurn = trace.measure("page.halfTurnProbe") {
+                if (rotation != 0 && effectiveEngine == OcrEngineKind.PADDLE_ONNX && first.blocks.isNotEmpty()) {
+                    recover(diagnostic) { paddle.probeHalfTurn(first.processed, first.blocks, settings.paddleModelVersion, trace) }
+                } else null
+            }
             if ((settings.textOrientationAutoDetect || halfTurn?.rawAngle == 180) &&
                 (first.blocks.isNotEmpty() || weakChinese)) {
                 val hint = if (halfTurn != null) {
@@ -115,8 +149,10 @@ class PageOcrPipeline @Inject constructor(
                 } else {
                     val layout = orientationHintFromLayout(first.blocks)
                     val refined = if (first.blocks.isEmpty()) OrientationResult(TextOrientation.UNKNOWN, 0f, 0, "post-ocr-empty")
-                        else orientation.classifyPostOcr(first.processed, first.blocks,
-                            orientationHint ?: OrientationResult(TextOrientation.UNKNOWN, 0f, 0, "post-ocr"))
+                        else trace.measure("page.postOrientation") {
+                            orientation.classifyPostOcr(first.processed, first.blocks,
+                                orientationHint ?: OrientationResult(TextOrientation.UNKNOWN, 0f, 0, "post-ocr"))
+                        }
                     val prior = orientationHint
                     when {
                         refined.orientation == TextOrientation.UNKNOWN && layout != null -> layout
@@ -132,8 +168,10 @@ class PageOcrPipeline @Inject constructor(
                 val reliable = effectiveEngine == OcrEngineKind.PADDLE_ONNX && OcrHalfTurnRerunPolicy.firstPassIsReliable(first.blocks)
                 if (upsideDown && !reliable) {
                     val turn = OcrHalfTurnPolicy.correctedRotation(rotation)
-                    val rerun = recover(diagnostic) { recognizePass(source,
-                        CaptureContentOrientationPolicy.rotateForOcr(source, turn), turn, effectiveEngine, settings) }
+                    val rerun = trace.measure("page.halfTurnRerun") {
+                        recover(diagnostic) { recognizePass(source,
+                            CaptureContentOrientationPolicy.rotateForOcr(source, turn), turn, effectiveEngine, settings, trace) }
+                    }
                     if (rerun != null) {
                         corrected = OcrHalfTurnRerunPolicy.prefersRerun(first.blocks, rerun.blocks)
                         if (corrected) { first.close(source); current = rerun } else rerun.close(source)
@@ -150,8 +188,10 @@ class PageOcrPipeline @Inject constructor(
                         OrientationRouting.resolveEngine(it.orientation, settings.sourceLang, effectiveEngine, hasMangaOcr, baiduConfigured)
                     }
                     if (rerunEngine != null && rerunEngine != effectiveEngine) {
-                        val rerun = recover(diagnostic) { recognizePass(source,
-                            CaptureContentOrientationPolicy.rotateForOcr(source, rotation), rotation, rerunEngine, settings) }
+                        val rerun = trace.measure("page.engineRerun") {
+                            recover(diagnostic) { recognizePass(source,
+                                CaptureContentOrientationPolicy.rotateForOcr(source, rotation), rotation, rerunEngine, settings, trace) }
+                        }
                         if (rerun != null) {
                             first.close(source)
                             current = rerun
@@ -162,13 +202,15 @@ class PageOcrPipeline @Inject constructor(
             }
             val accepted = requireNotNull(current)
             val reading = resolveTextBlockReadingOrientation(accepted.blocks, orientationHint?.orientation)
-            val ordered = sortTextBlocksForReading(accepted.blocks, reading)
+            val ordered = trace.measure("page.readingOrder") { sortTextBlocksForReading(accepted.blocks, reading) }
             val scale = if (settings.preprocess.upscale2x) 2f else 1f
             val scaled = if (scale == 2f) ordered.map { block ->
                 fun Rect.half() = Rect(left / 2, top / 2, right / 2, bottom / 2)
                 block.copy(boundingBox = block.boundingBox.half(), sourceBoxes = block.sourceBoxes.map { it.half() })
             } else ordered
-            val blocks = CaptureContentOrientationPolicy.mapBlocksToOriginal(scaled, source.width, source.height, accepted.rotation)
+            val blocks = trace.measure("page.mapToSource") {
+                CaptureContentOrientationPolicy.mapBlocksToOriginal(scaled, source.width, source.height, accepted.rotation)
+            }
             diagnostic("ocr final engine=${accepted.engine} orientation=$reading rotation=${accepted.rotation} blocks=${blocks.size}")
             PageOcrResult(accepted.blocks, ordered, blocks, orientationHint,
                 PageOcrFrame(accepted.manager, source.width, source.height, scale, accepted.rotation, accepted.engine, reading))
@@ -179,15 +221,17 @@ class PageOcrPipeline @Inject constructor(
     }
 
     private suspend fun recognizePass(source: Bitmap, normalized: Bitmap, rotation: Int,
-        engine: OcrEngineKind, settings: Settings): Pass {
+        engine: OcrEngineKind, settings: Settings, trace: OcrPerfTrace?): Pass {
         var processed: Bitmap? = null
         try {
             val options = if (engine.needsRawBitmap) settings.preprocess.copy(invert = false, binarize = false)
                 else settings.preprocess
-            val input = BitmapPreprocessor.apply(normalized, options)
+            val input = trace.measure("page.preprocess") { BitmapPreprocessor.apply(normalized, options) }
             processed = input
-            return sessions.withFrame { manager ->
-                Pass(normalized, input, ocr.recognizeWithSettings(input, engine, settings), manager, engine, rotation)
+            return trace.measure("page.frameSession") {
+                sessions.withFrame { manager ->
+                    Pass(normalized, input, ocr.recognizeWithSettings(input, engine, settings, trace), manager, engine, rotation)
+                }
             }
         } catch (error: Throwable) {
             if (processed !== normalized) processed?.takeIf { !it.isRecycled }?.recycle()

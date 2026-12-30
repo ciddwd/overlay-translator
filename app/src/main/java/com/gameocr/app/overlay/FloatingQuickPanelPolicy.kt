@@ -2,14 +2,18 @@ package com.gameocr.app.overlay
 
 import com.gameocr.app.data.FloatingSkill
 import com.gameocr.app.data.MenuItemId
+import com.gameocr.app.data.QuickPanelModes
 
 internal data class QuickPanelBounds(val left: Int, val top: Int, val width: Int, val height: Int)
 internal data class QuickPanelLayout(val width: Int, val sideBySide: Boolean)
 
 internal object FloatingQuickPanelPolicy {
-    val modes = listOf(FloatingSkill.FULL_SCREEN, FloatingSkill.WORD_SELECT, FloatingSkill.LOOP,
-        FloatingSkill.INPUT_TRANSLATE, FloatingSkill.GESTURE, FloatingSkill.SPEECH)
-    val actions = listOf(MenuItemId.REGION, MenuItemId.LANGUAGE_PAIR, MenuItemId.PRESET_SWITCH, MenuItemId.SETTINGS)
+    const val MODE_COLUMNS = 3
+    val modes: List<FloatingSkill> = QuickPanelModes.defaults
+    val actions = listOf(
+        MenuItemId.REGION, MenuItemId.LANGUAGE_PAIR,
+        MenuItemId.PRESET_SWITCH, MenuItemId.SETTINGS,
+    )
 
     fun usePanel(enabled: Boolean, tourActive: Boolean): Boolean = enabled && !tourActive
 

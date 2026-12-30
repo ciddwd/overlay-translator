@@ -1,6 +1,10 @@
 package com.gameocr.app.translate
 
 import android.content.Context
+import com.gameocr.app.billing.TokenUsageProviders
+import com.gameocr.app.billing.TokenUsageRecorder
+import com.gameocr.app.data.appString
+import com.gameocr.app.data.translationPrompt
 import com.gameocr.app.R
 import com.gameocr.app.data.Languages
 import com.gameocr.app.data.Settings
@@ -45,6 +49,7 @@ class OpenAiTranslator @Inject constructor(
     private val cache: TranslationCache,
     private val performanceDiagnostics: RuntimePerformanceDiagnostics,
     private val modelListClient: OpenAiModelListClient,
+    private val tokenUsageRecorder: TokenUsageRecorder,
 ) : Translator {
 
     override val supportsStructuredContextBatch: Boolean = true
@@ -75,7 +80,10 @@ class OpenAiTranslator @Inject constructor(
     ): List<String?> = if (shouldUseStructuredBatch(settings)) {
         translateStructuredBatch(sources, settings, onUpdate)
     } else {
-        super.translateBatchIncremental(sources, settings, onUpdate)
+        translateStructuredFallbackIndividually(
+            sources, settings, onUpdate, maxConcurrency = sources.size, deliverAsCompleted = false,
+            translateOne = ::translate,
+        )
     }
 
     private suspend fun translateStructuredBatch(
@@ -108,6 +116,8 @@ class OpenAiTranslator @Inject constructor(
             settings.model,
         )
         var completeStructuredBatchObserved = false
+        var responseStatus = 0
+        val rejectedItems = mutableMapOf<Int, String>()
         val results = try {
             StructuredBatchTranslationRunner.translate(
                 sources = sources,
@@ -118,6 +128,10 @@ class OpenAiTranslator @Inject constructor(
                 onParsed = { attempt, parsed ->
                     completeStructuredBatchObserved =
                         completeStructuredBatchObserved || parsed.batchComplete
+                    if (parsed.unresolvedIndexes.isNotEmpty()) {
+                        val reason = structuredBatchFailureDetail(responseStatus, attempt.activeIndexes.size, parsed)
+                        parsed.unresolvedIndexes.forEach { rejectedItems[it] = reason }
+                    }
                     Timber.i(
                         "OpenAI structuredBatch parsed ids=%s candidates=%d accepted=%d complete=%s unresolved=%s duplicates=%s unknown=%s structured=%s",
                         attempt.activeIds,
@@ -131,7 +145,16 @@ class OpenAiTranslator @Inject constructor(
                     )
                 },
             ) { attempt ->
-                executeStructuredBatchAttempt(attempt, settings)
+                executeStructuredBatchAttempt(
+                    attempt,
+                    settings,
+                    onPreview = { index, translation ->
+                        onUpdate(BatchTranslationUpdate(index, translation, provisional = true))
+                    },
+                ).let { response ->
+                    responseStatus = response.status
+                    response.content
+                }
             }
         } catch (error: CancellationException) {
             throw error
@@ -154,7 +177,14 @@ class OpenAiTranslator @Inject constructor(
             capabilityKey,
             completeStructuredBatchObserved,
         )
-        if (results.any { !it.isNullOrBlank() } || !settings.retryFailedTranslation) return results
+        if (results.any { !it.isNullOrBlank() } || !settings.retryFailedTranslation) {
+            rejectedItems.forEach { (index, reason) ->
+                if (results.getOrNull(index) == null) {
+                    onUpdate(BatchTranslationUpdate(index, text = null, failureDetail = reason))
+                }
+            }
+            return results
+        }
         Timber.w(
             "OpenAI structuredBatch fallback count=%d model=%s reason=no_accepted_results",
             sources.size,
@@ -168,12 +198,15 @@ class OpenAiTranslator @Inject constructor(
         )
     }
 
+    private data class StructuredOpenAiResponse(val status: Int, val content: String)
+
     private suspend fun executeStructuredBatchAttempt(
         attempt: StructuredBatchAttempt,
         settings: Settings,
         allowVisualFallback: Boolean = true,
         allowResponseFormatFallback: Boolean = true,
-    ): String {
+        onPreview: ((index: Int, translation: String) -> Unit)? = null,
+    ): StructuredOpenAiResponse {
         val visualContext = settings.runtimeTranslationVisualContext
         val resolvedRequest = resolveRequest(
             text = visualContext?.let { visual ->
@@ -224,59 +257,65 @@ class OpenAiTranslator @Inject constructor(
                 client.withApiTimeout(resolvedRequest.timeoutSeconds).newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         val raw = response.body?.string().orEmpty()
+                        val failure = openAiHttpFailureDetail(response.code, raw, response.message, settings.apiKey, json)
+                        if (stream && StreamUsageOptionCapability.handleRejection(settings, response.code, raw)) {
+                            throw StreamUsageOptionRejectedException(failure)
+                        }
                         if (
                             responseFormat != null &&
                             JsonResponseFormatRejectionPolicy.isExplicitRejection(response.code, raw)
                         ) {
-                            throw JsonResponseFormatRejectedException(
-                                "HTTP ${response.code}: ${raw.take(200)}"
-                            )
+                            throw JsonResponseFormatRejectedException(failure)
                         }
                         if (
                             settings.runtimeTranslationVisualContext != null &&
                             VisualRequestFallbackPolicy.shouldRetryWithoutImage(response.code)
                         ) {
-                            throw VisualContextRejectedException(
-                                "HTTP ${response.code}: ${raw.take(200)}"
-                            )
+                            throw VisualContextRejectedException(failure)
                         }
-                        throw TranslationException("HTTP ${response.code}: ${raw.take(200)}")
+                        throw TranslationException(failure)
                     }
                     if (responseFormat != null) {
                         RemoteJsonResponseFormatCapability.tracker.recordSupported(
                             responseFormatCapabilityKey
                         )
                     }
-                    if (stream) {
-                        readStructuredOpenAiStream(response, requestId, startedAt)
+                    val text = if (stream) {
+                        readStructuredOpenAiStream(
+                            response, requestId, startedAt, settings,
+                            preview = onPreview?.let { StructuredBatchStreamPreview(attempt.activeIds, json, it) },
+                        )
                     } else {
                         val raw = response.body?.string().orEmpty()
                         val parsed = runCatching { json.decodeFromString<ChatResponse>(raw) }
                             .getOrElse { error ->
                                 throw TranslationException(
-                                    appContext.getString(R.string.err_openai_parse_failed_format, raw.take(200)),
+                                    "HTTP ${response.code}: Invalid translation response JSON",
                                     error,
                                 )
                             }
                         recordInferenceMetrics(
                             usage = parsed.usage,
                             startedAtMs = startedAt,
+                            settings = settings,
                         )
                         parsed.choices.firstOrNull()?.message?.content?.trim()
-                            ?: throw TranslationException(appContext.getString(R.string.err_openai_no_choices))
+                            ?: throw TranslationException("HTTP ${response.code}: " +
+                                appContext.appString(R.string.err_openai_no_choices))
                     }
+                    StructuredOpenAiResponse(response.code, text)
                 }
             }.also { translated ->
                 TranslationRequestAudit.logStructuredResponse(
                     requestId = requestId,
                     engine = "OPENAI",
-                    body = translated,
+                    body = translated.content,
                 )
                 Timber.i(
                     "OpenAI request=%s completed kind=translation_batch elapsedMs=%d outputChars=%d",
                     requestId,
                     System.currentTimeMillis() - startedAt,
-                    translated.length,
+                    translated.content.length,
                 )
             }
         } catch (error: CancellationException) {
@@ -286,6 +325,16 @@ class OpenAiTranslator @Inject constructor(
                 System.currentTimeMillis() - startedAt,
             )
             throw error
+        } catch (error: StreamUsageOptionRejectedException) {
+            // The capability is now marked unsupported, so the retry omits stream_options.
+            Timber.w(error, "OpenAI request=%s rejected stream_options; retry once without field", requestId)
+            return executeStructuredBatchAttempt(
+                attempt = attempt,
+                settings = settings,
+                allowVisualFallback = allowVisualFallback,
+                allowResponseFormatFallback = allowResponseFormatFallback,
+                onPreview = onPreview,
+            )
         } catch (error: JsonResponseFormatRejectedException) {
             RemoteJsonResponseFormatCapability.tracker.recordUnsupported(
                 responseFormatCapabilityKey
@@ -301,6 +350,7 @@ class OpenAiTranslator @Inject constructor(
                     settings = settings,
                     allowVisualFallback = allowVisualFallback,
                     allowResponseFormatFallback = false,
+                    onPreview = onPreview,
                 )
             }
             throw error
@@ -316,6 +366,7 @@ class OpenAiTranslator @Inject constructor(
                     settings = settings.copy(runtimeTranslationVisualContext = null),
                     allowVisualFallback = false,
                     allowResponseFormatFallback = allowResponseFormatFallback,
+                    onPreview = onPreview,
                 )
             }
             throw error
@@ -330,7 +381,7 @@ class OpenAiTranslator @Inject constructor(
         }
         val visualResult = visualContext?.let { visual ->
             VisualTranslationResponsePolicy.validateAndNormalize(
-                raw = translated,
+                raw = translated.content,
                 context = visual,
                 expectedIndexes = attempt.activeIndexes,
                 json = json,
@@ -344,9 +395,9 @@ class OpenAiTranslator @Inject constructor(
                 )
             }
         }
-        val normalizedTranslated = visualResult?.normalizedPayload ?: translated
+        val normalizedTranslated = visualResult?.normalizedPayload ?: translated.content
         val visualResponseComplete = visualResult?.complete ?: StructuredBatchResponseParser.parse(
-            raw = translated,
+            raw = translated.content,
             expectedIndexes = attempt.activeIndexes,
             json = json,
         ).batchComplete
@@ -365,9 +416,10 @@ class OpenAiTranslator @Inject constructor(
                 settings = settings.copy(runtimeTranslationVisualContext = null),
                 allowVisualFallback = false,
                 allowResponseFormatFallback = allowResponseFormatFallback,
+                onPreview = onPreview,
             )
         }
-        return normalizedTranslated
+        return translated.copy(content = normalizedTranslated)
     }
 
     private fun shouldUseStructuredBatch(settings: Settings): Boolean =
@@ -378,6 +430,8 @@ class OpenAiTranslator @Inject constructor(
         response: okhttp3.Response,
         requestId: String,
         startedAt: Long,
+        settings: Settings,
+        preview: StructuredBatchStreamPreview? = null,
     ): String {
         val body = response.body ?: throw TranslationException("empty response body")
         val accumulated = StringBuilder()
@@ -430,6 +484,7 @@ class OpenAiTranslator @Inject constructor(
                                 )
                             }
                             accumulated.append(event.content)
+                            preview?.append(event.content)
                         }
                     }
                 }
@@ -458,12 +513,13 @@ class OpenAiTranslator @Inject constructor(
             recordInferenceMetrics(
                 usage = usage,
                 startedAtMs = startedAt,
+                settings = settings,
                 firstTokenMs = firstTokenMs,
             )
         }
         return accumulated.toString().trim()
             .takeIf(String::isNotEmpty)
-            ?: throw TranslationException(appContext.getString(R.string.err_openai_no_choices))
+            ?: throw TranslationException(appContext.appString(R.string.err_openai_no_choices))
     }
 
     override suspend fun translate(source: String, settings: Settings): String? {
@@ -493,20 +549,24 @@ class OpenAiTranslator @Inject constructor(
             withContext(Dispatchers.IO) {
                 timedClient.newCall(request).execute().use { resp ->
                     val raw = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) throw TranslationException("HTTP ${resp.code}: ${raw.take(200)}")
+                    if (!resp.isSuccessful) {
+                        throw TranslationException(openAiHttpFailureDetail(resp.code, raw, resp.message, settings.apiKey, json))
+                    }
                     val parsed = runCatching { json.decodeFromString<ChatResponse>(raw) }
                         .getOrElse {
                             throw TranslationException(
-                                appContext.getString(R.string.err_openai_parse_failed_format, raw.take(200)),
+                                "HTTP ${resp.code}: Invalid translation response JSON",
                                 it
                             )
                         }
                     recordInferenceMetrics(
                         usage = parsed.usage,
                         startedAtMs = startedAt,
+                        settings = settings,
                     )
                     parsed.choices.firstOrNull()?.message?.content?.trim()
-                        ?: throw TranslationException(appContext.getString(R.string.err_openai_no_choices))
+                        ?: throw TranslationException("HTTP ${resp.code}: " +
+                            appContext.appString(R.string.err_openai_no_choices))
                 }
             }
         } catch (error: CancellationException) {
@@ -557,33 +617,46 @@ class OpenAiTranslator @Inject constructor(
         val startedAt = System.currentTimeMillis()
         var firstTokenLogged = false
         Timber.i("OpenAI request=%s started stream=true model=%s", requestId, settings.model)
-        val request = buildRequest(resolvedRequest, settings, stream = true)
-        TranslationRequestAudit.log(
-            requestId, "OPENAI", "translation", true, request,
-        )
         val timedClient = client.withApiTimeout(resolvedRequest.timeoutSeconds)
-        val response = try {
-            timedClient.newCall(request).execute()
-        } catch (error: CancellationException) {
-            Timber.i(
-                "OpenAI request=%s cancelled elapsedMs=%d reason=coroutine_cancelled",
-                requestId,
-                System.currentTimeMillis() - startedAt,
+        fun openStream(): okhttp3.Response {
+            val request = buildRequest(resolvedRequest, settings, stream = true)
+            TranslationRequestAudit.log(
+                requestId, "OPENAI", "translation", true, request,
             )
-            throw error
-        } catch (error: Throwable) {
-            Timber.w(
-                error,
-                "OpenAI request=%s failed elapsedMs=%d before_response=true",
-                requestId,
-                System.currentTimeMillis() - startedAt,
-            )
-            throw error
+            return try {
+                timedClient.newCall(request).execute()
+            } catch (error: CancellationException) {
+                Timber.i(
+                    "OpenAI request=%s cancelled elapsedMs=%d reason=coroutine_cancelled",
+                    requestId,
+                    System.currentTimeMillis() - startedAt,
+                )
+                throw error
+            } catch (error: Throwable) {
+                Timber.w(
+                    error,
+                    "OpenAI request=%s failed elapsedMs=%d before_response=true",
+                    requestId,
+                    System.currentTimeMillis() - startedAt,
+                )
+                throw error
+            }
         }
+        var response = openStream()
         if (!response.isSuccessful) {
             val raw = response.body?.string().orEmpty()
             response.close()
-            throw TranslationException("HTTP ${response.code}: ${raw.take(200)}")
+            if (!StreamUsageOptionCapability.handleRejection(settings, response.code, raw)) {
+                throw TranslationException(openAiHttpFailureDetail(response.code, raw, response.message, settings.apiKey, json))
+            }
+            // Marked unsupported above, so the retry omits stream_options.
+            Timber.w("OpenAI request=%s rejected stream_options; retry once without field", requestId)
+            response = openStream()
+            if (!response.isSuccessful) {
+                val retryRaw = response.body?.string().orEmpty()
+                response.close()
+                throw TranslationException(openAiHttpFailureDetail(response.code, retryRaw, response.message, settings.apiKey, json))
+            }
         }
         val body = response.body ?: run {
             response.close()
@@ -648,6 +721,7 @@ class OpenAiTranslator @Inject constructor(
             recordInferenceMetrics(
                 usage = usage,
                 startedAtMs = startedAt,
+                settings = settings,
                 firstTokenMs = firstTokenMs,
             )
         }
@@ -657,6 +731,7 @@ class OpenAiTranslator @Inject constructor(
     private fun recordInferenceMetrics(
         usage: ChatUsage?,
         startedAtMs: Long,
+        settings: Settings,
         firstTokenMs: Long? = null,
     ) {
         performanceDiagnostics.recordLlmInference(
@@ -665,7 +740,19 @@ class OpenAiTranslator @Inject constructor(
             inputTokens = usage?.promptTokens,
             outputTokens = usage?.completionTokens,
         )
+        tokenUsageRecorder.record(
+            provider = TokenUsageProviders.fromBaseUrl(settings.baseUrl),
+            model = settings.model,
+            usage = usage?.toTokenUsage(),
+            startedAtMs = startedAtMs,
+        )
     }
+
+    internal suspend fun fetchModelIds(settings: Settings): List<String> = modelListClient.fetch(
+        chatModelListUrl((ensureSlash(settings.baseUrl.trim()) + "models").toHttpUrl()),
+        settings.apiKey,
+        OpenAiRequestPolicy.remoteLlmTimeoutSeconds(settings.apiTimeoutSeconds),
+    )
 
     /**
      * 测试连通性：优先 `GET ${baseUrl}models` 拉 model 列表（多数 OpenAI 兼容厂商都提供，
@@ -674,26 +761,23 @@ class OpenAiTranslator @Inject constructor(
      */
     override suspend fun testConnection(settings: Settings): TestResult {
         if (settings.apiKey.isBlank()) {
-            return TestResult(false, appContext.getString(R.string.err_openai_no_api_key))
+            return TestResult(false, appContext.appString(R.string.err_openai_no_api_key))
         }
         val timedClient = client.withApiTimeout(
             OpenAiRequestPolicy.remoteLlmTimeoutSeconds(settings.apiTimeoutSeconds),
         )
-        val modelsUrl = (ensureSlash(settings.baseUrl) + "models").toHttpUrl()
         val modelsResult = try {
-            modelListClient.fetch(
-                modelsUrl, settings.apiKey,
-                OpenAiRequestPolicy.remoteLlmTimeoutSeconds(settings.apiTimeoutSeconds),
-            )
+            fetchModelIds(settings)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             null
         }
+
         if (!modelsResult.isNullOrEmpty()) {
             return TestResult(
                 true,
-                appContext.getString(R.string.settings_test_ok_openai_models_format, modelsResult.size),
+                appContext.appString(R.string.settings_test_ok_openai_models_format, modelsResult.size),
                 models = modelsResult
             )
         }
@@ -726,7 +810,7 @@ class OpenAiTranslator @Inject constructor(
                     val latency = System.currentTimeMillis() - start
                     TestResult(
                         true,
-                        appContext.getString(
+                        appContext.appString(
                             R.string.settings_test_ok_openai_chat_format,
                             settings.model,
                             latency.toInt()
@@ -741,7 +825,7 @@ class OpenAiTranslator @Inject constructor(
 
     private fun validate(settings: Settings) {
         if (settings.apiKey.isBlank()) {
-            throw TranslationException(appContext.getString(R.string.err_openai_no_api_key))
+            throw TranslationException(appContext.appString(R.string.err_openai_no_api_key))
         }
     }
 
@@ -771,11 +855,13 @@ class OpenAiTranslator @Inject constructor(
 
         val targetDisplay = Languages.nameOf(appContext, settings.targetLang)
         val sourceDisplay = Languages.nameOf(appContext, settings.sourceLang)
-        val systemPrompt = if (compact) {
-            compactDictionaryPrompt(sourceDisplay, targetDisplay)
-        } else {
-            fullDictionaryPrompt(sourceDisplay, targetDisplay) + settings.runtimeTranslationContext
-        }
+        val systemPrompt = DictionaryPromptPolicy.resolve(
+            appContext,
+            settings.runtimeTranslationContext,
+            sourceDisplay,
+            targetDisplay,
+            compact,
+        )
         val thinking = RemoteThinkingPolicy.openAi(
             baseUrl = settings.baseUrl,
             model = settings.model,
@@ -833,6 +919,7 @@ class OpenAiTranslator @Inject constructor(
             )
 
             var retryWithoutResponseFormat = false
+            val wordStartedAt = System.currentTimeMillis()
             val raw = try {
                 withContext(Dispatchers.IO) {
                     timedClient.newCall(request).execute().use { resp ->
@@ -856,6 +943,13 @@ class OpenAiTranslator @Inject constructor(
                         }
                         runCatching { json.decodeFromString<ChatResponse>(body) }
                             .getOrNull()
+                            ?.also { parsed ->
+                                recordInferenceMetrics(
+                                    usage = parsed.usage,
+                                    startedAtMs = wordStartedAt,
+                                    settings = settings,
+                                )
+                            }
                             ?.choices?.firstOrNull()?.message?.content?.trim()
                     }
                 }
@@ -916,11 +1010,15 @@ class OpenAiTranslator @Inject constructor(
         val sourceDisplay = Languages.nameOf(appContext, settings.sourceLang)
         return OpenAiRequestPolicy.resolve(
             text = text,
-            systemPromptTemplate = settings.promptTemplate,
+            systemPromptTemplate = appContext.translationPrompt(
+                settings.promptTemplate,
+                appContext.appString(R.string.default_prompt),
+            ),
             sourceDisplay = sourceDisplay,
             targetDisplay = targetDisplay,
             runtimeContext = runtimeContext,
             options = settings.openAiRequestOptions,
+            defaultSystemPromptSuffix = appContext.appString(R.string.settings_openai_system_suffix_default),
             networkRequestTimeoutSeconds = settings.apiTimeoutSeconds,
             textAlreadyPrepared = textAlreadyPrepared,
             conversationHistory = settings.runtimeTranslationPromptContext
@@ -958,6 +1056,7 @@ class OpenAiTranslator @Inject constructor(
             stream = stream,
             maxTokens = resolved.maxTokens,
             responseFormat = responseFormat,
+            streamOptions = if (stream && StreamUsageOptionCapability.shouldSend(settings)) ChatStreamOptions() else null,
         )
         val payload = RemoteThinkingPolicy.mergeIntoPayload(
             payload = json.encodeToString(body),

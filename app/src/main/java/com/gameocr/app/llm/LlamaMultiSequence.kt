@@ -1,7 +1,18 @@
 package com.gameocr.app.llm
 
+import androidx.annotation.Keep
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+
+/** Called synchronously on the JNI caller thread, never from a llama worker. */
+@Keep
+internal class NativeSequenceCompletion(
+    private val deliver: (Int, String, Int) -> Unit,
+) {
+    fun completed(index: Int, text: String, tokens: Int) = deliver(index, text, tokens)
+}
 
 /** Independent-prompt multi-sequence generation backed by one batched llama_decode loop. */
 internal object LlamaMultiSequence {
@@ -16,7 +27,16 @@ internal object LlamaMultiSequence {
         val totalMs: Double,
         val inputTokens: Int,
         val outputTokens: Int,
-    )
+    ) {
+        operator fun plus(other: Metrics): Metrics = Metrics(
+            initMs = initMs + other.initMs,
+            prefillMs = prefillMs + other.prefillMs,
+            decodeMs = decodeMs + other.decodeMs,
+            totalMs = totalMs + other.totalMs,
+            inputTokens = inputTokens + other.inputTokens,
+            outputTokens = outputTokens + other.outputTokens,
+        )
+    }
 
     data class Result(
         val outputs: List<String>,
@@ -47,16 +67,25 @@ internal object LlamaMultiSequence {
         predictLengths: List<Int>,
         maxOutputLines: List<Int> = List(prompts.size) { 0 },
         markLimitAsInvalid: Boolean = false,
+        onComplete: ((Int, String) -> Unit)? = null,
     ): Result? {
         if (prompts.size !in 1..MAX_SEQUENCE_COUNT || prompts.any(String::isEmpty)) return null
         if (predictLengths.size != prompts.size || predictLengths.any { it < 1 }) return null
         if (maxOutputLines.size != prompts.size || maxOutputLines.any { it < 0 }) return null
         val nativeResult = withContext(Dispatchers.IO) {
+            val context = currentCoroutineContext()
+            val completion = onComplete?.let { callback ->
+                NativeSequenceCompletion { index, text, _ ->
+                    context.ensureActive()
+                    callback(index, text)
+                }
+            }
             val outputs = generateNative(
                 prompts = prompts.toTypedArray(),
                 predictLengths = predictLengths.toIntArray(),
                 maxOutputLines = maxOutputLines.toIntArray(),
                 markLimitAsInvalid = markLimitAsInvalid,
+                completion = completion,
             )
             outputs to if (outputs != null) lastMetricsNative() else null
         }
@@ -90,9 +119,10 @@ internal object LlamaMultiSequence {
         predictLengths: IntArray,
         maxOutputLines: IntArray,
         markLimitAsInvalid: Boolean,
+        completion: NativeSequenceCompletion?,
     ): Array<String>?
 
     private external fun lastMetricsNative(): DoubleArray?
 
-    private const val METRICS_FIELD_COUNT = 6
+    const val METRICS_FIELD_COUNT = 6
 }

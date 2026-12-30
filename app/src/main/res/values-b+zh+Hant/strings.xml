@@ -44,7 +44,6 @@
     <string name="region_info_full">目前：全螢幕</string>
     <string name="region_info_set">區域：%1$d × %2$d @ (%3$d, %4$d)</string>
 
-    <string name="main_logs">記錄檔</string>
     <string name="main_settings">設定</string>
     <string name="main_action_grant_overlay_first">請先授予懸浮視窗權限</string>
     <string name="main_action_stop">停止擷取服務</string>
@@ -59,7 +58,6 @@
     <string name="quick_settings_tile_title">快速設定圖塊</string>
     <string name="quick_settings_tile_description">從快速設定啟動或停止螢幕擷取。</string>
     <string name="quick_settings_tile_add">新增至快速設定</string>
-    <string name="settings_btn_a11y_enabled">無障礙服務已啟用 ✓</string>
     <string name="main_btn_pick_region">選取區域</string>
     <string name="main_btn_clear_region">清除區域（使用全螢幕）</string>
     <string name="main_clear_region_dialog_title">清除擷取區域？</string>
@@ -509,10 +507,6 @@
     <!-- TTS output -->
     <string name="settings_tts_enable">啟用 TTS 輸出</string>
     <string name="settings_tts_enable_hint">在劃詞翻譯中，於原文與譯文後顯示喇叭按鈕。僅在點按喇叭按鈕時才會開始朗讀。</string>
-    <string name="settings_tts_provider_label">TTS 供應商</string>
-    <string name="settings_tts_group_on_device">裝置端（系統引擎，無 API 費用）</string>
-    <string name="settings_tts_group_local">本機（電腦／區域網路 HTTP 服務）</string>
-    <string name="settings_tts_group_online">線上（供應商 API，可能產生費用）</string>
     <string name="settings_tts_provider_system">系統內建</string>
     <string name="settings_tts_provider_generic_http">通用 HTTP</string>
     <string name="settings_tts_provider_volc">火山引擎</string>
@@ -768,7 +762,6 @@
     <string name="settings_preprocess_binarize">Otsu 二值化（複雜背景）</string>
     <string name="settings_overlay_style_adaptive">依螢幕調整</string>
     <string name="settings_overlay_style_adaptive_desc">對於貼附在原文上的區塊：自動調整顏色、背景與文字大小。使用 PaddleOCR 或 Manga OCR 時，經驗證的漫畫對話框也會使用貼合形狀的擦除與排版；失敗時會退回現有的矩形顯示。</string>
-    <string name="settings_overlay_adaptive_layout_locked">啟用後，位置會固定為零偏移的重疊並啟用換行，同時停用「避免遮蓋其他文字」。關閉後會還原已儲存的版面。</string>
     <string name="settings_overlay_theme_label">疊加層主題</string>
     <string name="settings_theme_classic_dark">經典深色</string>
     <string name="settings_theme_amber_gold">琥珀金</string>
@@ -831,12 +824,8 @@
     <string name="settings_overlay_preview_sample">你好，世界。\n今天天氣真好。</string>
     <string name="settings_render_mode_label">顯示模式</string>
     <string name="settings_render_blocks_chip">貼附文字</string>
-    <string name="settings_translation_block_interaction_label">譯文區塊複製</string>
     <string name="settings_translation_block_interaction_copy_button">長按選取</string>
-    <string name="settings_translation_block_interaction_open_panel">點按選取</string>
     <string name="settings_translation_block_interaction_vertical_help">直式譯文區塊不支援直接長按選取文字。若要複製直式文字，請使用「點按選取」，並從可選取的文字面板中複製。</string>
-    <string name="settings_translation_block_interaction_copy_button_hint">長按譯文區塊可顯示系統選取控點，並複製任意範圍。點按仍會關閉翻譯層。</string>
-    <string name="settings_translation_block_interaction_open_panel_hint">點選翻譯區塊可開啟面板，在其中選取部分文字，或複製完整原文或譯文。</string>
     <string name="settings_render_banner_chip">底部橫幅</string>
     <string name="settings_render_floating_window_chip">浮動視窗</string>
     <string name="settings_floating_window_content_label">浮動視窗內容</string>
@@ -857,9 +846,6 @@
     <string name="settings_placement_above_chip">上方</string>
     <string name="settings_offset_x_format">水平偏移（X）：%1$d px</string>
     <string name="settings_offset_y_format">垂直偏移（Y）：%1$d px</string>
-    <string name="settings_allow_wrap">允許文字換行（關閉＝強制單行）</string>
-    <string name="settings_avoid_collision">避免遮蓋其他文字（四向碰撞偵測）</string>
-    <string name="settings_avoid_collision_hint">啟用碰撞偵測後：覆蓋層不會侵入右側下一個文字方塊；換行後的高度會縮小以適應下方方塊。</string>
     <string name="settings_merge_adjacent">合併同一列相鄰方塊（避免碎片化重疊）</string>
     <string name="settings_merge_adjacent_hint">在漫畫／字幕中，OCR 常把一句話切成相鄰的小方塊（\"WHEN SHE | SOBERS UP. | THANK\"），導致覆蓋層重疊。啟用後會先合併成一個方塊再翻譯，從源頭消除重疊。</string>
     <string name="settings_merge_strength_label">合併強度</string>
@@ -912,8 +898,6 @@
     <string name="performance_overlay_memory">記憶體：%1$s</string>
     <string name="performance_overlay_cpu">CPU：%1$s</string>
     <string name="performance_overlay_cpu_cores_value">%1$s 核心</string>
-    <string name="settings_batch_cumulative_completion_time_label">批次累計完成時間</string>
-    <string name="settings_batch_cumulative_completion_time_hint">啟用後，翻譯記錄檔會顯示從整批開始到每個項目完成的經過時間。停用時，則顯示單一項目或原生群組的耗時。</string>
     <string name="settings_ocr_screenshot_saving_label">儲存 OCR 截圖</string>
     <string name="settings_ocr_screenshot_saving_hint">儲存 OCR 使用的截圖並附加到執行記錄檔。漫畫 OCR 也會儲存 OCR 四邊形、文字擦除遮罩與對話框內部遮罩，供原型驗證使用。每個應用程式行程最多 8 張截圖與 4 組漫畫遮罩。</string>
     <string name="settings_hide_ocr_no_text_hint_label">隱藏 OCR 無有效文字提示</string>
@@ -1076,7 +1060,6 @@
     <string name="settings_manga_ocr_imported_format">已匯入 %1$d 個檔案 → %2$s</string>
 
     <!-- Logs page -->
-    <string name="log_title">記錄檔</string>
     <string name="log_copy">複製到剪貼簿</string>
     <string name="log_share">分享記錄檔</string>
     <string name="log_clear">清除記錄檔</string>
@@ -1086,7 +1069,6 @@
     <string name="log_filter_capture">擷取</string>
     <string name="log_empty_no_logs">尚無記錄檔，擷取服務執行後就會顯示在這裡。</string>
     <string name="log_empty_no_match">沒有符合目前篩選條件的記錄檔</string>
-    <string name="log_load_more_format">顯示 %1$d/%2$d。載入較舊的記錄檔</string>
     <string name="log_all_loaded_format">已載入全部 %1$d 筆記錄檔</string>
     <string name="log_category_capture">擷取</string>
     <string name="log_category_speech">語音</string>
@@ -1553,7 +1535,6 @@
     <string name="input_translation_cancelled">已取消輸入翻譯</string>
     <string name="input_translation_accessibility_required">請先在系統無障礙設定中啟用螢幕翻譯</string>
     <string name="input_translation_no_focused_input">請先輕點要翻譯的輸入欄位</string>
-    <string name="input_translation_wechat_unsupported">微信目前不支援輸入翻譯。</string>
     <string name="input_translation_password_rejected">絕不會讀取密碼輸入欄位</string>
     <string name="input_translation_not_editable">無法讀取並取代此輸入欄位</string>
     <string name="input_translation_empty_input">目前的輸入欄位是空的</string>
@@ -1690,7 +1671,6 @@
     <string name="settings_translation_preset_missing_models_format">缺少必要模型：%1$s。請先下載或匯入後再套用此預設組合。</string>
     <string name="settings_translation_preset_local_llm_unsupported">此裝置不支援裝置端 LLM</string>
     <string name="settings_translation_preset_android_unsupported_title">不支援此 Android 版本</string>
-    <string name="settings_translation_preset_android_unsupported_message">此預設組合包含需要 Android 13 或更新版本的本機模型。\n目前裝置：Android %1$s\n\n建議改用其他可用的翻譯或 OCR 引擎。</string>
     <string name="settings_translation_preset_android_unsupported_confirm">知道了</string>
     <string name="settings_translation_preset_missing_llm_format">%1$s</string>
     <string name="settings_translation_preset_missing_paddle_format">PP-OCR %1$s</string>
@@ -1730,7 +1710,6 @@
     <string name="settings_bundle_import_confirm_message">將匯入 %1$d 組預設組；依名稱取代的預設組：%2$s。字型檔案：%3$d。術語：%4$d。將略過的不相容設定欄位：%5$d。此裝置會保留 %6$d 個受保護的憑證、私有連線、執行階段與幾何欄位。</string>
     <string name="settings_bundle_imported_format">已匯入設定、%1$d 組預設組、%3$d 個字型與 %4$d 筆術語；已取代 %2$d 組預設組，並略過 %5$d 個不相容的設定欄位。</string>
     <string name="preset_quick_title">切換預設組</string>
-    <string name="preset_quick_summary_format">OCR：%1$s\n翻譯器：%2$s\n語言：%3$s → %4$s\nTTS：%5$s</string>
     <string name="preset_quick_applied_format">已套用預設組：%1$s</string>
     <string name="language_quick_title">來源 → 目標</string>
     <string name="language_quick_updated_format">語言：%1$s → %2$s</string>
@@ -1836,7 +1815,6 @@
     <string name="settings_openai_system_suffix">系統提示詞後綴</string>
     <string name="settings_openai_system_suffix_hint">附加在主提示詞之後。若伺服器要求使用其固定的系統提示詞，請留空。</string>
     <string name="settings_thinking_parameter_format">思考參數格式</string>
-    <string name="settings_thinking_parameter_format_hint">僅變更思考欄位，不影響 API 位址或請求協定。自動模式僅辨識官方端點；未知的相容服務不會收到思考欄位。</string>
     <string name="settings_thinking_format_auto">自動偵測</string>
     <string name="settings_thinking_format_openai_chat">OpenAI Chat Completions</string>
     <string name="settings_thinking_format_openai_responses">OpenAI Responses 欄位</string>
@@ -2064,7 +2042,6 @@
     <string name="onboarding_method_offline">離線翻譯</string>
     <string name="onboarding_method_offline_desc">下載所選的語言包並在此裝置上執行，不需 API 金鑰。</string>
     <string name="onboarding_method_offline_manga_desc">日文 → 簡體中文漫畫建議使用：Manga OCR 辨識 + 裝置端 Sakura 翻譯。必要元件會自動下載。</string>
-    <string name="onboarding_method_offline_manga_multilingual_desc">此語言建議使用：來源語言 OCR + 裝置端 Hy-MT2 翻譯。</string>
     <string name="onboarding_method_offline_mlkit_fallback_desc">此裝置無法執行本機 LLM，因此離線翻譯將使用 ML Kit。漫畫辨識仍使用建議的 OCR。</string>
     <string name="onboarding_method_cloud">雲端 LLM</string>
     <string name="onboarding_method_cloud_desc">只有此選項支援點選取詞翻譯。請選擇供應商並輸入其 URL、API 金鑰與模型名稱。</string>
@@ -2157,14 +2134,12 @@
     <string name="onboarding_tts_online_desc">使用服務商 API。完成初始設定後，請在 TTS 設定中新增其憑證與語音選項。</string>
 
     <string name="onboarding_summary_title">準備開始翻譯</string>
-    <string name="onboarding_summary_body">請檢視下方的基本設定。儲存時只會變更相關的翻譯與顯示設定。</string>
     <string name="onboarding_summary_languages">語言</string>
     <string name="onboarding_summary_usage">主要用途</string>
     <string name="onboarding_summary_display">顯示</string>
     <string name="onboarding_summary_translation">翻譯器</string>
     <string name="onboarding_summary_tts">TTS</string>
     <string name="onboarding_summary_manga_offline">Manga OCR + Sakura</string>
-    <string name="onboarding_summary_manga_multilingual_offline">來源語言 OCR + Hy-MT2</string>
     <string name="onboarding_summary_mlkit_offline">建議 OCR + ML Kit 離線翻譯</string>
     <string name="onboarding_summary_manga_defaults">已開啟漫畫建議設定：自適應圖片樣式，並對每個偵測到的文字區域分別翻譯。</string>
     <string name="settings_translation_mode">翻譯模式</string>
@@ -2332,7 +2307,6 @@
     <string name="model_init_auto_hint">留空則自動選擇。</string>
     <string name="model_memory_idle_hint">0 表示停用自動卸載。</string>
     <string name="model_init_gpu_layers_hint">-1 表示使用所有層。</string>
-    <string name="model_init_experimental_hint">GPU 加速與量化快取可能無法在目前的裝置或模型上運作。</string>
     <string name="gallery_import_title">新增任務</string>
     <string name="gallery_import_subtitle">圖片在哪裡？</string>
     <string name="gallery_import_pick">選擇圖片</string>
@@ -2341,13 +2315,9 @@
     <string name="gallery_import_album_sub">翻譯整本相簿。只會要求一次相片存取權限。</string>
     <string name="gallery_import_album_sub_denied">需要相片存取權限，目前已關閉</string>
     <string name="gallery_import_folder">選擇資料夾</string>
-    <string name="gallery_import_folder_sub">任何資料夾皆可，例如漫畫章節。依檔案名稱排序。</string>
     <string name="gallery_import_reading">正在讀取資料夾…</string>
     <string name="gallery_import_reading_sub">正在尋找圖片並依檔案名稱排序</string>
     <string name="gallery_import_folder_empty">此資料夾中沒有圖片。</string>
-    <string name="gallery_access_title">允許相片存取權限以列出相簿</string>
-    <string name="gallery_access_message">Android 只會將整本相簿分享給可讀取你相片的應用程式。Screen Translator 只會為了建立此任務而讀取。</string>
-    <string name="gallery_access_alt">不想授權？不需此權限，仍可使用「選擇圖片」或「選擇資料夾」。</string>
     <string name="gallery_access_continue">繼續</string>
     <string name="gallery_access_not_now">稍後再說</string>
     <string name="gallery_access_denied">相片存取權限已關閉。仍可使用「選擇圖片」或「選擇資料夾」。</string>
@@ -2447,9 +2417,7 @@
     <string name="a11y_speech_pause">暫停語音辨識</string>
     <string name="a11y_speech_resume">繼續語音辨識</string>
     <string name="asr_permission_explanation">擷取影片播放的音訊需要錄音權限。此功能不會使用麥克風。</string>
-    <string name="asr_error_audio_denied">未授予錄音權限，無法辨識播放中的音訊。</string>
     <string name="asr_error_projection_canceled">未授權擷取系統音訊，辨識尚未開始。</string>
-    <string name="asr_error_capture_stopped">系統音訊擷取已停止。</string>
     <string name="asr_notice_no_audio">未偵測到播放音訊。請確認影片正在播放，且播放器允許音訊擷取。</string>
     <string name="asr_error_model_unavailable">請先下載或匯入辨識模型。</string>
     <string name="asr_error_cloud_not_configured">請先輸入雲端辨識的 API 金鑰。</string>

@@ -105,17 +105,25 @@ internal class SpeechSessionController(
         installer.registerModelReleaser(modelReleaser)
     }
 
-    fun start(projection: MediaProjection) = command("start") {
+    fun start(projection: MediaProjection?, source: com.gameocr.app.data.AsrAudioSource = com.gameocr.app.data.AsrAudioSource.SYSTEM_AUDIO) = command("start") {
         if (state != SpeechBallState.IDLE) return@command
+        // One log task per session; pause and resume continue it, stop or failure closes it.
+        logRepository.beginSession(LogRepository.TaskKind.SPEECH)
         setState(SpeechBallState.PREPARING)
         nextGeneration()
         val current = settings()
+        if (current.asrAudioSource != source) {
+            setState(SpeechBallState.IDLE)
+            return@command
+        }
         hintSettings = current
         refreshHints(current)
         val language = AsrLanguagePolicy.effective(current.asrEngine, current.asrLanguage, current.asrCloudModel, current.asrCloudProvider, current.asrCloudConnections)
         val model = AsrModelId.forSettings(current.asrEngine, current.asrWhisperVariant)
         val durations = AsrSegmentationPolicy.durations(current)
-        needsRemoteReady = model == null && (current.asrCloudProvider != AsrCloudProvider.OPENAI_COMPATIBLE ||
+        // HTTP file transcription has no session handshake; it is ready as soon as capture starts.
+        needsRemoteReady = model == null && current.asrCloudProvider != AsrCloudProvider.DEEPSEEK &&
+            (current.asrCloudProvider != AsrCloudProvider.OPENAI_COMPATIBLE ||
                 current.asrCloudConnections.openAiTransport == com.gameocr.app.data.OpenAiAsrTransport.REALTIME_TRANSCRIPTION)
         readiness.begin(generation, needsRemoteReady)
         SpeechStartPolicy.blockReason(current, model?.let { installer.checkInstalled(it) != null })?.let { block ->
@@ -147,6 +155,9 @@ internal class SpeechSessionController(
                                 com.gameocr.app.data.OpenAiAsrTransport.REALTIME_TRANSCRIPTION -> OpenAiRealtimeAsrEngine(httpClient, assets,
                                     current.asrCloudConnections, language, sink, failed, sessionMetrics, ready, durations = checkNotNull(durations), hintSource = hintSource)
                             }
+                            AsrCloudProvider.DEEPSEEK -> HttpTranscriptionEngine(httpClient, assets,
+                                current.asrCloudConnections, language, sink, failed, sessionMetrics, durations = checkNotNull(durations),
+                                hintSource = hintSource, adapter = DeepSeekAsrAdapter(current.deepSeekToolsApiKey))
                             AsrCloudProvider.TENCENT, AsrCloudProvider.VOLCENGINE -> NativeCloudSpeechEngine(httpClient,
                                 current.asrCloudProvider, current.asrCloudConnections, sink, failed, sessionMetrics,
                                 onReady = ready, tencentSecretId = current.tencentSecretId, tencentSecretKey = current.tencentSecretKey,
@@ -181,9 +192,12 @@ internal class SpeechSessionController(
             failToIdle(R.string.asr_error_model_load_failed)
             return@command
         }
-        val created = PlaybackAudioCapture.create(projection, Process.myUid())
+        val created = if (source == com.gameocr.app.data.AsrAudioSource.MICROPHONE) {
+            PlaybackAudioCapture.createMicrophone()
+        } else projection?.let { PlaybackAudioCapture.create(it, Process.myUid()) }
+        Timber.i("[asr] capture source=%s transcriptionOnly=%s", source, com.gameocr.app.data.AsrTranscriptionPolicy.enabled(current))
         if (created == null) {
-            Timber.w("[asr] playback capture could not be initialized")
+            Timber.w("[asr] audio capture could not be initialized")
             releaseEngine()
             failToIdle(R.string.asr_error_capture_stopped)
             return@command
@@ -251,6 +265,7 @@ internal class SpeechSessionController(
         releaseEngine()
         logMetrics("stop")
         setState(SpeechBallState.IDLE)
+        logRepository.endSession(LogRepository.TaskKind.SPEECH)
     }
 
     private fun startLoop(active: PlaybackAudioCapture) {
@@ -317,7 +332,8 @@ internal class SpeechSessionController(
                 } else {
                     silentMs += PlaybackAudioCapture.READ_MS
                 }
-                if (!heardAudio && !noticeShown && silentMs >= NO_AUDIO_NOTICE_MS) {
+                if (current?.asrAudioSource == com.gameocr.app.data.AsrAudioSource.SYSTEM_AUDIO &&
+                    !heardAudio && !noticeShown && silentMs >= NO_AUDIO_NOTICE_MS) {
                     noticeShown = true
                     listener.onNotice(R.string.asr_notice_no_audio)
                 }
@@ -399,6 +415,7 @@ internal class SpeechSessionController(
     private fun failToIdle(@StringRes message: Int) {
         logRepository.warn(LogRepository.Category.SPEECH, userMessage(message))
         setState(SpeechBallState.IDLE)
+        logRepository.endSession(LogRepository.TaskKind.SPEECH)
         listener.onNotice(message)
     }
 

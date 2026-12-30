@@ -16,7 +16,7 @@ internal object ShapeTranslationLayoutPolicy {
     fun plan(
         model: BubbleSegmentationPostprocessor.InstanceMask,
         sourceBoxes: List<IntRect>,
-        orientation: ShapeAwareTextLayout.Orientation,
+        sourceOrientation: TextOrientation?,
         maximumFontSizePx: Int,
         sourceGlyphCount: Int = 0,
     ): Plan? {
@@ -39,11 +39,12 @@ internal object ShapeTranslationLayoutPolicy {
             model.pixels[y * model.width + x]
         }
         if (mask.none { it }) return null
-        val heights = sources.map {
-            if (orientation == ShapeAwareTextLayout.Orientation.HORIZONTAL) it.height else it.width
-        }
+        val recognized = sourceOrientation?.takeUnless { it == TextOrientation.UNKNOWN }
+            ?: inferSourceLayoutOrientation(sources, bounds, ambiguousFallback = TextOrientation.HORIZONTAL_LTR)
+        val sourceIsVertical = recognized == TextOrientation.VERTICAL_RTL || recognized == TextOrientation.VERTICAL_LTR
+        val heights = sources.map { if (sourceIsVertical) it.width else it.height }
         val size = translationSourceGlyphHeight(heights, maximumFontSizePx,
-            sourceGlyphCount = if (orientation == ShapeAwareTextLayout.Orientation.HORIZONTAL) 0 else sourceGlyphCount,
+            sourceGlyphCount = if (sourceIsVertical) sourceGlyphCount else 0,
             sourceLineLengthsPx = sources.map { it.height }, maximumHeightPx = maximumFontSizePx.toFloat())
         return Plan(bounds, mask, minOf(maximumFontSizePx,
             requireNotNull(translationGlyphSizeRange(size,100f,constrainToBounds=true)).targetPx),size)

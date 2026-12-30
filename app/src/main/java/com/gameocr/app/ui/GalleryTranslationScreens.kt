@@ -18,7 +18,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
@@ -27,8 +34,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -43,7 +49,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -87,19 +101,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.key
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.PhotoAlbum
@@ -112,11 +129,16 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -138,7 +160,9 @@ import com.gameocr.app.data.TranslationPreset
 import com.gameocr.app.data.TranslationPresetCatalog
 import com.gameocr.app.data.TranslatorEngine
 import com.gameocr.app.gallery.GalleryImageDecoder
+import com.gameocr.app.gallery.GalleryImportEntry
 import com.gameocr.app.gallery.GalleryImportKind
+import com.gameocr.app.gallery.GalleryImportOrder
 import com.gameocr.app.gallery.GalleryImportPolicy
 import com.gameocr.app.gallery.GalleryImportSource
 import com.gameocr.app.gallery.galleryTaskDisplayTitle
@@ -165,8 +189,12 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.floor
+import kotlin.math.min
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GalleryTranslationConfirmScreen(
     selectedUris: List<String>,
@@ -182,25 +210,66 @@ fun GalleryTranslationConfirmScreen(
     val settings by viewModel.settings.collectAsState(initial = null)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    // 来源（相册、文件夹或手选）决定默认标题、可否排序，以及超过 100 张时拆成几个任务。
+    val importViewModel: GalleryImportViewModel = hiltViewModel()
     val isCollection = source.kind != GalleryImportKind.PICKED
+    var imageOrder by rememberSaveable { mutableStateOf(GalleryImportOrder.SOURCE) }
+    var originalSelection by rememberSaveable { mutableStateOf(ArrayList(selectedUris)) }
     var title by rememberSaveable(source.kind, source.name) {
         mutableStateOf(GalleryImportPolicy.defaultTitle(source))
     }
     val parts = remember(selectedUris, source.kind, source.splitMode) {
         GalleryImportPolicy.parts(selectedUris, source.kind, source.splitMode)
     }
-    val previewUris = parts.firstOrNull().orEmpty()
+    val previewUris = remember(selectedUris) { selectedUris.distinct() }
+    val previewUriSet = remember(previewUris) { previewUris.toSet() }
+    val sourceUris = remember(originalSelection, previewUriSet) {
+        (originalSelection + previewUriSet).distinct().filter { it in previewUriSet }
+    }
+    val sourceMetadata = remember(source.entries) { source.entries.associateBy(GalleryImportEntry::uri) }
+    val missingMetadata = remember(sourceUris, sourceMetadata) { sourceUris.filterNot(sourceMetadata::containsKey) }
+    var extraMetadata by remember { mutableStateOf(emptyMap<String, GalleryImportEntry>()) }
+    LaunchedEffect(missingMetadata) {
+        val existing = extraMetadata.filterKeys { it in missingMetadata }
+        extraMetadata = existing + importViewModel.mediaSources
+            .imageEntries(missingMetadata.filterNot(existing::containsKey))
+            .associateBy(GalleryImportEntry::uri)
+    }
+    val sortEntries = remember(sourceUris, sourceMetadata, extraMetadata) {
+        sourceUris.map { uri -> sourceMetadata[uri] ?: extraMetadata[uri] ?: GalleryImportEntry(uri) }
+    }
     val taskImageCount = parts.sumOf { it.size }
     val importState = remember { GalleryImportState() }
     val createdAtPreview = remember {
         DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date())
     }
     var creating by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf("") }
+    var errorMessage by rememberSaveable { mutableStateOf("") }
     var previewIndex by remember { mutableStateOf<Int?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var showPresetSwitcher by rememberSaveable { mutableStateOf(true) }
+    val gridState = rememberLazyGridState()
+    val reorder = remember(gridState) { GalleryThumbnailReorder(gridState) }
+    val draggedUri by remember { derivedStateOf { reorder.drag?.uri } }
+    val dropTarget by remember(previewUriSet) { derivedStateOf { reorder.target(previewUriSet) } }
+    fun moveImage(from: String, to: String) {
+        val moved = GalleryImportPolicy.moveSelection(selectedUris, from, to)
+        if (moved != selectedUris) {
+            imageOrder = GalleryImportOrder.MANUAL
+            onSelectionChanged(moved)
+        }
+    }
+    val latestMoveImage by rememberUpdatedState<(String, String) -> Unit>(::moveImage)
+    val latestPreviewUriSet by rememberUpdatedState(previewUriSet)
+    val dragEnabled = previewUris.size > 1 && !creating
+    LaunchedEffect(sortEntries, imageOrder, draggedUri, creating) {
+        if (imageOrder != GalleryImportOrder.MANUAL && draggedUri == null && !creating) {
+            val ordered = GalleryImportPolicy.orderSelection(selectedUris, sortEntries, imageOrder)
+            if (ordered != selectedUris) onSelectionChanged(ordered)
+        }
+    }
+    LaunchedEffect(draggedUri) {
+        if (draggedUri != null) reorder.scrollWhileDragging()
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     val picker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(
@@ -208,18 +277,21 @@ fun GalleryTranslationConfirmScreen(
         )
     ) { uris ->
         if (uris.isNotEmpty()) {
-            onSelectionChanged(
-                GalleryTranslationWorkPolicy.mergeSelection(
-                    current = selectedUris,
-                    additions = uris.map(Uri::toString),
-                )
+            val merged = GalleryTranslationWorkPolicy.mergeSelection(
+                current = selectedUris,
+                additions = uris.map(Uri::toString),
             )
+            originalSelection = ArrayList(sourceUris + merged.filterNot(previewUriSet::contains))
+            onSelectionChanged(merged)
         }
     }
     BackHandler(enabled = !creating, onBack = onBack)
     GalleryImportHost(
         state = importState,
         onReady = { newSource, uris ->
+            reorder.drag = null
+            originalSelection = ArrayList(uris)
+            imageOrder = GalleryImportOrder.SOURCE
             onSourceChanged(newSource)
             onSelectionChanged(uris)
         },
@@ -241,6 +313,18 @@ fun GalleryTranslationConfirmScreen(
             initialPage = initialPage,
             imageDecoder = viewModel.imageDecoder,
             onDismiss = { previewIndex = null },
+        )
+    }
+    if (errorMessage.isNotBlank()) {
+        CatalystAlertDialog(
+            onDismissRequest = { errorMessage = "" },
+            title = { Text(stringResource(R.string.gallery_confirm_create_dialog_title)) },
+            text = { Text(stringResource(R.string.gallery_confirm_error, errorMessage)) },
+            confirmButton = {
+                TextButton(onClick = { errorMessage = "" }) {
+                    Text(stringResource(R.string.gallery_confirm_create_dialog_confirm))
+                }
+            },
         )
     }
     if (showCreateDialog) {
@@ -317,233 +401,296 @@ fun GalleryTranslationConfirmScreen(
                 .padding(innerPadding)
                 .padding(16.dp),
         ) {
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                item {
-                    GalleryTaskTitleField(
-                        title = title,
-                        onTitleChange = { title = it.take(GalleryImportPolicy.MAX_TITLE_LENGTH) },
-                        defaultTitle = GalleryImportPolicy.defaultTitle(source).ifBlank { createdAtPreview },
-                        enabled = !creating,
-                    )
-                }
-                item {
-                    GallerySourceCard(
-                        source = source,
-                        imageCount = selectedUris.size,
-                        parts = parts.size,
-                        enabled = !creating,
-                        onChange = { importState.open() },
-                    )
-                }
-                item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                        ),
-                        border = BorderStroke(
-                            1.dp,
-                            MaterialTheme.colorScheme.outlineVariant,
-                        ),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text(
-                                stringResource(R.string.gallery_confirm_settings),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            settings?.let { current ->
-                                Text(
-                                    stringResource(
-                                        R.string.gallery_confirm_language,
-                                        Languages.nameOf(context, current.sourceLang),
-                                        Languages.nameOf(context, current.targetLang),
-                                    )
-                                )
-                                Text(
-                                    stringResource(
-                                        R.string.gallery_confirm_ocr,
-                                        stringResource(ocrEngineLabelRes(current.ocrEngine)),
-                                    )
-                                )
-                                Text(
-                                    stringResource(
-                                        R.string.gallery_confirm_translator,
-                                        stringResource(
-                                            translatorEngineLabelRes(current.translatorEngine, current.openAiProvider)
-                                        ),
-                                    )
-                                )
-                            } ?: CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                            Column {
-                                HorizontalDivider()
-                                AnimatedVisibility(
-                                    visible = showPresetSwitcher,
-                                    enter = expandVertically(
-                                        animationSpec = tween(
-                                            durationMillis = 220,
-                                            easing = FastOutSlowInEasing,
-                                        ),
-                                        expandFrom = Alignment.Top,
-                                    ),
-                                    exit = shrinkVertically(
-                                        animationSpec = tween(
-                                            durationMillis = 220,
-                                            easing = FastOutSlowInEasing,
-                                        ),
-                                        shrinkTowards = Alignment.Top,
-                                    ),
-                                ) {
-                                    Column {
-                                        Spacer(modifier = Modifier.height(10.dp))
-                                        GalleryPresetSwitcher(
-                                            settings = settings,
-                                            viewModel = presetViewModel,
-                                            snackbarHostState = snackbarHostState,
-                                        )
+            BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+                val columnCount = galleryThumbnailColumnCount(maxWidth.value)
+                val density = LocalDensity.current
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columnCount),
+                    state = gridState,
+                    modifier = Modifier.fillMaxSize().pointerInput(dragEnabled) {
+                        if (!dragEnabled) return@pointerInput
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            if (reorder.imageAt(down.position, latestPreviewUriSet) == null) return@awaitEachGesture
+                            val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                            reorder.start(held.position, latestPreviewUriSet)
+                            val pickedUp = reorder.drag ?: return@awaitEachGesture
+                            try {
+                                val dropped = drag(held.id) { change ->
+                                    change.consume()
+                                    reorder.drag = pickedUp.copy(pointer = change.position)
+                                }
+                                if (dropped) {
+                                    currentEvent.changes.forEach { change -> change.consume() }
+                                    reorder.target(latestPreviewUriSet)?.let { target ->
+                                        latestMoveImage(pickedUp.uri, target)
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable(
-                                            interactionSource = remember {
-                                                MutableInteractionSource()
-                                            },
-                                            indication = null,
-                                            enabled = !creating,
-                                            role = Role.Button,
-                                            onClick = {
-                                                showPresetSwitcher = !showPresetSwitcher
-                                            },
+                            } finally {
+                                reorder.drag = null
+                            }
+                        }
+                    },
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    galleryFullRow {
+                        GalleryTaskTitleField(
+                            title = title,
+                            onTitleChange = { title = it.take(GalleryImportPolicy.MAX_TITLE_LENGTH) },
+                            defaultTitle = GalleryImportPolicy.defaultTitle(source).ifBlank { createdAtPreview },
+                            enabled = !creating,
+                        )
+                    }
+                    galleryFullRow {
+                        GallerySourceCard(
+                            source = source,
+                            imageCount = selectedUris.size,
+                            parts = parts.size,
+                            enabled = !creating,
+                            onChange = { importState.open() },
+                        )
+                    }
+                    galleryFullRow {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                            ),
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant,
+                            ),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    stringResource(R.string.gallery_confirm_settings),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                settings?.let { current ->
+                                    Text(
+                                        stringResource(
+                                            R.string.gallery_confirm_language,
+                                            Languages.nameOf(context, current.sourceLang),
+                                            Languages.nameOf(context, current.targetLang),
                                         )
-                                        .padding(vertical = 2.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(
-                                        imageVector = if (showPresetSwitcher) {
-                                            Icons.Default.KeyboardArrowUp
-                                        } else {
-                                            Icons.Default.KeyboardArrowDown
-                                        },
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp),
                                     )
                                     Text(
-                                        text = stringResource(
-                                            if (showPresetSwitcher) {
-                                                R.string.gallery_confirm_hide_presets
-                                            } else {
-                                                R.string.gallery_confirm_show_presets
-                                            }
-                                        ),
-                                        modifier = Modifier.padding(start = 2.dp),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        stringResource(
+                                            R.string.gallery_confirm_ocr,
+                                            stringResource(ocrEngineLabelRes(current.ocrEngine)),
+                                        )
                                     )
+                                    Text(
+                                        stringResource(
+                                            R.string.gallery_confirm_translator,
+                                            stringResource(
+                                                translatorEngineLabelRes(current.translatorEngine, current.openAiProvider)
+                                            ),
+                                        )
+                                    )
+                                } ?: CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                                Column {
+                                    HorizontalDivider()
+                                    AnimatedVisibility(
+                                        visible = showPresetSwitcher,
+                                        enter = expandVertically(
+                                            animationSpec = tween(
+                                                durationMillis = 220,
+                                                easing = FastOutSlowInEasing,
+                                            ),
+                                            expandFrom = Alignment.Top,
+                                        ),
+                                        exit = shrinkVertically(
+                                            animationSpec = tween(
+                                                durationMillis = 220,
+                                                easing = FastOutSlowInEasing,
+                                            ),
+                                            shrinkTowards = Alignment.Top,
+                                        ),
+                                    ) {
+                                        Column {
+                                            Spacer(modifier = Modifier.height(10.dp))
+                                            GalleryPresetSwitcher(
+                                                settings = settings,
+                                                viewModel = presetViewModel,
+                                                snackbarHostState = snackbarHostState,
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(
+                                                interactionSource = remember {
+                                                    MutableInteractionSource()
+                                                },
+                                                indication = null,
+                                                enabled = !creating,
+                                                role = Role.Button,
+                                                onClick = {
+                                                    showPresetSwitcher = !showPresetSwitcher
+                                                },
+                                            )
+                                            .padding(vertical = 2.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            imageVector = if (showPresetSwitcher) {
+                                                Icons.Default.KeyboardArrowUp
+                                            } else {
+                                                Icons.Default.KeyboardArrowDown
+                                            },
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Text(
+                                            text = stringResource(
+                                                if (showPresetSwitcher) {
+                                                    R.string.gallery_confirm_hide_presets
+                                                } else {
+                                                    R.string.gallery_confirm_show_presets
+                                                }
+                                            ),
+                                            modifier = Modifier.padding(start = 2.dp),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                item {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = stringResource(R.string.gallery_confirm_count, taskImageCount),
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-
-                    }
-                }
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (selectedUris.isEmpty()) {
-                            Text(
-                                stringResource(R.string.gallery_confirm_empty_selection),
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
-                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                            val spacing = 8.dp
-                            val columnCount = galleryThumbnailColumnCount(maxWidth.value)
-                            val itemWidth = galleryThumbnailWidthDp(
-                                availableWidthDp = maxWidth.value,
-                                columnCount = columnCount,
-                            ).dp
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(spacing),
-                                verticalArrangement = Arrangement.spacedBy(spacing),
-                                maxItemsInEachRow = columnCount,
+                    galleryFullRow {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                previewUris.forEachIndexed { index, uri ->
-                                    key(uri) {
-                                        GallerySelectedThumbnail(
-                                            uriString = uri,
-                                            index = index,
-                                            enabled = !creating,
-                                            imageDecoder = viewModel.imageDecoder,
-                                            modifier = Modifier.width(itemWidth),
-                                            onPreview = { previewIndex = index },
-                                            onRemove = {
-                                                onSelectionChanged(
-                                                    if (isCollection) {
-                                                        // 相册/文件夹可能超过 100 张，不能按单任务上限截断。
-                                                        selectedUris.filterNot { it == uri }
-                                                    } else {
-                                                        GalleryTranslationWorkPolicy.removeSelection(
-                                                            current = selectedUris,
-                                                            uriString = uri,
-                                                        )
-                                                    }
-                                                )
-                                            },
-                                        )
-                                    }
-                                }
-                                if (
-                                    !isCollection &&
-                                    selectedUris.size <
-                                    GalleryTranslationWorkPolicy.MAX_IMAGES_PER_TASK
-                                ) {
-                                    GalleryAddImageTile(
-                                        modifier = Modifier.width(itemWidth),
+                                Text(
+                                    text = stringResource(R.string.gallery_confirm_count, previewUris.size),
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                if (previewUris.size > 1) {
+                                    GalleryImportSortMenu(
+                                        order = imageOrder,
+                                        hasNames = sortEntries.any { it.name.isNotBlank() },
+                                        hasDates = sortEntries.any { it.dateMs > 0 },
                                         enabled = !creating,
-                                        onClick = {
-                                            picker.launch(
-                                                PickVisualMediaRequest(
-                                                    ActivityResultContracts.PickVisualMedia.ImageOnly
-                                                )
+                                        onSelect = { order ->
+                                            imageOrder = order
+                                            onSelectionChanged(
+                                                GalleryImportPolicy.orderSelection(selectedUris, sortEntries, order)
                                             )
                                         },
                                     )
                                 }
                             }
+                            if (previewUris.size > 1) {
+                                Text(
+                                    stringResource(R.string.gallery_sort_drag_hint),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            if (selectedUris.isEmpty()) {
+                                Text(
+                                    stringResource(R.string.gallery_confirm_empty_selection),
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                        }
+                    }
+                    itemsIndexed(previewUris, key = { _, uri -> uri }) { index, uri ->
+                        val previousLabel = stringResource(R.string.gallery_sort_previous)
+                        val nextLabel = stringResource(R.string.gallery_sort_next)
+                        GallerySelectedThumbnail(
+                            uriString = uri,
+                            index = index,
+                            enabled = !creating,
+                            imageDecoder = viewModel.imageDecoder,
+                            modifier = Modifier
+                                .graphicsLayer { alpha = if (reorder.drag?.uri == uri) 0.35f else 1f }
+                                .semantics {
+                                    if (dragEnabled) {
+                                        customActions = buildList {
+                                            previewUris.getOrNull(index - 1)?.let { previous ->
+                                                add(CustomAccessibilityAction(previousLabel) {
+                                                    moveImage(uri, previous)
+                                                    true
+                                                })
+                                            }
+                                            previewUris.getOrNull(index + 1)?.let { next ->
+                                                add(CustomAccessibilityAction(nextLabel) {
+                                                    moveImage(uri, next)
+                                                    true
+                                                })
+                                            }
+                                        }
+                                    }
+                                },
+                            isDropTarget = draggedUri != uri && dropTarget == uri,
+                            onPreview = { if (reorder.drag == null) previewIndex = index },
+                            onRemove = {
+                                originalSelection = ArrayList(sourceUris.filterNot { it == uri })
+                                onSelectionChanged(
+                                    if (isCollection) {
+                                        selectedUris.filterNot { it == uri }
+                                    } else {
+                                        GalleryTranslationWorkPolicy.removeSelection(
+                                            current = selectedUris,
+                                            uriString = uri,
+                                        )
+                                    }
+                                )
+                            },
+                        )
+                    }
+                    if (
+                        !isCollection &&
+                        selectedUris.size < GalleryTranslationWorkPolicy.MAX_IMAGES_PER_TASK
+                    ) {
+                        item {
+                            GalleryAddImageTile(
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !creating,
+                                onClick = {
+                                    picker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                            )
                         }
                     }
                 }
-                if (errorMessage.isNotBlank()) {
-                    item {
-                        Text(
-                            stringResource(R.string.gallery_confirm_error, errorMessage),
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
+                reorder.drag?.let { drag ->
+                    GallerySelectedThumbnail(
+                        uriString = drag.uri,
+                        index = 0,
+                        enabled = false,
+                        imageDecoder = viewModel.imageDecoder,
+                        modifier = Modifier
+                            .absoluteOffset {
+                                val topLeft = reorder.drag?.let { it.pointer - it.grabOffset } ?: Offset.Zero
+                                IntOffset(topLeft.x.roundToInt(), topLeft.y.roundToInt())
+                            }
+                            .width(with(density) { drag.size.width.toDp() }),
+                        floating = true,
+                        onPreview = {},
+                        onRemove = {},
+                    )
                 }
             }
             Button(
@@ -734,6 +881,7 @@ private fun GalleryPresetSwitcher(
     }
 
     PresetCarousel(
+        currentAsr = com.gameocr.app.data.AsrPresetSettings.fromSettings(settings ?: Settings()),
         presets = presets,
         activePresetId = plans?.currentPresetId.orEmpty(),
         modelIssuesByPreset = modelIssues,
@@ -767,15 +915,97 @@ internal fun galleryThumbnailColumnCount(
         .coerceAtLeast(1)
 }
 
-internal fun galleryThumbnailWidthDp(
-    availableWidthDp: Float,
-    columnCount: Int,
-    spacingDp: Float = 8f,
-): Float {
-    if (!availableWidthDp.isFinite() || availableWidthDp <= 0f) return 0f
-    val columns = columnCount.coerceAtLeast(1)
-    val spacing = spacingDp.takeIf { it.isFinite() && it >= 0f } ?: 8f
-    return ((availableWidthDp - spacing * (columns - 1)) / columns).coerceAtLeast(0f)
+private fun LazyGridScope.galleryFullRow(content: @Composable () -> Unit) {
+    item(span = { GridItemSpan(maxLineSpan) }) { content() }
+}
+
+private data class GalleryDraggedThumbnail(
+    val uri: String,
+    val size: IntSize,
+    val grabOffset: Offset,
+    val pointer: Offset,
+)
+
+private class GalleryThumbnailReorder(private val gridState: LazyGridState) {
+    var drag by mutableStateOf<GalleryDraggedThumbnail?>(null)
+
+    fun imageAt(position: Offset, uris: Set<String>): LazyGridItemInfo? =
+        gridState.layoutInfo.visibleItemsInfo.firstOrNull { item ->
+            (item.key as? String) in uris &&
+                position.x >= item.offset.x && position.x < item.offset.x + item.size.width &&
+                position.y >= item.offset.y && position.y < item.offset.y + item.size.height
+        }
+
+    fun start(position: Offset, uris: Set<String>) {
+        val item = imageAt(position, uris) ?: return
+        val topLeft = Offset(item.offset.x.toFloat(), item.offset.y.toFloat())
+        drag = GalleryDraggedThumbnail(item.key as String, item.size, position - topLeft, position)
+    }
+
+    fun target(uris: Set<String>): String? =
+        drag?.let { imageAt(it.pointer, uris)?.key as? String }
+
+    suspend fun scrollWhileDragging() {
+        var previousFrame = withFrameNanos { it }
+        while (true) {
+            val frame = withFrameNanos { it }
+            val seconds = ((frame - previousFrame) / 1_000_000_000f).coerceAtMost(0.05f)
+            previousFrame = frame
+            val image = drag ?: return
+            val bottom = gridState.layoutInfo.viewportSize.height.toFloat()
+            val edge = min(image.size.height * 0.65f, bottom / 3f)
+            if (edge <= 0f) continue
+            val y = image.pointer.y
+            val amount = when {
+                y < edge -> -((edge - y) / edge).coerceAtMost(1f)
+                y > bottom - edge -> ((y - (bottom - edge)) / edge).coerceAtMost(1f)
+                else -> 0f
+            }
+            if (amount != 0f) gridState.scrollBy(amount * image.size.height * 8f * seconds)
+        }
+    }
+}
+
+private fun GalleryImportOrder.labelResource(): Int = when (this) {
+    GalleryImportOrder.SOURCE -> R.string.gallery_sort_source
+    GalleryImportOrder.NAME_ASCENDING -> R.string.gallery_sort_name_ascending
+    GalleryImportOrder.NAME_DESCENDING -> R.string.gallery_sort_name_descending
+    GalleryImportOrder.DATE_ASCENDING -> R.string.gallery_sort_date_ascending
+    GalleryImportOrder.DATE_DESCENDING -> R.string.gallery_sort_date_descending
+    GalleryImportOrder.MANUAL -> R.string.gallery_sort_manual
+}
+
+@Composable
+private fun GalleryImportSortMenu(
+    order: GalleryImportOrder,
+    hasNames: Boolean,
+    hasDates: Boolean,
+    enabled: Boolean,
+    onSelect: (GalleryImportOrder) -> Unit,
+) {
+    InlineSortDropdown(
+        labelRes = R.string.billing_sort,
+        valueRes = order.labelResource(),
+        enabled = enabled,
+    ) { dismiss ->
+        Column(Modifier.selectableGroup()) {
+            GalleryImportOrder.entries.forEach { option ->
+                val available = when (option) {
+                    GalleryImportOrder.NAME_ASCENDING, GalleryImportOrder.NAME_DESCENDING -> hasNames
+                    GalleryImportOrder.DATE_ASCENDING, GalleryImportOrder.DATE_DESCENDING -> hasDates
+                    GalleryImportOrder.SOURCE, GalleryImportOrder.MANUAL -> true
+                }
+                InlineSortDropdownOption(
+                    labelRes = option.labelResource(),
+                    selected = option == order,
+                    enabled = available,
+                ) {
+                    onSelect(option)
+                    dismiss()
+                }
+            }
+        }
+    }
 }
 
 @SuppressLint("ProduceStateDoesNotAssignValue")
@@ -786,6 +1016,8 @@ private fun GallerySelectedThumbnail(
     enabled: Boolean,
     imageDecoder: GalleryImageDecoder,
     modifier: Modifier = Modifier,
+    isDropTarget: Boolean = false,
+    floating: Boolean = false,
     onPreview: () -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -799,12 +1031,18 @@ private fun GallerySelectedThumbnail(
     }
     Card(
         onClick = onPreview,
+        enabled = enabled,
         modifier = modifier.aspectRatio(1f),
         shape = RoundedCornerShape(8.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = if (isDropTarget) {
+            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        },
+        elevation = CardDefaults.cardElevation(disabledElevation = if (floating) 8.dp else 0.dp),
     ) {
         Box(Modifier.fillMaxSize()) {
             bitmap?.let {
@@ -815,7 +1053,7 @@ private fun GallerySelectedThumbnail(
                     contentScale = ContentScale.Crop,
                 )
             }
-            IconButton(
+            if (!floating) IconButton(
                 onClick = onRemove,
                 enabled = enabled,
                 modifier = Modifier
@@ -1340,7 +1578,7 @@ private fun GalleryTaskSettingsSummary(
         runCatching { OcrEngineKind.valueOf(task.ocrEngine) }.getOrNull()
     }
     val translatorEngine = remember(task.translatorEngine) {
-        runCatching { TranslatorEngine.valueOf(task.translatorEngine) }.getOrNull()
+        TranslatorEngine.fromStoredName(task.translatorEngine)
     }
     val openAiProvider = remember(task.settingsSnapshotJson) {
         runCatching {
@@ -1867,45 +2105,42 @@ internal fun GalleryImagePreviewDialog(
         val pagerState = rememberPagerState(initialPage = safeInitialPage) { sources.size }
         val currentSource = sources[galleryPreviewInitialPage(pagerState.currentPage, sources.size)]
 
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.96f))
+                .statusBarsPadding()
                 .navigationBarsPadding(),
         ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = currentSource.displayName,
+                    modifier = Modifier.weight(1f),
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = stringResource(R.string.gallery_preview_close),
+                        tint = Color.White,
+                    )
+                }
+            }
             HorizontalPager(
                 state = pagerState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
                 key = { page -> "${sources[page].sourceUri}#$page" },
             ) { page ->
                 GalleryImagePreviewPage(
                     source = sources[page],
                     imageDecoder = imageDecoder,
                     resultPreviewLoader = resultPreviewLoader,
-                )
-            }
-            Text(
-                text = currentSource.displayName,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .statusBarsPadding()
-                    .padding(start = 16.dp, top = 16.dp, end = 64.dp),
-                color = Color.White,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(8.dp),
-            ) {
-                Icon(
-                    Icons.Default.Close,
-                    contentDescription = stringResource(R.string.gallery_preview_close),
-                    tint = Color.White,
                 )
             }
         }
@@ -1947,38 +2182,53 @@ private fun GalleryImagePreviewPage(
         }
     }
     var scale by remember(source.sourceUri, source.localPath) { mutableStateOf(1f) }
-    var offset by remember(source.sourceUri, source.localPath) {
-        mutableStateOf(Offset.Zero)
+    var offset by remember(source.sourceUri, source.localPath, previewBitmap) {
+        mutableStateOf<Offset?>(null)
     }
     var viewportSize by remember(source.sourceUri, source.localPath) {
         mutableStateOf(IntSize.Zero)
     }
+    val imageWidth = previewBitmap?.width?.toFloat() ?: 0f
+    val imageHeight = previewBitmap?.height?.toFloat() ?: 0f
+    val viewportWidth = viewportSize.width.toFloat()
+    val viewportHeight = viewportSize.height.toFloat()
+    val baseScale = galleryPreviewBaseScale(viewportWidth, viewportHeight, imageWidth, imageHeight)
+    fun panLimit(zoom: Float) =
+        galleryPreviewPanLimit(viewportWidth, viewportHeight, imageWidth, imageHeight, baseScale * zoom)
+
+    fun boundedPosition(limit: Offset) = (offset ?: Offset(0f, if (baseScale > 1f) limit.y else 0f))
+        .coerceToPreview(limit)
+
+    val position = boundedPosition(panLimit(scale))
+    val scrollState = rememberScrollableState { delta ->
+        val limit = panLimit(scale)
+        val current = boundedPosition(limit)
+        val nextY = (current.y + delta).coerceIn(-limit.y, limit.y)
+        offset = current.copy(y = nextY)
+        nextY - current.y
+    }
     val transformState = rememberTransformableState { zoomChange, panChange, _ ->
         val nextScale = galleryPreviewScale(scale, zoomChange)
-        val panLimit = galleryPreviewPanLimit(
-            viewportWidth = viewportSize.width.toFloat(),
-            viewportHeight = viewportSize.height.toFloat(),
-            imageWidth = previewBitmap?.width?.toFloat() ?: 0f,
-            imageHeight = previewBitmap?.height?.toFloat() ?: 0f,
-            scale = nextScale,
-        )
-        val nextOffset = if (nextScale == GALLERY_PREVIEW_MIN_SCALE) {
+        val nextOffset = if (nextScale == GALLERY_PREVIEW_MIN_SCALE && baseScale == 1f) {
             Offset.Zero
         } else {
-            offset + panChange
+            boundedPosition(panLimit(scale)) * (nextScale / scale) + panChange
         }
+        offset = nextOffset.coerceToPreview(panLimit(nextScale))
         scale = nextScale
-        offset = Offset(
-            x = nextOffset.x.coerceIn(-panLimit.x, panLimit.x),
-            y = nextOffset.y.coerceIn(-panLimit.y, panLimit.y),
-        )
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .padding(12.dp)
+            .clipToBounds()
             .onSizeChanged { viewportSize = it }
+            .scrollable(
+                state = scrollState,
+                orientation = Orientation.Vertical,
+                enabled = baseScale > 1f && scale == GALLERY_PREVIEW_MIN_SCALE,
+            )
             .transformable(
                 state = transformState,
                 canPan = { scale > GALLERY_PREVIEW_MIN_SCALE },
@@ -1992,10 +2242,10 @@ private fun GalleryImagePreviewPage(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = offset.x
-                        translationY = offset.y
+                        scaleX = baseScale * scale
+                        scaleY = baseScale * scale
+                        translationX = position.x
+                        translationY = position.y
                     },
                 contentScale = ContentScale.Fit,
             )
@@ -2015,6 +2265,24 @@ private fun GalleryImagePreviewPage(
 
 private const val GALLERY_PREVIEW_MIN_SCALE = 1f
 private const val GALLERY_PREVIEW_MAX_SCALE = 5f
+
+private fun Offset.coerceToPreview(limit: Offset): Offset = Offset(
+    x.coerceIn(-limit.x, limit.x),
+    y.coerceIn(-limit.y, limit.y),
+)
+
+internal fun galleryPreviewBaseScale(
+    viewportWidth: Float,
+    viewportHeight: Float,
+    imageWidth: Float,
+    imageHeight: Float,
+): Float {
+    if (viewportWidth <= 0f || viewportHeight <= 0f || imageWidth <= 0f || imageHeight < imageWidth * 3f) {
+        return 1f
+    }
+    val widthFitHeight = viewportWidth / imageWidth * imageHeight
+    return (widthFitHeight / viewportHeight).coerceAtLeast(1f)
+}
 
 internal fun galleryPreviewScale(
     currentScale: Float,

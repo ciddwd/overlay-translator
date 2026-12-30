@@ -185,13 +185,7 @@ class SakuraGalTranslator @Inject constructor(
     ) {
         val prepared = prepareGroups(listOf(group), settings, stage).single()
         val generation = generatePreparedGroups(listOf(prepared), settings)?.singleOrNull()
-            ?: generateUncachedResult(
-                userPrompt = prepared.userPrompt,
-                sourceForLog = group.joinedSource,
-                settings = settings,
-                mode = prepared.mode,
-                predictLength = prepared.generationBudget.effectiveMaxNewTokens,
-            )
+            ?: GenerationResult(text = null, outputPieces = 0, hitTokenLimit = false)
         processGeneratedGroup(
             prepared = prepared,
             generation = generation,

@@ -7,6 +7,11 @@ import com.gameocr.app.data.Settings
 import com.gameocr.app.data.adaptiveOverlayActive
 import com.gameocr.app.glossary.SourcePreservationPlan
 import com.gameocr.app.glossary.SourcePreservationService
+import com.gameocr.app.ocr.FreeTextRegionClassifier
+import com.gameocr.app.ocr.BubblePopEngine
+import com.gameocr.app.ocr.OcrPerfTrace
+import com.gameocr.app.ocr.PageOcrFrame
+import com.gameocr.app.ocr.measure
 import com.gameocr.app.ocr.TextBlock
 import com.gameocr.app.ocr.TextOrientation
 import com.gameocr.app.ocr.sortTextBlocksForMergedPage
@@ -31,6 +36,7 @@ internal data class PreparedPageTranslation(
 class PageTranslationPreparer @Inject constructor(
     @ApplicationContext private val context: Context,
     private val sourcePreservation: SourcePreservationService,
+    private val freeTextRegions: FreeTextRegionClassifier,
 ) {
     internal suspend fun prepare(
         bitmap: Bitmap,
@@ -41,20 +47,34 @@ class PageTranslationPreparer @Inject constructor(
         origin: String,
         debugStore: TranslationVisualDebugStore,
         lookup: (suspend () -> SourcePreservationService.Lookup?)? = null,
+        frame: PageOcrFrame? = null,
+        onBubbleSegmentation: ((BubblePopEngine.Output) -> Unit)? = null,
+        trace: OcrPerfTrace? = null,
     ): PreparedPageTranslation {
-        val preservation = if (lookup == null) sourcePreservation.plan(blocks, settings)
-            else sourcePreservation.plan(blocks, settings, lookup)
+        val classified = trace.measure("handoff.prepare.classifyRegions") {
+            freeTextRegions.classify(bitmap, blocks, settings.skipFreeTextTranslation, frame, onBubbleSegmentation, trace)
+        }
+        val preservation = trace.measure("handoff.prepare.preserveSources") {
+            if (lookup == null) sourcePreservation.plan(classified, settings)
+            else sourcePreservation.plan(classified, settings, lookup)
+        }
         val mergeAll = PageTranslationGroupingPolicy.shouldMergeAll(
             presentation, settings.mergeAdjacentBlocks, settings.mergeStrength)
-        val retained = if (mergeAll) sortTextBlocksForMergedPage(
-            preservation.retainedBlocks, readingOrientation) else preservation.retainedBlocks
+        val retained = trace.measure("handoff.prepare.order") {
+            if (mergeAll) sortTextBlocksForMergedPage(
+                preservation.retainedBlocks, readingOrientation) else preservation.retainedBlocks
+        }
         return withContext(Dispatchers.Default) {
             PreparedPageTranslation(
                 blocks = retained,
                 preservation = preservation,
-                visual = TranslationVisualContextPreparer.prepare(
-                    bitmap, retained, settings, presentation, mergeAll, origin, debugStore),
-                adaptiveStyles = analyzeStyles(bitmap, retained, settings),
+                visual = trace.measure("handoff.prepare.visualContext") {
+                    TranslationVisualContextPreparer.prepare(
+                        bitmap, retained, settings, presentation, mergeAll, origin, debugStore)
+                },
+                adaptiveStyles = trace.measure("handoff.prepare.adaptiveStyles") {
+                    analyzeStyles(bitmap, retained, settings)
+                },
             )
         }
     }

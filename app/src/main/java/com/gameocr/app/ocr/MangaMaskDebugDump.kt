@@ -147,7 +147,7 @@ internal data class MangaMaskDebugReport(
     val detectorGuidedExcludedMemberIndices: Set<Int> = emptySet(),
     val detectorGuidedFreeTextMemberIndices: Set<Int> = emptySet(),
     val detectorGuidedRegroupedGroups: List<BubbleModelRegrouper.Group> = emptyList(),
-    val modelSegmentation: MangaBubbleSegmentationDebugEngine.Output? = null,
+    val modelSegmentation: BubblePopEngine.Output? = null,
     val modelAssociations: List<BubbleMaskAssociator.Association> = emptyList(),
     val modelMemberAssociations: List<BubbleMaskAssociator.Association> = emptyList(),
     val modelRegroupedGroups: List<BubbleModelRegrouper.Group> = emptyList(),
@@ -172,22 +172,28 @@ internal suspend fun dumpMangaMaskDebugSet(
     boxDetectionProvider: (suspend () -> MangaBubbleDetectionDebugEngine.Output?)? = null,
     /** The bitmap's pixels when the caller already read them; never mutated here. */
     sourceArgb: IntArray? = null,
+    trace: OcrPerfTrace? = null,
 ): MangaMaskDebugReport? {
     if (!analyzeFrame) return null
     val frameStartedNs = System.nanoTime()
+    val node = "paddle.between.shapeAware.frame"
     val width = bitmap.width
     val height = bitmap.height
-    val argb = sourceArgb?.also { require(it.size == width * height) }
-        ?: IntArray(width * height).also { bitmap.getPixels(it, 0, width, 0, 0, width, height) }
-    val polygons = quads.map { quad ->
-        MangaMaskDebugAnalyzer.Polygon(
-            listOf(
-                MangaMaskDebugAnalyzer.Point(quad.p0.x, quad.p0.y),
-                MangaMaskDebugAnalyzer.Point(quad.p1.x, quad.p1.y),
-                MangaMaskDebugAnalyzer.Point(quad.p2.x, quad.p2.y),
-                MangaMaskDebugAnalyzer.Point(quad.p3.x, quad.p3.y),
+    val argb = trace.measure("$node.readArgb") {
+        sourceArgb?.also { require(it.size == width * height) }
+            ?: IntArray(width * height).also { bitmap.getPixels(it, 0, width, 0, 0, width, height) }
+    }
+    val polygons = trace.measure("$node.polygons") {
+        quads.map { quad ->
+            MangaMaskDebugAnalyzer.Polygon(
+                listOf(
+                    MangaMaskDebugAnalyzer.Point(quad.p0.x, quad.p0.y),
+                    MangaMaskDebugAnalyzer.Point(quad.p1.x, quad.p1.y),
+                    MangaMaskDebugAnalyzer.Point(quad.p2.x, quad.p2.y),
+                    MangaMaskDebugAnalyzer.Point(quad.p3.x, quad.p3.y),
+                )
             )
-        )
+        }
     }
     // The full-frame erase mask is only read by the delayed erase session, which runs beside
     // translation. Building it on first use keeps it off the recognition path.
@@ -215,6 +221,7 @@ internal suspend fun dumpMangaMaskDebugSet(
         )
     }
     val shouldRunBoxDetector = runBoxDetector && useDetectorGuidedPatches
+    val boxTraceStartNs = OcrPerfTrace.now()
     val boxWaitStartedNs = System.nanoTime()
     val boxDetection = if (shouldRunBoxDetector) {
         runCatching {
@@ -266,6 +273,8 @@ internal suspend fun dumpMangaMaskDebugSet(
             )
         }
     }
+    trace?.record("$node.boxDetector", boxTraceStartNs, detail = "enabled=$shouldRunBoxDetector")
+    val guidedTraceStartNs = OcrPerfTrace.now()
     val detectorGuidedMasks = boxDetection?.let { detection ->
         DetectorGuidedBubbleMaskExtractor.extract(
             width = width,
@@ -318,27 +327,32 @@ internal suspend fun dumpMangaMaskDebugSet(
             )
         }
     }
-    val guidedMemberAssociations = detectorGuidedMasks?.let { guided ->
-        BubbleMaskAssociator.associate(
-            width = width,
-            height = height,
-            modelBubbles = guided.detections,
-            instanceMasks = guided.instanceMasks,
-            ocrGroups = polygons.map { polygon ->
-                BubbleMaskAssociator.OcrGroup(
-                    contentBounds = polygon.bounds,
-                    memberBounds = listOf(polygon.bounds),
-                )
-            },
-        )
-    }.orEmpty()
-    val refinedGuidedMemberAssignmentResult = detectorGuidedMasks?.let { guided ->
-        MangaBubbleTextAssignmentRefiner.refine(
-            memberBounds = polygons.map { polygon -> polygon.bounds },
-            bubbleDetections = boxDetection?.detections.orEmpty(),
-            textDetections = boxDetection?.textDetections.orEmpty(),
-            modelByMember = guided.memberDetectionIndices,
-        )
+    trace?.record("$node.guidedMasks", guidedTraceStartNs, detail = "detections=${boxDetection?.detections?.size ?: 0}")
+    val guidedMemberAssociations = trace.measure("$node.guidedAssociate") {
+        detectorGuidedMasks?.let { guided ->
+            BubbleMaskAssociator.associate(
+                width = width,
+                height = height,
+                modelBubbles = guided.detections,
+                instanceMasks = guided.instanceMasks,
+                ocrGroups = polygons.map { polygon ->
+                    BubbleMaskAssociator.OcrGroup(
+                        contentBounds = polygon.bounds,
+                        memberBounds = listOf(polygon.bounds),
+                    )
+                },
+            )
+        }.orEmpty()
+    }
+    val refinedGuidedMemberAssignmentResult = trace.measure("$node.guidedRefineText") {
+        detectorGuidedMasks?.let { guided ->
+            MangaBubbleTextAssignmentRefiner.refine(
+                memberBounds = polygons.map { polygon -> polygon.bounds },
+                bubbleDetections = boxDetection?.detections.orEmpty(),
+                textDetections = boxDetection?.textDetections.orEmpty(),
+                modelByMember = guided.memberDetectionIndices,
+            )
+        }
     }
     val refinedGuidedMemberAssignments =
         refinedGuidedMemberAssignmentResult?.assignments.orEmpty()
@@ -352,27 +366,29 @@ internal suspend fun dumpMangaMaskDebugSet(
             result.conflictingTextKindMemberIndices,
         )
     }
-    val guidedRegroupedGroups = detectorGuidedMasks?.let { guided ->
-        BubbleModelRegrouper.regroupByModelAssignments(
-            width = width,
-            height = height,
-            memberBounds = polygons.map { it.bounds },
-            modelBounds = guided.detections.map { detection ->
-                BubbleClusterer.IntRect(
-                    left = floor(detection.left).toInt(),
-                    top = floor(detection.top).toInt(),
-                    right = ceil(detection.right).toInt(),
-                    bottom = ceil(detection.bottom).toInt(),
-                )
-            },
-            modelByMember = refinedGuidedMemberAssignments,
-            fallbackPadding = cropPaddingPx,
-            fallbackGap = bubbleClusterGap,
-            excludedMemberIndices = excludedGuidedMemberIndices,
-            standaloneMemberIndices =
-                refinedGuidedMemberAssignmentResult?.freeTextMemberIndices.orEmpty(),
-        )
-    }.orEmpty()
+    val guidedRegroupedGroups = trace.measure("$node.guidedRegroup") {
+        detectorGuidedMasks?.let { guided ->
+            BubbleModelRegrouper.regroupByModelAssignments(
+                width = width,
+                height = height,
+                memberBounds = polygons.map { it.bounds },
+                modelBounds = guided.detections.map { detection ->
+                    BubbleClusterer.IntRect(
+                        left = floor(detection.left).toInt(),
+                        top = floor(detection.top).toInt(),
+                        right = ceil(detection.right).toInt(),
+                        bottom = ceil(detection.bottom).toInt(),
+                    )
+                },
+                modelByMember = refinedGuidedMemberAssignments,
+                fallbackPadding = cropPaddingPx,
+                fallbackGap = bubbleClusterGap,
+                excludedMemberIndices = excludedGuidedMemberIndices,
+                standaloneMemberIndices =
+                    refinedGuidedMemberAssignmentResult?.freeTextMemberIndices.orEmpty(),
+            )
+        }.orEmpty()
+    }
     detectorGuidedMasks?.let { guided ->
         timber.log.Timber.i(
             "Manga guided regroup detectorMatched=%d/%d textRefined=%d excludedByText=%d maskMatched=%d/%d modelGroups=%d fallbackGroups=%d",
@@ -400,18 +416,20 @@ internal suspend fun dumpMangaMaskDebugSet(
     }
     val shouldRunLegacySegmentation =
         runLegacySegmentation && createDelayedSession && !useDetectorGuidedPatches
+    val legacyTraceStartNs = OcrPerfTrace.now()
     val modelSegmentation = if (shouldRunLegacySegmentation) {
         runCatching {
-            MangaBubbleSegmentationDebugEngine.runIfInstalled(context, bitmap)
+            BubblePopEngine.segment(context, bitmap)
         }.onFailure { error ->
-            timber.log.Timber.w(error, "Manga bubble segmentation debug inference failed")
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            timber.log.Timber.w(error, "BubblePop segmentation failed")
         }.getOrNull()
     } else {
         null
     }
     modelSegmentation?.let { segmentation ->
         timber.log.Timber.i(
-            "Manga bubble segmentation debug detections=%d session=%dms preprocess=%dms inputTensor=%dms inference=%dms outputRead=%dms postprocess=%dms total=%dms",
+            "BubblePop detections=%d session=%dms preprocess=%dms inputTensor=%dms inference=%dms outputRead=%dms postprocess=%dms total=%dms",
             segmentation.detections.size,
             segmentation.sessionPrepareMs,
             segmentation.preprocessMs,
@@ -433,54 +451,61 @@ internal suspend fun dumpMangaMaskDebugSet(
             )
         }
     }
-    val modelAssociations = modelSegmentation?.let { segmentation ->
-        BubbleMaskAssociator.associate(
-            width = width,
-            height = height,
-            modelBubbles = segmentation.detections,
-            instanceMasks = segmentation.instanceMasks,
-            ocrGroups = bubbles.map { bubble ->
-                BubbleMaskAssociator.OcrGroup(
-                    contentBounds = bubble.contentRect,
-                    memberBounds = bubble.memberIndices.mapNotNull { memberIndex ->
-                        polygons.getOrNull(memberIndex)?.bounds
-                    },
-                )
-            },
-        )
-    }.orEmpty()
-    val modelMemberAssociations = modelSegmentation?.let { segmentation ->
-        BubbleMaskAssociator.associate(
-            width = width,
-            height = height,
-            modelBubbles = segmentation.detections,
-            instanceMasks = segmentation.instanceMasks,
-            ocrGroups = polygons.map { polygon ->
-                BubbleMaskAssociator.OcrGroup(
-                    contentBounds = polygon.bounds,
-                    memberBounds = listOf(polygon.bounds),
-                )
-            },
-        )
-    }.orEmpty()
-    val modelRegroupedGroups = modelSegmentation?.let { segmentation ->
-        BubbleModelRegrouper.regroup(
-            width = width,
-            height = height,
-            memberBounds = polygons.map { it.bounds },
-            modelBounds = segmentation.detections.map { detection ->
-                BubbleClusterer.IntRect(
-                    left = floor(detection.left).toInt(),
-                    top = floor(detection.top).toInt(),
-                    right = ceil(detection.right).toInt(),
-                    bottom = ceil(detection.bottom).toInt(),
-                )
-            },
-            associations = modelMemberAssociations,
-            fallbackPadding = cropPaddingPx,
-            fallbackGap = bubbleClusterGap,
-        )
-    }.orEmpty()
+    trace?.record("$node.legacySegmentation", legacyTraceStartNs, detail = "enabled=$shouldRunLegacySegmentation")
+    val modelAssociations = trace.measure("$node.legacyAssociateGroups") {
+        modelSegmentation?.let { segmentation ->
+            BubbleMaskAssociator.associate(
+                width = width,
+                height = height,
+                modelBubbles = segmentation.detections,
+                instanceMasks = segmentation.instanceMasks,
+                ocrGroups = bubbles.map { bubble ->
+                    BubbleMaskAssociator.OcrGroup(
+                        contentBounds = bubble.contentRect,
+                        memberBounds = bubble.memberIndices.mapNotNull { memberIndex ->
+                            polygons.getOrNull(memberIndex)?.bounds
+                        },
+                    )
+                },
+            )
+        }.orEmpty()
+    }
+    val modelMemberAssociations = trace.measure("$node.legacyAssociateMembers") {
+        modelSegmentation?.let { segmentation ->
+            BubbleMaskAssociator.associate(
+                width = width,
+                height = height,
+                modelBubbles = segmentation.detections,
+                instanceMasks = segmentation.instanceMasks,
+                ocrGroups = polygons.map { polygon ->
+                    BubbleMaskAssociator.OcrGroup(
+                        contentBounds = polygon.bounds,
+                        memberBounds = listOf(polygon.bounds),
+                    )
+                },
+            )
+        }.orEmpty()
+    }
+    val modelRegroupedGroups = trace.measure("$node.legacyRegroup") {
+        modelSegmentation?.let { segmentation ->
+            BubbleModelRegrouper.regroup(
+                width = width,
+                height = height,
+                memberBounds = polygons.map { it.bounds },
+                modelBounds = segmentation.detections.map { detection ->
+                    BubbleClusterer.IntRect(
+                        left = floor(detection.left).toInt(),
+                        top = floor(detection.top).toInt(),
+                        right = ceil(detection.right).toInt(),
+                        bottom = ceil(detection.bottom).toInt(),
+                    )
+                },
+                associations = modelMemberAssociations,
+                fallbackPadding = cropPaddingPx,
+                fallbackGap = bubbleClusterGap,
+            )
+        }.orEmpty()
+    }
     if (modelSegmentation != null) {
         timber.log.Timber.i(
             "Manga bubble association summary matched=%d unmatched=%d ocrGroups=%d modelBubbles=%d modelBubblesUsed=%d",
@@ -556,30 +581,35 @@ internal suspend fun dumpMangaMaskDebugSet(
     } else {
         modelSegmentation?.instanceMasks
     }
-    val selectedMaskQualities = if (useDetectorGuidedPatches) {
-        detectorGuidedMasks?.let { guided ->
-            val decisionsByIndex = guided.decisions.associateBy { it.detectionIndex }
-            guided.instanceMasks.indices.map { modelIndex ->
-                decisionsByIndex[modelIndex]?.shapeMaskQuality
-                    ?: BubbleShapeMaskQuality.REJECTED
+    val selectedMaskQualities = trace.measure("$node.maskQuality") {
+        if (useDetectorGuidedPatches) {
+            detectorGuidedMasks?.let { guided ->
+                val decisionsByIndex = guided.decisions.associateBy { it.detectionIndex }
+                guided.instanceMasks.indices.map { modelIndex ->
+                    decisionsByIndex[modelIndex]?.shapeMaskQuality
+                        ?: BubbleShapeMaskQuality.REJECTED
+                }
             }
+        } else {
+            selectedMasks?.map { BubbleShapeMaskQuality.TRUSTED }
         }
-    } else {
-        selectedMasks?.map { BubbleShapeMaskQuality.TRUSTED }
     }
-    val delayedMaskInput = if (createDelayedSession && selectedMasks != null) {
-        MangaDelayedMaskDebugSessionManager.Input(
-            width = width,
-            height = height,
-            sourceArgb = argb,
-            candidateTextMaskSource = lazy { analysis.value.textEraseMask },
-            memberBounds = polygons.map { polygon -> polygon.bounds },
-            modelGroups = selectedGroups,
-            modelMasks = selectedMasks,
-            modelMaskQualities = requireNotNull(selectedMaskQualities),
-        )
-    } else {
-        null
+    val delayedMaskInput = trace.measure("$node.delayedInput") {
+        if (createDelayedSession && selectedMasks != null) {
+            MangaDelayedMaskDebugSessionManager.Input(
+                width = width,
+                height = height,
+                sourceArgb = argb,
+                candidateTextMaskSource = lazy { analysis.value.textEraseMask },
+                memberBounds = polygons.map { polygon -> polygon.bounds },
+                modelGroups = selectedGroups,
+                modelMasks = selectedMasks,
+                modelMaskQualities = requireNotNull(selectedMaskQualities),
+                usesBubblePop = modelSegmentation != null,
+            )
+        } else {
+            null
+        }
     }
     val report = MangaMaskDebugReport(
         analysis = analysis,
@@ -746,7 +776,7 @@ private fun renderBoxDetectionOverlay(
 
 private fun renderModelRegroupingOverlay(
     source: Bitmap,
-    segmentation: MangaBubbleSegmentationDebugEngine.Output,
+    segmentation: BubblePopEngine.Output,
     polygons: List<MangaMaskDebugAnalyzer.Polygon>,
     groups: List<BubbleModelRegrouper.Group>,
 ): Bitmap {
@@ -827,7 +857,7 @@ private fun renderModelRegroupingOverlay(
 
 private fun renderModelMemberAssociationOverlay(
     source: Bitmap,
-    segmentation: MangaBubbleSegmentationDebugEngine.Output,
+    segmentation: BubblePopEngine.Output,
     polygons: List<MangaMaskDebugAnalyzer.Polygon>,
     associations: List<BubbleMaskAssociator.Association>,
 ): Bitmap {
@@ -918,7 +948,7 @@ private fun renderModelMemberAssociationOverlay(
 
 private fun renderModelAssociationOverlay(
     source: Bitmap,
-    segmentation: MangaBubbleSegmentationDebugEngine.Output,
+    segmentation: BubblePopEngine.Output,
     bubbles: List<Bubble>,
     associations: List<BubbleMaskAssociator.Association>,
 ): Bitmap {
@@ -1056,7 +1086,7 @@ private fun shortAssociationReason(reason: BubbleMaskAssociator.Reason): String 
 
 private fun renderModelSegmentationOverlay(
     source: Bitmap,
-    segmentation: MangaBubbleSegmentationDebugEngine.Output,
+    segmentation: BubblePopEngine.Output,
 ): Bitmap {
     val output = source.copy(Bitmap.Config.ARGB_8888, true)
     val canvas = Canvas(output)

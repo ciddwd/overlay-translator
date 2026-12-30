@@ -12,6 +12,12 @@ data class BatchTranslationUpdate(
     val index: Int,
     val text: String?,
     val elapsedMs: Long? = null,
+    val failureDetail: String? = null,
+    /**
+     * A display-only preview taken from a reply that is still streaming. It is never accepted,
+     * logged or stored: the item's final, fully validated update always follows or replaces it.
+     */
+    val provisional: Boolean = false,
 )
 
 /** Whether items submitted through a batch call can observe one another's source text. */
@@ -70,8 +76,7 @@ interface Translator {
     val supportsStructuredContextBatch: Boolean get() = false
 
     /**
-     * True when this engine applies the user-controlled translation failure retry internally.
-     * Callers must not add another retry after a null result from such an engine.
+     * True when the engine owns its failure policy and callers must not retry a failed result.
      */
     fun handlesTranslationFailureRetry(settings: Settings): Boolean = false
 

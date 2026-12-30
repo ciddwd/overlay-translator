@@ -14,6 +14,7 @@ class LocalModelInitializationPolicyTest {
             "GAMEOCR_CACHE_TYPE_K" to "f16",
             "GAMEOCR_CACHE_TYPE_V" to "f16", "GAMEOCR_FLASH_ATTENTION" to "auto",
             "GAMEOCR_GPU_LAYERS" to "0",
+            "GAMEOCR_GPU_BACKEND" to "auto",
         )
         listOf(
             Case(LocalModelConfig(), defaults),
@@ -26,6 +27,9 @@ class LocalModelInitializationPolicyTest {
                 "GAMEOCR_GPU_LAYERS" to "-1",
             )),
             Case(LocalModelConfig(loadMode = "unknown"), defaults),
+            Case(LocalModelConfig(gpuBackend = " OpenCL "), defaults + ("GAMEOCR_GPU_BACKEND" to "opencl")),
+            Case(LocalModelConfig(gpuBackend = "vulkan"), defaults + ("GAMEOCR_GPU_BACKEND" to "vulkan")),
+            Case(LocalModelConfig(gpuBackend = "invalid"), defaults),
             Case(LocalModelConfig(generationThreads = 8, promptThreads = 16, temperature = 0.5f,
                 translationPrompt = "Translate", idleUnloadMinutes = 0), defaults),
         ).forEach { case ->
@@ -34,5 +38,13 @@ class LocalModelInitializationPolicyTest {
             assertFalse(actual.containsKey("GAMEOCR_GENERATION_THREADS"))
             assertFalse(actual.containsKey("GAMEOCR_PROMPT_THREADS"))
         }
+    }
+
+    @Test
+    fun switchingGpuBackendRebuildsTheNativeContext() {
+        val opencl = LocalModelConfig(gpuLayers = -1, gpuBackend = LocalModelGpuBackend.OPENCL)
+        val vulkan = opencl.copy(gpuBackend = LocalModelGpuBackend.VULKAN)
+        assertFalse(opencl.initializationFingerprint() == vulkan.initializationFingerprint())
+        assertEquals(opencl.generationFingerprint(), vulkan.generationFingerprint())
     }
 }

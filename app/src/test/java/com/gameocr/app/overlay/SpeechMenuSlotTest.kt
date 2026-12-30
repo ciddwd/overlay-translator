@@ -3,33 +3,56 @@ package com.gameocr.app.overlay
 import com.gameocr.app.data.FloatingMenu
 import com.gameocr.app.data.FloatingSkill
 import com.gameocr.app.data.MenuItemId
+import com.gameocr.app.data.Settings
+import com.gameocr.app.data.SettingsFieldPolicy
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SpeechMenuSlotTest {
-    @Test fun speechSlotAlwaysFollowsLastModeSlot_tableDriven() {
-        data class Case(val name: String, val order: List<MenuItemId>, val expected: List<MenuItemId>)
-        val noSkills = listOf(MenuItemId.REGION, MenuItemId.HOME)
-        listOf(
-            Case(
-                "after gesture slot", FloatingMenu.DEFAULT_ORDER,
-                FloatingMenu.DEFAULT_ORDER.toMutableList().apply {
-                    add(indexOf(MenuItemId.GESTURE_SKILL) + 1, MenuItemId.SPEECH_SKILL)
-                },
-            ),
-            Case("no mode slots appends", noSkills, noSkills + MenuItemId.SPEECH_SKILL),
-            Case("never duplicated", noSkills + MenuItemId.SPEECH_SKILL, noSkills + MenuItemId.SPEECH_SKILL),
-            Case("stale position corrected", listOf(MenuItemId.SPEECH_SKILL) + noSkills, noSkills + MenuItemId.SPEECH_SKILL),
-            Case("empty", emptyList(), listOf(MenuItemId.SPEECH_SKILL)),
-        ).forEach { case ->
-            assertEquals(case.name, case.expected, MenuItemRegistry.withSpeechSlot(case.order))
+    @Test fun oldOrdersGainSpeechWithoutChangingExistingRelativeOrder_tableDriven() {
+        val previousDefault = FloatingMenu.DEFAULT_ORDER - MenuItemId.SPEECH_SKILL
+        val previousPresetFirst = previousDefault.toMutableList().apply {
+            remove(MenuItemId.PRESET_SWITCH)
+            add(indexOf(MenuItemId.LANGUAGE_PAIR), MenuItemId.PRESET_SWITCH)
+        }
+        (previousDefault.indices.map { previousDefault.drop(it) + previousDefault.take(it) } +
+            listOf(previousDefault.reversed(), previousPresetFirst)).forEach { old ->
+            val migrated = FloatingMenu.normalizeOrder(old)
+            assertEquals(old.toString(), old, migrated - MenuItemId.SPEECH_SKILL)
+            assertEquals(1, migrated.count { it == MenuItemId.SPEECH_SKILL })
+            assertEquals(old.indexOfLast { it.skill != null && it != MenuItemId.LOOP } + 1,
+                migrated.indexOf(MenuItemId.SPEECH_SKILL))
+            assertEquals(migrated, FloatingMenu.normalizeOrder(migrated))
         }
     }
 
-    @Test fun speechSlotIsNeverPersistedInSavedOrders() {
-        assertFalse(MenuItemId.SPEECH_SKILL in FloatingMenu.ALL_ORDER)
-        assertEquals(FloatingMenu.DEFAULT_ORDER, FloatingMenu.normalizeOrder(FloatingMenu.DEFAULT_ORDER + MenuItemId.SPEECH_SKILL))
+    @Test fun speechCanBeReorderedAndRoundTripsInPortableSettings_tableDriven() {
+        assertTrue(MenuItemId.SPEECH_SKILL in FloatingMenu.ALL_ORDER)
+        val others = FloatingMenu.DEFAULT_ORDER - MenuItemId.SPEECH_SKILL
+        (0..others.size).forEach { index ->
+            val reordered = others.toMutableList().apply { add(index, MenuItemId.SPEECH_SKILL) }
+            assertEquals(reordered, FloatingMenu.normalizeOrder(reordered))
+            val portable = SettingsFieldPolicy.encodePortable(Settings(floatingMenuItemOrder = reordered))
+            val restored = SettingsFieldPolicy.decodePortable(portable).settings
+            assertEquals("speech at $index", reordered, restored.floatingMenuItemOrder)
+        }
+    }
+
+    @Test fun emptyPartialAndDuplicateOrdersProduceEveryActionExactlyOnce_tableDriven() {
+        listOf(emptyList(), listOf(MenuItemId.SPEECH_SKILL),
+            listOf(MenuItemId.SPEECH_SKILL, MenuItemId.REGION, MenuItemId.SPEECH_SKILL),
+            FloatingMenu.DEFAULT_ORDER + FloatingMenu.DEFAULT_ORDER).forEach { input ->
+            val normalized = FloatingMenu.normalizeOrder(input)
+            assertEquals(input.toString(), MenuItemId.entries.toSet(), normalized.toSet())
+            assertEquals(MenuItemId.entries.size, normalized.size)
+            assertEquals(normalized, FloatingMenu.normalizeOrder(normalized))
+        }
+        listOf(FloatingMenu.LEGACY_DEFAULT_ORDER_BEFORE_SKILL_SWAP,
+            FloatingMenu.LEGACY_DEFAULT_ORDER_BEFORE_PRESET_SKILL_SWAP,
+            FloatingMenu.LEGACY_DEFAULT_ORDER_BEFORE_PRESET_LANGUAGE_SWAP).forEach { legacy ->
+            assertEquals(FloatingMenu.DEFAULT_ORDER, FloatingMenu.normalizeOrder(legacy))
+        }
     }
 
     @Test fun modeSlotsTargetSpeechAndLeaveIt_tableDriven() {

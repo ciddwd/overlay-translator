@@ -5,4 +5,5 @@
     <color name="overlay_bg">#B3000000</color>
     <color name="overlay_text">#FFFFFFFF</color>
     <color name="floating_button">#CC1E88E5</color>
+    <color name="onboarding_floating_ball_preview">#4386DD</color>
 </resources>

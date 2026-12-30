@@ -1,6 +1,8 @@
 package com.gameocr.app.data
 
 import android.content.Context
+import android.content.SharedPreferences
+import android.view.View
 import com.gameocr.app.ui.theme.ThemeMode
 
 /**
@@ -12,6 +14,33 @@ import com.gameocr.app.ui.theme.ThemeMode
 object ThemeModePrefs {
     private const val FILE = "theme_prefs"
     private const val KEY_MODE = "night_mode"
+
+    /** Match the lifetime of floating views; detached windows must not retain a listener. */
+    fun observe(view: View, refresh: () -> Unit) {
+        val prefs = view.context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        var previous = read(view.context)
+        fun update() {
+            if (!view.isAttachedToWindow) return
+            val current = read(view.context)
+            if (current != previous) {
+                previous = current
+                refresh()
+            }
+        }
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == KEY_MODE || key == null) view.post { update() }
+        }
+        view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                prefs.registerOnSharedPreferenceChangeListener(listener)
+                update()
+            }
+            override fun onViewDetachedFromWindow(v: View) {
+                prefs.unregisterOnSharedPreferenceChangeListener(listener)
+            }
+        })
+        if (view.isAttachedToWindow) prefs.registerOnSharedPreferenceChangeListener(listener)
+    }
 
     fun read(context: Context): Int {
         val raw = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)

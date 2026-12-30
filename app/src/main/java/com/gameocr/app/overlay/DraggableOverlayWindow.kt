@@ -82,7 +82,9 @@ internal fun resolveFloatingWindowLockSync(
 class DraggableOverlayWindow(
     private val context: Context,
     private val settingsRepository: SettingsRepository,
-    private val ioScope: CoroutineScope
+    private val ioScope: CoroutineScope,
+    private val onTouchActive: (Boolean) -> Unit = {},
+    private val onUserInteraction: () -> Unit = {},
 ) {
     /** 锁定后禁用拖拽 / resize（按钮关闭仍可用）。 */
     @Volatile var locked: Boolean = false
@@ -363,6 +365,7 @@ class DraggableOverlayWindow(
         textView.setCustomSelectionActionModeCallback(object : ActionMode.Callback {
             override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
                 if (locked || !isContentSelectable()) return false
+                onUserInteraction()
                 activeSelectionActionMode = mode
                 setSelectionWindowFocusable(
                     floatingWindowNeedsKeyFocus(
@@ -392,6 +395,7 @@ class DraggableOverlayWindow(
             }
 
             override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+                onUserInteraction()
                 return when (item.itemId) {
                     R.id.action_speak_selected_text -> {
                         val selected = selectedText(textView) ?: return false
@@ -564,7 +568,22 @@ class DraggableOverlayWindow(
         // root = FrameLayout：里面叠两层 —— 内 wrap（VERTICAL 装 header/content/footer）+
         // 独立的锁按钮（右上角始终可见）。锁定时只隐藏内 wrap 的 header/footer，锁按钮一直在，
         // 让用户随时能解锁。
-        val root = FrameLayout(context).apply {
+        val root = object : FrameLayout(context) {
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> onTouchActive(true)
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> onTouchActive(false)
+                }
+                val handled = super.dispatchTouchEvent(event)
+                if (event.actionMasked == MotionEvent.ACTION_DOWN && !handled) onTouchActive(false)
+                return handled
+            }
+
+            override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+                if (event.actionMasked == MotionEvent.ACTION_SCROLL) onUserInteraction()
+                return super.dispatchGenericMotionEvent(event)
+            }
+        }.apply {
             background = shellBackground()
             this.alpha = this@DraggableOverlayWindow.alpha
             clipToOutline = true

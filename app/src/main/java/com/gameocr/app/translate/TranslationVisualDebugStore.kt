@@ -91,7 +91,7 @@ internal class TranslationVisualDebugStore(
             val root = context.externalCacheDir ?: context.cacheDir
             return TranslationVisualDebugStore(
                 directory = File(root, DIRECTORY_NAME),
-                enabled = BuildConfig.DEBUG,
+                enabled = BuildConfig.DEV_BUILD,
             )
         }
     }

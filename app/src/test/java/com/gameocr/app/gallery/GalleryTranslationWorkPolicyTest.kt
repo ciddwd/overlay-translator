@@ -3,6 +3,8 @@ package com.gameocr.app.gallery
 import com.gameocr.app.data.OcrEngineKind
 import com.gameocr.app.data.TranslatorEngine
 import com.gameocr.app.data.Settings
+import com.gameocr.app.data.OpenAiProvider
+import com.gameocr.app.data.TranslationPresetCatalog
 import com.gameocr.app.R
 import java.io.IOException
 import org.junit.Assert.assertEquals
@@ -26,6 +28,64 @@ class GalleryTranslationWorkPolicyTest {
                 GalleryTranslationWorkPolicy.creationErrorRes(
                     Settings(translatorEngine = case.engine, apiKey = case.key),
                 ),
+            )
+        }
+    }
+
+    @Test
+    fun `Bilibili task creation uses the same resolved account as translation`() {
+        for (key in listOf("", "  \n", "custom-account-key")) {
+            val settings = Settings(
+                translatorEngine = TranslatorEngine.OPENAI,
+                openAiProvider = OpenAiProvider.BILIBILI,
+                apiKey = key,
+                baseUrl = "https://custom.example/v1",
+                model = "custom-model",
+            )
+            assertEquals(null, GalleryTranslationWorkPolicy.creationErrorRes(settings))
+            assertEquals("custom account must not be overwritten", key, settings.apiKey)
+            assertEquals("https://custom.example/v1", settings.baseUrl)
+            val snapshot = TranslationPresetCatalog.fromSettings("gallery-test", "", "", settings)
+            assertEquals(null, GalleryTranslationWorkPolicy.creationErrorRes(snapshot.applyTo(Settings())))
+            assertEquals(
+                if (key.isBlank()) R.string.err_openai_no_api_key else null,
+                GalleryTranslationWorkPolicy.creationErrorRes(settings.copy(openAiProvider = OpenAiProvider.CUSTOM)),
+            )
+        }
+    }
+
+    @Test
+    fun `a passthrough number cannot make an untranslated page successful`() {
+        data class Case(
+            val name: String,
+            val text: List<Pair<String, String>>,
+            val missing: Boolean,
+            val intentionallyBlank: Set<Int> = emptySet(),
+        )
+        listOf(
+            Case("reported number-only result", listOf("こんにちは" to "", "4" to "4", "お金" to ""), true),
+            Case("one missing dialogue", listOf("こんにちは" to "你好", "お金" to "  "), true),
+            Case("fully translated page", listOf("こんにちは" to "你好", "4" to "4", "お金" to "钱"), false),
+            Case("page containing only numbers", listOf("4" to "4"), false),
+            Case("timestamp cleared", listOf("12:30" to "", "お金" to "钱"), false, setOf(0)),
+            Case("all text cleared", listOf("12:30" to ""), false, setOf(0)),
+            Case("clear does not hide a separate failure", listOf("12:30" to "", "お金" to ""), true, setOf(0)),
+            Case("engine returned no text", listOf("お金" to ""), true),
+            Case("empty OCR text is not a missing translation", listOf(" " to "", "お金" to "钱"), false),
+        ).forEach { case ->
+            val segments = case.text.map { (source, translation) ->
+                GalleryTranslationSegment(
+                    sourceText = source,
+                    translatedText = translation,
+                    boundingBox = GalleryRect(0, 0, 10, 10),
+                    sourceBoxes = emptyList(),
+                    confidence = 1f,
+                )
+            }
+            assertEquals(
+                case.name,
+                case.missing,
+                GalleryTranslationWorkPolicy.hasIncompleteTranslations(segments, case.intentionallyBlank),
             )
         }
     }

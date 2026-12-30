@@ -169,7 +169,8 @@ class ManagedLocalModelRequestPolicyTest {
         assertTrue(unlockedBranch.contains("ManagedLocalModelRequestPolicy.withInstructions(runtimePrompt(basePrompt, settings), settings)"))
         assertTrue(body.substringAfter("else ->").contains("runtimePrompt(basePrompt, settings)"))
         assertEquals(setOf(LlmModelKind.SAKURA_1_5B_Q4, LlmModelKind.HY_MT2_1_8B_Q4_K_M,
-            LlmModelKind.INDEX_TRANSLATE_2B_Q4_K_M, LlmModelKind.TRANSLATEGEMMA_4B_Q4_K_M),
+            LlmModelKind.INDEX_TRANSLATE_2B_Q4_K_M, LlmModelKind.TRANSLATEGEMMA_4B_Q4_K_M,
+            LlmModelKind.HY_MT3_1_8B_Q4_K_M),
             LlmModelKind.entries.filter { it.specialized }.toSet())
     }
 
@@ -192,6 +193,12 @@ class ManagedLocalModelRequestPolicyTest {
         assertEquals(null, OfficialPromptTemplate.render(LlmModelKind.QWEN3_0_6B_Q8_0, "ja", "zh-CN", "{原文}"))
         assertTrue(OfficialPromptTemplate.render(LlmModelKind.SAKURA_1_5B_Q4, "ja", "zh-CN", "{原文}")!!
             .startsWith(SakuraPromptPolicy.SYSTEM_PROMPT))
+        for (sourceLang in listOf("ja", "ko", "en")) {
+            assertEquals("将以下文本翻译为简体中文，注意只需要输出翻译后的结果，不要额外解释：\n{原文}",
+                OfficialPromptTemplate.render(LlmModelKind.HY_MT3_1_8B_Q4_K_M, sourceLang, "zh-CN", "{原文}"))
+        }
+        assertTrue(OfficialPromptTemplate.render(LlmModelKind.HY_MT3_1_8B_Q4_K_M, "en", "zh-TW", "{原文}")!!
+            .startsWith("将以下文本翻译为繁体中文"))
     }
 
     private fun source(path: String): String = listOf(File("../$path"), File(path))

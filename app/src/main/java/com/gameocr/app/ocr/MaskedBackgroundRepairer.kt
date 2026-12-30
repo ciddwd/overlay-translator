@@ -117,8 +117,13 @@ internal object MaskedBackgroundRepairer {
                 )
             }
 
-            val boundaryLuminanceMin = samples.minOf { index -> luminance(sourceArgb[index]) }
-            val boundaryLuminanceMax = samples.maxOf { index -> luminance(sourceArgb[index]) }
+            var boundaryLuminanceMin = 255
+            var boundaryLuminanceMax = 0
+            for (index in samples) {
+                val value = luminance(sourceArgb[index])
+                boundaryLuminanceMin = minOf(boundaryLuminanceMin, value)
+                boundaryLuminanceMax = maxOf(boundaryLuminanceMax, value)
+            }
             val foregroundSamples = foregroundReferenceMask
                 ?.let { referenceMask -> filterIndices(component) { referenceMask[it] } }
                 ?: IntArray(0)
@@ -721,7 +726,8 @@ internal object MaskedBackgroundRepairer {
         foregroundColor: Int?,
         excludeForeground: Boolean,
     ): Int {
-        if (candidate == NO_SAMPLE) return NO_SAMPLE
+        // SpatialSampleMap already guarantees that its candidate is allowed and outside erase.
+        if (candidate == NO_SAMPLE || !excludeForeground) return candidate
         var x = candidate % width
         var y = candidate / width
         while (x in 0 until width && y in 0 until height) {

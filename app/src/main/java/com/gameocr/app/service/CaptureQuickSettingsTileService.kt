@@ -10,6 +10,7 @@ import android.graphics.drawable.Icon
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import com.gameocr.app.data.appString
 import com.gameocr.app.R
 import com.gameocr.app.capture.CaptureStartRequestActivity
 import dagger.hilt.android.AndroidEntryPoint
@@ -94,7 +95,7 @@ class CaptureQuickSettingsTileService : TileService() {
     private fun updateTileState(running: Boolean) {
         qsTile?.apply {
             state = if (running) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-            label = getString(R.string.quick_settings_tile_label)
+            label = appString(R.string.quick_settings_tile_label)
             updateTile()
         }
     }
@@ -109,7 +110,7 @@ class CaptureQuickSettingsTileService : TileService() {
                 val requested = runCatching {
                     statusBarManager.requestAddTileService(
                         ComponentName(context, CaptureQuickSettingsTileService::class.java),
-                        context.getString(R.string.quick_settings_tile_label),
+                        context.appString(R.string.quick_settings_tile_label),
                         Icon.createWithResource(context, R.drawable.ic_menu_full_screen),
                         context.mainExecutor,
                     ) { }

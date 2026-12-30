@@ -1,6 +1,7 @@
 package com.gameocr.app.shizuku
 
 import android.content.pm.PackageManager
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
@@ -10,14 +11,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import rikka.shizuku.Shizuku
 import timber.log.Timber
-import kotlin.coroutines.resume
 
 /**
  * Shizuku 权限与可用性管理。
@@ -28,7 +27,7 @@ import kotlin.coroutines.resume
 @Singleton
 class ShizukuManager @Inject constructor() {
 
-    private val PERMISSION_REQUEST_CODE = 0xC4A
+    private val permissionRequestCodes = AtomicInteger(0xC4A)
 
     private val _binderAlive = MutableStateFlow(safePingBinder())
     /**
@@ -93,8 +92,8 @@ class ShizukuManager @Inject constructor() {
         verifyScope.launch { verifyShellPrivilegeAsync() }
     }
 
-    suspend fun ensureReady(): Boolean {
-        if (!requestPermission()) return false
+    suspend fun ensureReady(allowPermissionRequest: Boolean = true): Boolean {
+        if (!requestPermission(allowPermissionRequest)) return false
         verifyShellPrivilegeAsync()
         return shellPrivilegeOk.value
     }
@@ -170,33 +169,35 @@ class ShizukuManager @Inject constructor() {
     }
 
     /**
-     * 请求 Shizuku 权限。挂起到用户授权 / 拒绝。
-     * 返回 true = 授权成功，false = 拒绝 / 未就绪。
+     * 请求 Shizuku 权限，最多等待 10 秒；弹窗被关闭而未回调时也会结束等待。
+     * 返回 true = 授权成功，false = 拒绝 / 超时 / 未就绪；调用者取消仍向上传播。
      */
-    suspend fun requestPermission(): Boolean {
+    suspend fun requestPermission(allowPermissionRequest: Boolean = true): Boolean {
         if (!isServiceRunning()) return false
         if (hasPermission()) return true
-        if (Shizuku.shouldShowRequestPermissionRationale()) {
-            Timber.w("Shizuku says we should explain — but we just ask anyway")
-        }
-        return suspendCancellableCoroutine { cont ->
-            val listener = object : Shizuku.OnRequestPermissionResultListener {
-                override fun onRequestPermissionResult(requestCode: Int, grantResult: Int) {
-                    if (requestCode != PERMISSION_REQUEST_CODE) return
-                    Shizuku.removeRequestPermissionResultListener(this)
-                    if (cont.isActive) cont.resume(grantResult == PackageManager.PERMISSION_GRANTED)
-                }
+        if (!allowPermissionRequest) return false
+        // A late result from an expired request must not complete a later retry.
+        val requestCode = permissionRequestCodes.getAndIncrement()
+        return try {
+            awaitShizukuPermissionResult(
+                requestCode = requestCode,
+                registerListener = { onResult ->
+                    val listener = Shizuku.OnRequestPermissionResultListener { code, grantResult ->
+                        onResult(code, grantResult == PackageManager.PERMISSION_GRANTED)
+                    }
+                    Shizuku.addRequestPermissionResultListener(listener)
+                    val unregister: () -> Unit = { Shizuku.removeRequestPermissionResultListener(listener) }
+                    unregister
+                },
+                requestPermission = Shizuku::requestPermission,
+            ).also { granted ->
+                if (!granted) Timber.i("[shizuku-permission] request=%d ended without authorization", requestCode)
             }
-            Shizuku.addRequestPermissionResultListener(listener)
-            try {
-                Shizuku.requestPermission(PERMISSION_REQUEST_CODE)
-            } catch (t: Throwable) {
-                Shizuku.removeRequestPermissionResultListener(listener)
-                if (cont.isActive) cont.resume(false)
-            }
-            cont.invokeOnCancellation {
-                Shizuku.removeRequestPermissionResultListener(listener)
-            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Timber.w(error, "[shizuku-permission] request=%d failed", requestCode)
+            false
         }
     }
 

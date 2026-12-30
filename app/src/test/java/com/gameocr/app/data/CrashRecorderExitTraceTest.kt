@@ -10,6 +10,20 @@ import java.io.InputStream
 class CrashRecorderExitTraceTest {
 
     @Test
+    fun originalExitTraceIsClosedAndBoundedForPersistentAttachments() {
+        data class Case(val size: Int, val truncated: Boolean)
+        for (case in listOf(Case(0, false), Case(10, false), Case(2 * 1024 * 1024, false), Case(3 * 1024 * 1024, true))) {
+            val source = CountingInputStream(case.size, 8)
+            val trace = requireNotNull(CrashRecorder.readExitTrace(source))
+            assertEquals(minOf(case.size, 2 * 1024 * 1024), trace.bytes.size)
+            assertEquals(case.truncated, trace.truncated)
+            assertTrue(source.closed)
+            assertTrue(source.bytesRead <= 2 * 1024 * 1024 + 1)
+        }
+        assertNull(CrashRecorder.readExitTrace(null))
+    }
+
+    @Test
     fun formatExitTraceForLog_handlesTextBinaryEmptyAndLongTraces() {
         data class Case(
             val name: String,
@@ -95,6 +109,10 @@ class CrashRecorderExitTraceTest {
     ) : InputStream() {
         var bytesRead: Int = 0
             private set
+        var closed = false
+            private set
+
+        override fun close() { closed = true }
 
         override fun read(): Int {
             if (bytesRead >= totalBytes) return -1

@@ -20,6 +20,8 @@ data class TextBlock(
     val regionGranularity: TextRegionGranularity = TextRegionGranularity.UNKNOWN,
     /** Clockwise display turn, including capture normalization and any 180-degree OCR correction. */
     val presentationRotationDegrees: Int = 0,
+    /** Adjacent dialogue groups printed inside one joined manga bubble. */
+    val compoundBubbleId: Int? = null,
 )
 
 enum class TextRegionGranularity {

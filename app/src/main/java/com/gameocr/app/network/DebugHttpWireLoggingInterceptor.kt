@@ -17,7 +17,7 @@ import okio.ForwardingSource
 import okio.buffer
 import timber.log.Timber
 
-/** Debug-only HTTP wire log. Registration is guarded by BuildConfig.DEBUG in AppModule. */
+/** Debug-only HTTP wire log. Registration is guarded by BuildConfig.DEV_BUILD in AppModule. */
 internal enum class HttpBodyLogPolicy { METADATA_ONLY }
 
 internal class DebugHttpWireLoggingInterceptor(

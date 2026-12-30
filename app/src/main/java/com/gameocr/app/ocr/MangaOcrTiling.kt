@@ -33,6 +33,14 @@ internal object MangaOcrTiling {
     fun shouldUseTiles(width: Int, height: Int, tileSide: Int = DEFAULT_TILE_SIDE): Boolean =
         maxOf(width, height) > tileSide
 
+    /** Heavy downsampling of narrow strips produces partial lines that survive box deduplication. */
+    fun shouldSkipFullPass(width: Int, height: Int, profile: PaddleDetectionProfile): Boolean {
+        val longSide = maxOf(width, height).toLong()
+        return shouldUseTiles(width, height, profile) &&
+            longSide >= minOf(width, height).toLong() * 3 &&
+            longSide >= profile.maxSideLen.toLong() * 3
+    }
+
     fun tilesFor(
         width: Int,
         height: Int,

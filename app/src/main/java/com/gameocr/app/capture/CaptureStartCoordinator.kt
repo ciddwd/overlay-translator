@@ -6,6 +6,7 @@ import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import com.gameocr.app.data.appString
 import com.gameocr.app.service.CaptureService
 import com.gameocr.app.service.CaptureServiceState
 import com.gameocr.app.R
@@ -125,13 +126,13 @@ class CaptureStartCoordinator @Inject constructor(
             })
             true
         } catch (error: Exception) {
-            logs.error(LogRepository.Category.CAPTURE, context.getString(R.string.log_msg_capture_failed), error)
+            logs.error(LogRepository.Category.CAPTURE, context.appString(R.string.log_msg_capture_failed), error)
             showStartFailure()
             false
         }
     }
 
     private fun showStartFailure() {
-        Toast.makeText(context, R.string.toast_capture_failed, Toast.LENGTH_LONG).show()
+        Toast.makeText(context, context.appString(R.string.toast_capture_failed), Toast.LENGTH_LONG).show()
     }
 }

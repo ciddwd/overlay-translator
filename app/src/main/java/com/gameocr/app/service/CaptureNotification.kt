@@ -9,6 +9,7 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.gameocr.app.R
+import com.gameocr.app.data.appString
 import com.gameocr.app.ui.MainActivity
 
 internal object CaptureNotification {
@@ -18,15 +19,15 @@ internal object CaptureNotification {
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
-        if (nm.getNotificationChannel(CHANNEL_ID) != null) return
-        val channel = NotificationChannel(
+        val channel = nm.getNotificationChannel(CHANNEL_ID) ?: NotificationChannel(
             CHANNEL_ID,
-            context.getString(R.string.notif_channel_name),
+            context.appString(R.string.notif_channel_name),
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = context.getString(R.string.notif_channel_desc)
             setShowBadge(false)
         }
+        channel.name = context.appString(R.string.notif_channel_name)
+        channel.description = context.appString(R.string.notif_channel_desc)
         nm.createNotificationChannel(channel)
     }
 
@@ -39,8 +40,8 @@ internal object CaptureNotification {
         )
         return NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_camera)
-            .setContentTitle(context.getString(R.string.notif_title))
-            .setContentText(context.getString(R.string.notif_text))
+            .setContentTitle(context.appString(R.string.notif_title))
+            .setContentText(context.appString(R.string.notif_text))
             .setOngoing(true)
             .setSilent(true)
             .setContentIntent(openMain)

@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.Rect
 import android.os.SystemClock
+import com.gameocr.app.data.appString
 import com.gameocr.app.R
 import com.gameocr.app.data.OcrEngineKind
 import com.gameocr.app.data.PaddleDetectionProfile
@@ -21,7 +22,10 @@ import com.gameocr.app.util.ReusableDirectBufferPool
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -457,20 +461,32 @@ class PaddleOcrEngine @Inject constructor(
         kind: OcrEngineKind,
         settings: Settings,
     ): List<TextBlock> {
-        ensureReady(settings.paddleModelVersion)
-        val maskFrameDecision = MangaShapeAwareFramePolicy.decide(
-            shapeAwareRenderingEnabled = adaptiveOverlayActive(
-                settings.overlayStyleMode,
-                settings.renderMode,
-            ),
-            developerOptionsEnabled = settings.developerOptionsEnabled,
-            screenshotSavingEnabled = settings.ocrScreenshotSavingEnabled,
-            bubbleDetectorAvailable = MangaBubbleDetectionDebugEngine.isInstalled(context),
-            localSegmentationModelAvailable =
-                MangaBubbleSegmentationDebugEngine.isInstalled(context),
-        )
+        return recognizeTraced(bitmap, settings, OcrPerfTrace.start())
+    }
+
+    internal suspend fun recognizeTraced(
+        bitmap: Bitmap,
+        settings: Settings,
+        trace: OcrPerfTrace?,
+    ): List<TextBlock> = trace.measure("paddle") {
+        val runId = runCounter.incrementAndGet()
+        trace.measure("paddle.ensureReady") { ensureReady(settings.paddleModelVersion) }
+        val maskFrameDecision = trace.measure("paddle.framePolicy") {
+            MangaShapeAwareFramePolicy.decide(
+                shapeAwareRenderingEnabled = adaptiveOverlayActive(
+                    settings.overlayStyleMode,
+                    settings.renderMode,
+                ),
+                developerOptionsEnabled = settings.developerOptionsEnabled,
+                screenshotSavingEnabled = settings.ocrScreenshotSavingEnabled,
+                bubbleDetectorAvailable = MangaBubbleDetectionDebugEngine.isInstalled(context),
+                localSegmentationModelAvailable = true,
+            )
+        }
         val detection = settings.paddleDetectionThresholds(settings.paddleModelVersion)
-        return withContext(Dispatchers.Default) {
+        val dispatchNs = OcrPerfTrace.now()
+        withContext(Dispatchers.Default) {
+            trace?.record("paddle.dispatch", dispatchNs)
             runFull(
                 bitmap = bitmap,
                 binThresh = detection.binThresh,
@@ -479,6 +495,8 @@ class PaddleOcrEngine @Inject constructor(
                 profile = settings.paddleDetectionProfile,
                 maskFrameDecision = maskFrameDecision,
                 regroupDetectedBubbles = settings.mergeAdjacentBlocks,
+                trace = trace,
+                runId = runId,
             )
         }
     }
@@ -492,6 +510,7 @@ class PaddleOcrEngine @Inject constructor(
         bitmap: Bitmap,
         blocks: List<TextBlock>,
         version: PaddleModelVersion,
+        trace: OcrPerfTrace? = null,
     ): OrientationResult? {
         val candidates = blocks.asSequence().flatMap { it.sourceBoxesOrBoundingBox().asSequence() }
             .map { Rect(it.left.coerceIn(0, bitmap.width), it.top.coerceIn(0, bitmap.height),
@@ -520,7 +539,10 @@ class PaddleOcrEngine @Inject constructor(
                             PreparedRecognitionCrop(index * 2 + turn, image, PaddleCropOrientation.ORIGINAL,
                                 PaddleRecognitionSizing.plan(image.width, image.height))
                         }
-                        val readings = recognizeCropBatch(prepared, session, e, runId, index)
+                        val node = "page.halfTurnProbe.batch[$index]"
+                        val readings = trace.measure(node) {
+                            recognizeCropBatch(prepared, session, e, runId, index, trace, node)
+                        }
                         Timber.i("PaddleOCR direction-probe run#%d pair[%d] box=%s current=%.3f opposite=%.3f",
                             runId, index, rect, readings[0].score, readings[1].score)
                         HalfTurnReadingPair(HalfTurnReading(readings[0].text, readings[0].score),
@@ -570,7 +592,7 @@ class PaddleOcrEngine @Inject constructor(
         val files = modelInstaller.checkInstalled(version)
         if (files == null) {
             Timber.w("PaddleOCR model not ready version=%s", version.name)
-            throw ModelNotReadyException(context.getString(R.string.err_paddle_not_ready))
+            throw ModelNotReadyException(context.appString(R.string.err_paddle_not_ready))
         }
         Timber.i(
             "PaddleOCR model files version=%s total=%dB det=%s(%dB) rec=%s(%dB) keys=%s(%dB)",
@@ -654,10 +676,11 @@ class PaddleOcrEngine @Inject constructor(
         profile: PaddleDetectionProfile = PaddleDetectionProfile.FAST,
         maskFrameDecision: MangaShapeAwareFramePolicy.Decision,
         regroupDetectedBubbles: Boolean,
-    ): List<TextBlock> {
-        val runId = runCounter.incrementAndGet()
+        trace: OcrPerfTrace?,
+        runId: Long,
+    ): List<TextBlock> = coroutineScope {
         val ver = loadedVersion?.name ?: "?"
-        val t0 = System.currentTimeMillis()
+        val t0 = OcrPerfTrace.now()
         Timber.i(
             "PaddleOCR run#%d begin version=%s profile=%s bitmap=%dx%d probThresh=%.3f boxScoreThresh=%.3f unclip=%.3f detLimit=%d mangaTiling=%s recH=%d recMaxW=%d keys=%d",
             runId,
@@ -674,22 +697,31 @@ class PaddleOcrEngine @Inject constructor(
             PaddleRecognitionSizing.MAX_DYNAMIC_WIDTH,
             keys.size,
         )
-        val probabilityMask = if (maskFrameDecision.analyzeFrame) {
-            MangaProbabilityMaskAccumulator(bitmap.width, bitmap.height)
-        } else {
-            null
+        val probabilityMask = trace.measure("paddle.det.allocateMask") {
+            if (maskFrameDecision.analyzeFrame) {
+                MangaProbabilityMaskAccumulator(bitmap.width, bitmap.height)
+            } else {
+                null
+            }
         }
-        val quads = detectQuadsForRecognition(
-            bitmap = bitmap,
-            binThresh = binThresh,
-            scoreThresh = scoreThresh,
-            unclipRatio = unclipRatio,
-            profile = profile,
-            runId = runId,
-            probabilityMask = probabilityMask,
-        )
-        val sorted = quads.sortedWith(compareBy({ it.centerY }, { it.centerX }))
-        val tDet = System.currentTimeMillis() - t0
+        val quads = trace.measure("paddle.det.calls") {
+            detectQuadsForRecognition(
+                bitmap = bitmap,
+                binThresh = binThresh,
+                scoreThresh = scoreThresh,
+                unclipRatio = unclipRatio,
+                profile = profile,
+                runId = runId,
+                probabilityMask = probabilityMask,
+                trace = trace,
+            )
+        }
+        val sorted = trace.measure("paddle.det.sort") {
+            quads.sortedWith(compareBy({ it.centerY }, { it.centerX }))
+        }
+        val detEndNs = OcrPerfTrace.now()
+        val tDet = InferenceTiming.elapsedUs(t0, detEndNs) / 1_000
+        val detLogNs = OcrPerfTrace.now()
         Timber.i(
             "PaddleOCR run#%d det done version=%s elapsed=%dms quads=%d bitmap=%dx%d",
             runId,
@@ -699,147 +731,158 @@ class PaddleOcrEngine @Inject constructor(
             bitmap.width,
             bitmap.height,
         )
-        var shapeAwareReport: MangaMaskDebugReport? = null
-        if (maskFrameDecision.analyzeFrame && probabilityMask != null) {
-            val rects = sorted.map { quad ->
-                val bounds = quad.axisAlignedBounds()
-                BubbleClusterer.IntRect(
-                    left = bounds[0].coerceIn(0, bitmap.width),
-                    top = bounds[1].coerceIn(0, bitmap.height),
-                    right = bounds[2].coerceIn(0, bitmap.width),
-                    bottom = bounds[3].coerceIn(0, bitmap.height),
-                )
-            }
-            val bubbles = BubbleClusterer.cluster(
-                rects = rects,
-                imgW = bitmap.width,
-                imgH = bitmap.height,
-                gap = 0,
-                pad = 0,
-            )
-            runCatching {
-                dumpMangaMaskDebugSet(
-                    context = context,
-                    bitmap = bitmap,
-                    quads = sorted,
-                    bubbles = bubbles,
-                    probabilityTextMask = probabilityMask.snapshot(),
-                    bubbleClusterGap = 0,
-                    cropPaddingPx = 0,
-                    analyzeFrame = maskFrameDecision.analyzeFrame,
-                    createDelayedSession = maskFrameDecision.createDelayedSession,
-                    useDetectorGuidedPatches =
-                        maskFrameDecision.useDetectorGuidedPatches,
-                    runBoxDetector = maskFrameDecision.runBoxDetector,
-                    runLegacySegmentation = maskFrameDecision.runLegacySegmentation,
-                )
-            }.onSuccess { report ->
-                shapeAwareReport = report
-            }.onFailure { error ->
-                Timber.w(error, "Unable to prepare shape-aware Paddle frame")
+        trace?.record("paddle.between.detLog", detLogNs)
+        // Both branches read the captured bitmap and the same sorted quads. The child
+        // owns only preparation; publication stays with the results from this frame.
+        val maskPreparation = probabilityMask?.let { accumulator ->
+            async(Dispatchers.Default) {
+                val maskStartedNs = OcrPerfTrace.now()
+                val report = trace.measure("paddle.between.shapeAware") {
+                    prepareShapeAwareFrame(bitmap, sorted, accumulator, maskFrameDecision, trace)
+                }
+                PreparedShapeAwareFrame(report, PaddleOcrStageWindow(maskStartedNs, OcrPerfTrace.now()))
             }
         }
         if (quads.isEmpty()) {
+            if (maskPreparation != null) trace.measure("paddle.maskJoin") { maskPreparation.await() }
             Timber.i(
                 "PaddleOCR run#%d summary version=%s profile=%s no quads total=%dms",
                 runId,
                 ver,
                 profile.name,
-                System.currentTimeMillis() - t0,
+                InferenceTiming.elapsedUs(t0, OcrPerfTrace.now()) / 1_000,
             )
-            return emptyList()
+            trace?.record("paddle.run", t0, detail = "run=$runId noQuads=true")
+            return@coroutineScope emptyList()
         }
-        sorted.forEachIndexed { i, quad ->
-            Timber.i("PaddleOCR run#%d quad[%d] %s", runId, i, quad.toPaddleLogString())
-        }
-        val tRecStart = System.currentTimeMillis()
-        val recognizedByIndex = recognizeQuads(
-            src = bitmap,
-            indexedQuads = sorted.mapIndexed { index, quad -> index to quad },
-            runId = runId,
-        )
-        val indexedResults = sorted.mapIndexedNotNull { i, quad ->
-            val recognition = paddleRecognizedText(recognizedByIndex[i])
-            val text = recognition.text.trim()
-            val bounds = quad.axisAlignedBounds()
-            val rect = Rect(
-                bounds[0].coerceAtLeast(0),
-                bounds[1].coerceAtLeast(0),
-                bounds[2].coerceAtMost(bitmap.width),
-                bounds[3].coerceAtMost(bitmap.height)
-            )
-            Timber.i(
-                "PaddleOCR run#%d result[%d] rect=%s recScore=%.3f textStats=%s text='%s'",
-                runId,
-                i,
-                rect.toPaddleLogString(),
-                recognition.confidence,
-                paddleLogTextStats(text).toLogString(),
-                text.forPaddleOcrLog(),
-            )
-            if (!PaddleRecognitionAcceptancePolicy.accepts(text, recognition.confidence)) {
-                Timber.i("PaddleOCR run#%d result[%d] rejected recognition score=%.3f minimum=%.3f empty=%s rect=%s", runId, i,
-                    recognition.confidence, PaddleRecognitionAcceptancePolicy.MINIMUM_SCORE, text.isEmpty(), rect.toPaddleLogString())
-                null
-            } else {
-                i to TextBlock(
-                    text = text,
-                    boundingBox = rect,
-                    confidence = recognition.confidence,
-                    recognizedLanguage = "auto",
-                    sourceBoxes = listOf(Rect(rect)),
-                )
+        trace.measure("paddle.between.quadLogging") {
+            sorted.forEachIndexed { i, quad ->
+                Timber.i("PaddleOCR run#%d quad[%d] %s", runId, i, quad.toPaddleLogString())
             }
         }
-        // Keep original member indices for bubble assignment. Rejecting a line must not renumber
-        // the detector/mask relationship, nor let whole-bubble repair erase that line later.
-        val acceptedIndices = indexedResults.mapTo(hashSetOf()) { it.first }
-        shapeAwareReport?.delayedMaskInput?.let { input ->
-            val scaleX = input.width.toFloat() / bitmap.width
-            val scaleY = input.height.toFloat() / bitmap.height
-            val protected = sorted.mapIndexedNotNull { index, quad ->
-                if (index in acceptedIndices) null else {
-                    val b = quad.axisAlignedBounds()
-                    BubbleClusterer.IntRect(
-                        kotlin.math.floor(b[0] * scaleX).toInt().coerceAtLeast(0),
-                        kotlin.math.floor(b[1] * scaleY).toInt().coerceAtLeast(0),
-                        kotlin.math.ceil(b[2] * scaleX).toInt().coerceAtMost(input.width),
-                        kotlin.math.ceil(b[3] * scaleY).toInt().coerceAtMost(input.height),
+        val tRecStart = OcrPerfTrace.now()
+        val recognizedByIndex = trace.measure("paddle.rec.lines") {
+            recognizeQuads(
+                src = bitmap,
+                indexedQuads = sorted.mapIndexed { index, quad -> index to quad },
+                runId = runId,
+                trace = trace,
+                node = "paddle.rec.lines",
+            )
+        }
+        val indexedResults = trace.measure("paddle.rec.acceptResults") {
+            sorted.mapIndexedNotNull { i, quad ->
+                val recognition = paddleRecognizedText(recognizedByIndex[i])
+                val text = recognition.text.trim()
+                val bounds = quad.axisAlignedBounds()
+                val rect = Rect(
+                    bounds[0].coerceAtLeast(0),
+                    bounds[1].coerceAtLeast(0),
+                    bounds[2].coerceAtMost(bitmap.width),
+                    bounds[3].coerceAtMost(bitmap.height)
+                )
+                Timber.i(
+                    "PaddleOCR run#%d result[%d] rect=%s recScore=%.3f textStats=%s text='%s'",
+                    runId,
+                    i,
+                    rect.toPaddleLogString(),
+                    recognition.confidence,
+                    paddleLogTextStats(text).toLogString(),
+                    text.forPaddleOcrLog(),
+                )
+                if (!PaddleRecognitionAcceptancePolicy.accepts(text, recognition.confidence)) {
+                    Timber.i("PaddleOCR run#%d result[%d] rejected recognition score=%.3f minimum=%.3f empty=%s rect=%s", runId, i,
+                        recognition.confidence, PaddleRecognitionAcceptancePolicy.MINIMUM_SCORE, text.isEmpty(), rect.toPaddleLogString())
+                    null
+                } else {
+                    i to TextBlock(
+                        text = text,
+                        boundingBox = rect,
+                        confidence = recognition.confidence,
+                        recognizedLanguage = "auto",
+                        sourceBoxes = listOf(Rect(rect)),
                     )
                 }
             }
-            shapeAwareSessionStore.publish(input.copy(protectedSourceBounds = protected))
+        }
+        val joinStartedNs = OcrPerfTrace.now()
+        val preparedFrame = if (maskPreparation != null) {
+            trace.measure("paddle.maskJoin") { maskPreparation.await() }
+        } else null
+        val joinFinishedNs = if (maskPreparation != null) OcrPerfTrace.now() else joinStartedNs
+        val shapeAwareReport = preparedFrame?.report
+
+        // Keep original member indices for bubble assignment. Rejecting a line must not renumber
+        // the detector/mask relationship, nor let whole-bubble repair erase that line later.
+        trace.measure("paddle.rec.publishMask") {
+            val acceptedIndices = indexedResults.mapTo(hashSetOf()) { it.first }
+            shapeAwareReport?.delayedMaskInput?.let { input ->
+                val scaleX = input.width.toFloat() / bitmap.width
+                val scaleY = input.height.toFloat() / bitmap.height
+                val protected = sorted.mapIndexedNotNull { index, quad ->
+                    if (index in acceptedIndices) null else {
+                        val b = quad.axisAlignedBounds()
+                        BubbleClusterer.IntRect(
+                            kotlin.math.floor(b[0] * scaleX).toInt().coerceAtLeast(0),
+                            kotlin.math.floor(b[1] * scaleY).toInt().coerceAtLeast(0),
+                            kotlin.math.ceil(b[2] * scaleX).toInt().coerceAtMost(input.width),
+                            kotlin.math.ceil(b[3] * scaleY).toInt().coerceAtMost(input.height),
+                        )
+                    }
+                }
+                shapeAwareSessionStore.publish(input.copy(protectedSourceBounds = protected))
+            }
         }
         val rawResults = indexedResults.map { it.second }
+        val compound = trace.measure("paddle.rec.compound") {
+            if (regroupDetectedBubbles && maskFrameDecision.analyzeFrame) {
+                recognizeCompoundBubbleColumns(bitmap, rawResults, runId, trace)
+            } else emptyList()
+        }
+        val replaced = compound.flatMapTo(hashSetOf()) { it.first }
+        val remaining = indexedResults.filterIndexed { index, _ -> index !in replaced }
         val memberDetectionIndices =
             shapeAwareReport?.detectorGuidedMasks?.memberDetectionIndices
-        val results = if (
-            regroupDetectedBubbles &&
-            memberDetectionIndices != null &&
-            memberDetectionIndices.size == sorted.size
-        ) {
-            BubbleTextBlockRegrouper.regroup(
-                blocks = rawResults,
-                bubbleByBlock = indexedResults.map { (memberIndex, _) ->
-                    memberDetectionIndices[memberIndex]
-                },
-            ).also { regrouped ->
-                Timber.i(
-                    "PaddleOCR run#%d detector bubble regroup %d -> %d blocks matchedLines=%d",
-                    runId,
-                    rawResults.size,
-                    regrouped.size,
-                    indexedResults.count { (memberIndex, _) ->
-                        memberDetectionIndices[memberIndex] != null
-                    },
-                )
+        val results = trace.measure("paddle.rec.bubbleRegroup") {
+            if (
+                regroupDetectedBubbles &&
+                memberDetectionIndices != null &&
+                memberDetectionIndices.size == sorted.size
+            ) {
+                BubbleTextBlockRegrouper.regroup(
+                    blocks = remaining.map { it.second },
+                    bubbleByBlock = remaining.map { (memberIndex, _) -> memberDetectionIndices[memberIndex] },
+                ).also { regrouped ->
+                    Timber.i(
+                        "PaddleOCR run#%d detector bubble regroup %d -> %d blocks matchedLines=%d",
+                        runId,
+                        remaining.size,
+                        regrouped.size,
+                        remaining.count { (memberIndex, _) ->
+                            memberDetectionIndices[memberIndex] != null
+                        },
+                    )
+                }
+            } else {
+                remaining.map { it.second }
             }
-        } else {
-            rawResults
         }
-        val tRec = System.currentTimeMillis() - tRecStart
-        val tTotal = System.currentTimeMillis() - t0
-        val joined = results.joinToString(" | ") { it.text.forPaddleOcrLog(80) }
+        val resultsWithColumns = if (compound.isEmpty()) results else {
+            (results + compound.flatMap { it.second }).sortedBy { it.boundingBox.top }
+        }
+        val runEndNs = OcrPerfTrace.now()
+        val lineStage = PaddleOcrStageWindow(tRecStart, joinStartedNs)
+        val recUs = lineStage.durationUs + InferenceTiming.elapsedUs(joinFinishedNs, runEndNs)
+        val tRec = recUs / 1_000
+        val tTotal = InferenceTiming.elapsedUs(t0, runEndNs) / 1_000
+        trace?.record("paddle.run", t0, runEndNs, "run=$runId version=$ver profile=$profile " +
+            "detUs=${InferenceTiming.elapsedUs(t0, detEndNs)} " +
+            "betweenUs=${InferenceTiming.elapsedUs(detEndNs, tRecStart)} recUs=$recUs " +
+            "maskPrepUs=${preparedFrame?.timing?.durationUs ?: 0L} " +
+            "maskOverlapUs=${preparedFrame?.timing?.overlapUs(lineStage) ?: 0L} " +
+            "maskWaitUs=${InferenceTiming.elapsedUs(joinStartedNs, joinFinishedNs)} quads=${quads.size}")
+        val summaryStartNs = OcrPerfTrace.now()
+        val joined = resultsWithColumns.joinToString(" | ") { it.text.forPaddleOcrLog(80) }
         Timber.i(
             "PaddleOCR run#%d summary version=%s profile=%s det=%dms rec=%dms total=%dms quads=%d kept=%d dropped=%d joined='%s'",
             runId,
@@ -849,8 +892,8 @@ class PaddleOcrEngine @Inject constructor(
             tRec,
             tTotal,
             quads.size,
-            results.size,
-            quads.size - results.size,
+            resultsWithColumns.size,
+            quads.size - indexedResults.size,
             joined,
         )
         if (logRepository.verboseEnabled) {
@@ -863,13 +906,144 @@ class PaddleOcrEngine @Inject constructor(
                     tRec,
                     tTotal,
                     quads.size,
-                    results.size,
+                    resultsWithColumns.size,
                     bitmap.width,
                     bitmap.height,
                 ),
             )
         }
-        return results
+        trace?.record("paddle.summaryLog", summaryStartNs)
+        resultsWithColumns
+    }
+
+    private data class PreparedShapeAwareFrame(
+        val report: MangaMaskDebugReport?,
+        val timing: PaddleOcrStageWindow,
+    )
+
+    private suspend fun prepareShapeAwareFrame(
+        bitmap: Bitmap,
+        sorted: List<DBPostprocessor.Quad>,
+        probabilityMask: MangaProbabilityMaskAccumulator,
+        decision: MangaShapeAwareFramePolicy.Decision,
+        trace: OcrPerfTrace?,
+    ): MangaMaskDebugReport? {
+        val rects = trace.measure("paddle.between.shapeAware.bounds") {
+            sorted.map { quad ->
+                val bounds = quad.axisAlignedBounds()
+                BubbleClusterer.IntRect(
+                    left = bounds[0].coerceIn(0, bitmap.width),
+                    top = bounds[1].coerceIn(0, bitmap.height),
+                    right = bounds[2].coerceIn(0, bitmap.width),
+                    bottom = bounds[3].coerceIn(0, bitmap.height),
+                )
+            }
+        }
+        val bubbles = trace.measure("paddle.between.shapeAware.cluster") {
+            BubbleClusterer.cluster(rects = rects, imgW = bitmap.width, imgH = bitmap.height, gap = 0, pad = 0)
+        }
+        return runCatching {
+            val mask = trace.measure("paddle.between.shapeAware.snapshot") { probabilityMask.snapshot() }
+            dumpMangaMaskDebugSet(
+                context = context,
+                bitmap = bitmap,
+                quads = sorted,
+                bubbles = bubbles,
+                probabilityTextMask = mask,
+                bubbleClusterGap = 0,
+                cropPaddingPx = 0,
+                analyzeFrame = decision.analyzeFrame,
+                createDelayedSession = decision.createDelayedSession,
+                useDetectorGuidedPatches = decision.useDetectorGuidedPatches,
+                runBoxDetector = decision.runBoxDetector,
+                runLegacySegmentation = decision.runLegacySegmentation,
+                trace = trace,
+            )
+        }.getOrElse { error ->
+            if (error is CancellationException) throw error
+            Timber.w(error, "Unable to prepare shape-aware Paddle frame")
+            null
+        }
+    }
+
+    private fun recognizeCompoundBubbleColumns(
+        bitmap: Bitmap,
+        blocks: List<TextBlock>,
+        runId: Long,
+        trace: OcrPerfTrace?,
+    ): List<Pair<Set<Int>, List<TextBlock>>> {
+        fun luminance(bounds: BubbleClusterer.IntRect): IntArray {
+            val pixels = IntArray(bounds.width * bounds.height)
+            bitmap.getPixels(pixels, 0, bounds.width, bounds.left, bounds.top, bounds.width, bounds.height)
+            for (i in pixels.indices) {
+                val color = pixels[i]
+                pixels[i] = (((color ushr 16 and 255) * 77) + ((color ushr 8 and 255) * 150) +
+                    ((color and 255) * 29)) ushr 8
+            }
+            return pixels
+        }
+        val bounds = blocks.map { it.boundingBox.let { b -> BubbleClusterer.IntRect(b.left, b.top, b.right, b.bottom) } }
+        val groups = trace.measure("paddle.rec.compound.findColumns") {
+            CompoundBubbleColumns.find(bounds) { box, left, right ->
+                CompoundBubbleColumns.splitLine(box, left, right, luminance(box))
+            }
+        }
+        return groups.mapIndexedNotNull { groupId, columns ->
+            val connected = trace.measure("paddle.rec.compound[$groupId].connectivity") {
+                columns.zipWithNext().all { (left, right) ->
+                    val top = maxOf(left.lines.first().bounds.top, right.lines.first().bounds.top)
+                    val bottom = minOf(left.lines.last().bounds.bottom, right.lines.last().bounds.bottom)
+                    val corridor = BubbleClusterer.IntRect(left.center, top, right.center, bottom)
+                    val pixels = luminance(corridor)
+                    (0 until corridor.height).any { y ->
+                        (0 until corridor.width).all { x -> pixels[y * corridor.width + x] >= 224 }
+                    }
+                }
+            }
+            if (!connected) return@mapIndexedNotNull null
+            val reruns = columns.flatMap { column -> column.lines.filter { it.needsRecognition } }
+            val rereadNode = "paddle.rec.compound[$groupId].reread"
+            val rereadNs = OcrPerfTrace.now()
+            val readings = recognizeQuads(bitmap, reruns.mapIndexed { index, line ->
+                val b = line.bounds
+                index to DBPostprocessor.Quad(
+                    paddlePointF(b.left.toFloat(), b.top.toFloat()), paddlePointF(b.right.toFloat(), b.top.toFloat()),
+                    paddlePointF(b.right.toFloat(), b.bottom.toFloat()), paddlePointF(b.left.toFloat(), b.bottom.toFloat()),
+                )
+            }, runId, trace, rereadNode)
+            trace?.record(rereadNode, rereadNs, detail = "crops=${reruns.size}")
+            val recovered = reruns.mapIndexed { index, line ->
+                val result = paddleRecognizedText(readings[index])
+                val text = result.text.trim()
+                if (!PaddleRecognitionAcceptancePolicy.accepts(text, result.confidence)) return@mapIndexedNotNull null
+                line to blocks[line.index].copy(text = text, confidence = result.confidence)
+            }.toMap()
+            val output = columns.mapIndexed { index, column ->
+                val members = column.lines.map { recovered[it] ?: blocks[it.index] }
+                val sources = column.lines.map { it.bounds.let { b -> Rect(b.left, b.top, b.right, b.bottom) } }
+                val leftLimit = columns.getOrNull(index - 1)?.let { (it.center + column.center) / 2 } ?: 0
+                val rightLimit = columns.getOrNull(index + 1)?.let { (it.center + column.center) / 2 } ?: bitmap.width
+                val text = buildString {
+                    members.forEach { member ->
+                        if (isNotEmpty() && last() != '-') append(' ')
+                        append(member.text.trim())
+                    }
+                }
+                members.first().copy(
+                    text = text,
+                    boundingBox = Rect(maxOf(leftLimit, sources.minOf { it.left }), sources.minOf { it.top },
+                        minOf(rightLimit, sources.maxOf { it.right }), sources.maxOf { it.bottom }),
+                    confidence = members.minOf { it.confidence },
+                    layoutOrientation = TextOrientation.HORIZONTAL_LTR,
+                    sourceBoxes = sources,
+                    regionGranularity = TextRegionGranularity.PARAGRAPH,
+                    compoundBubbleId = groupId,
+                )
+            }
+            Timber.i("PaddleOCR run#%d compound bubble regroup columns=%d splitLines=%d",
+                runId, output.size, reruns.map { it.index }.distinct().size)
+            columns.flatMapTo(hashSetOf()) { column -> column.lines.map { it.index } } to output
+        }
     }
 
     private fun detectQuadsForRecognition(
@@ -880,8 +1054,10 @@ class PaddleOcrEngine @Inject constructor(
         profile: PaddleDetectionProfile,
         runId: Long,
         probabilityMask: MangaProbabilityMaskAccumulator? = null,
+        trace: OcrPerfTrace?,
     ): List<DBPostprocessor.Quad> {
-        val base = detectQuads(
+        val skipFullPass = MangaOcrTiling.shouldSkipFullPass(bitmap.width, bitmap.height, profile)
+        val base = if (skipFullPass) emptyList() else detectQuads(
             bitmap = bitmap,
             binThresh = binThresh,
             scoreThresh = scoreThresh,
@@ -889,6 +1065,7 @@ class PaddleOcrEngine @Inject constructor(
             profile = profile,
             runId = runId,
             passLabel = "full",
+            perfTrace = trace,
             retainSupport = loadedVersion == PaddleModelVersion.V5_KOREAN,
             splitTextColumns = loadedVersion == PaddleModelVersion.V6_SMALL,
             probabilityMapObserver = probabilityMask?.let { accumulator ->
@@ -914,10 +1091,12 @@ class PaddleOcrEngine @Inject constructor(
                 bitmap.height,
                 MangaOcrTiling.DEFAULT_TILE_SIDE,
             )
-            return recoverLargeTextQuads(bitmap, base, binThresh, scoreThresh, unclipRatio, profile, runId, probabilityMask)
+            return recoverLargeTextQuads(bitmap, base, binThresh, scoreThresh, unclipRatio, profile, runId, probabilityMask, trace)
         }
 
-        val tiles = MangaOcrTiling.tilesFor(bitmap.width, bitmap.height)
+        val tiles = trace.measure("paddle.det.tiles.plan") {
+            MangaOcrTiling.tilesFor(bitmap.width, bitmap.height)
+        }
         val tiled = mutableListOf<DBPostprocessor.Quad>()
         for (tile in tiles) {
             val crop = Bitmap.createBitmap(bitmap, tile.left, tile.top, tile.width, tile.height)
@@ -930,6 +1109,7 @@ class PaddleOcrEngine @Inject constructor(
                     profile = profile,
                     runId = runId,
                     passLabel = "tile[$tile]",
+                    perfTrace = trace,
                     retainSupport = loadedVersion == PaddleModelVersion.V5_KOREAN,
                     splitTextColumns = loadedVersion == PaddleModelVersion.V6_SMALL,
                     probabilityMapObserver = probabilityMask?.let { accumulator ->
@@ -952,11 +1132,14 @@ class PaddleOcrEngine @Inject constructor(
         }
 
         // Tiles run at full resolution. Put them first so duplicate suppression keeps the finer box.
-        val merged = dedupePaddleQuads(tiled + base)
+        val merged = trace.measure("paddle.det.tiles.dedupe") {
+            dedupePaddleQuads(tiled + base)
+        }
         Timber.i(
-            "PaddleOCR run#%d tiled detection profile=%s base=%d tiled=%d merged=%d duplicates=%d tiles=%d bitmap=%dx%d",
+            "PaddleOCR run#%d tiled detection profile=%s fullPassSkipped=%s base=%d tiled=%d merged=%d duplicates=%d tiles=%d bitmap=%dx%d",
             runId,
             profile.name,
+            skipFullPass,
             base.size,
             tiled.size,
             merged.size,
@@ -965,7 +1148,8 @@ class PaddleOcrEngine @Inject constructor(
             bitmap.width,
             bitmap.height,
         )
-        return recoverLargeTextQuads(bitmap, merged, binThresh, scoreThresh, unclipRatio, profile, runId, probabilityMask)
+        return if (skipFullPass) merged
+        else recoverLargeTextQuads(bitmap, merged, binThresh, scoreThresh, unclipRatio, profile, runId, probabilityMask, trace)
     }
 
     private fun recoverLargeTextQuads(
@@ -977,6 +1161,7 @@ class PaddleOcrEngine @Inject constructor(
         profile: PaddleDetectionProfile,
         runId: Long,
         probabilityMask: MangaProbabilityMaskAccumulator?,
+        trace: OcrPerfTrace?,
     ): List<DBPostprocessor.Quad> {
         val coarseLimit = PaddleMultiScaleDetectionPolicy.coarseLimit(
             loadedVersion, PaddleDetectionSizing.plan(bitmap.width, bitmap.height, profile),
@@ -995,6 +1180,7 @@ class PaddleOcrEngine @Inject constructor(
                 profile = profile,
                 runId = runId,
                 passLabel = "coarse",
+                perfTrace = trace,
                 maxSideOverride = coarseLimit,
                 probabilityMapObserver = if (probabilityMask == null) null else { map, scaleX, scaleY ->
                     coarseProbability = map
@@ -1002,7 +1188,9 @@ class PaddleOcrEngine @Inject constructor(
                     coarseScaleY = scaleY
                 },
             )
-            val selection = PaddleMultiScaleDetectionPolicy.select(normal, coarse)
+            val selection = trace.measure("paddle.det.coarse.select") {
+                PaddleMultiScaleDetectionPolicy.select(normal, coarse)
+            }
             if (selection.recovered.isNotEmpty()) {
                 coarseProbability?.let { map ->
                     probabilityMask?.merge(
@@ -1052,6 +1240,7 @@ class PaddleOcrEngine @Inject constructor(
         maxSideOverride: Int? = null,
         retainSupport: Boolean = false,
         splitTextColumns: Boolean = false,
+        perfTrace: OcrPerfTrace? = null,
     ): List<DBPostprocessor.Quad> {
         val trace = runId?.let { "run#$it " }.orEmpty()
         val detectCallId = detectCallCounter.incrementAndGet()
@@ -1157,11 +1346,11 @@ class PaddleOcrEngine @Inject constructor(
                             outputWidth = outputWidth,
                             outputHeight = outputHeight,
                         )
-                        probabilityMapObserver?.invoke(
-                            probMap,
-                            outputScale.x,
-                            outputScale.y,
-                        )
+                        if (probabilityMapObserver != null) {
+                            perfTrace.measure("paddle.det[$passLabel].probabilityMask") {
+                                probabilityMapObserver(probMap, outputScale.x, outputScale.y)
+                            }
+                        }
 
                         val postStartedAtNs = SystemClock.elapsedRealtimeNanos()
                         val quads = DBPostprocessor.extractQuads(
@@ -1261,6 +1450,7 @@ class PaddleOcrEngine @Inject constructor(
             }
         } finally {
             if (resized !== bitmap && !resized.isRecycled) resized.recycle()
+            perfTrace?.record("paddle.det[$passLabel]", pipelineStartedAtNs, detail = "detCall=$detectCallId")
         }
     }
 
@@ -1271,6 +1461,8 @@ class PaddleOcrEngine @Inject constructor(
         src: Bitmap,
         indexedQuads: List<Pair<Int, DBPostprocessor.Quad>>,
         runId: Long,
+        trace: OcrPerfTrace? = null,
+        node: String = "paddle.rec.lines",
     ): Map<Int, PaddleRecognitionCandidate?> {
         val session = recSession ?: run {
             Timber.w("PaddleOCR run#%d recognition skipped: recSession=null", runId)
@@ -1285,15 +1477,19 @@ class PaddleOcrEngine @Inject constructor(
             indexedQuads.associate { it.first to null }.toMutableMap()
         // Widths come from geometry alone, so batches are planned before any crop is cut and the
         // next batch's crops are cut while the current batch is recognized.
-        val planned = indexedQuads.mapNotNull { (boxIndex, quad) ->
-            plannedRecognitionWidth(src, quad)?.let { width -> Triple(boxIndex, quad, width) }
+        val planned = trace.measure("$node.planWidths") {
+            indexedQuads.mapNotNull { (boxIndex, quad) ->
+                plannedRecognitionWidth(src, quad)?.let { width -> Triple(boxIndex, quad, width) }
+            }
         }
         if (planned.isEmpty()) return results
 
         // Every crop that was cut, in batch order; all of them are recycled below.
         val cutCrops = mutableListOf<PreparedRecognitionCrop>()
         return try {
-            val batches = PaddleRecognitionBatchPolicy.plan(planned.map { it.third })
+            val batches = trace.measure("$node.planBatches") {
+                PaddleRecognitionBatchPolicy.plan(planned.map { it.third })
+            }
             Timber.i(
                 "PaddleOCR run#%d recognition plan crops=%d batches=%d batchSize=%d widths=%s",
                 runId,
@@ -1306,16 +1502,22 @@ class PaddleOcrEngine @Inject constructor(
                 batchCount = batches.size,
                 executor = cropExecutor,
                 prepared = cutCrops,
+                await = { batchIndex, wait -> trace.measure("$node.batch[$batchIndex].awaitCrops", wait) },
                 prepare = { batchIndex ->
-                    batches[batchIndex].mapNotNull { position ->
-                        val (boxIndex, quad) = planned[position]
-                        prepareRecognitionCrop(src, quad, runId, boxIndex)
+                    trace.measure("$node.batch[$batchIndex].prepareCrops") {
+                        batches[batchIndex].mapNotNull { position ->
+                            val (boxIndex, quad) = planned[position]
+                            prepareRecognitionCrop(src, quad, runId, boxIndex, trace, "$node.crop[$boxIndex]")
+                        }
                     }
                 },
             ) { batchIndex, batch ->
                 if (batch.isEmpty()) return@runPipelinedBatches
                 val candidates = runCatching {
-                    recognizeCropBatch(batch, session, e, runId, batchIndex)
+                    val batchNode = "$node.batch[$batchIndex]"
+                    trace.measure(batchNode) {
+                        recognizeCropBatch(batch, session, e, runId, batchIndex, trace, batchNode)
+                    }
                 }.getOrElse { error ->
                     Timber.w(
                         error,
@@ -1332,6 +1534,8 @@ class PaddleOcrEngine @Inject constructor(
                             e = e,
                             runId = runId,
                             boxIndex = item.boxIndex,
+                            trace = trace,
+                            node = "$node.batch[$batchIndex].fallback[${item.boxIndex}]",
                         )
                     }
                 }
@@ -1342,7 +1546,9 @@ class PaddleOcrEngine @Inject constructor(
             // Refinement breaks size ties by detection order, so hand it the crops in that order.
             val detectionOrder = indexedQuads.withIndex().associate { (order, entry) -> entry.first to order }
             val prepared = cutCrops.sortedBy { detectionOrder.getValue(it.boxIndex) }
-            refineKoreanRecognitionCrops(prepared, results, session, e, runId)
+            trace.measure("$node.koreanRefine") {
+                refineKoreanRecognitionCrops(prepared, results, session, e, runId, trace, "$node.koreanRefine")
+            }
             results
         } finally {
             cutCrops.forEach { item ->
@@ -1357,6 +1563,8 @@ class PaddleOcrEngine @Inject constructor(
         session: OrtSession,
         e: OrtEnvironment,
         runId: Long,
+        trace: OcrPerfTrace?,
+        node: String,
     ) {
         if (loadedVersion != PaddleModelVersion.V5_KOREAN) return
         val budget = PaddleRecognitionCropPolicy.Budget()
@@ -1397,7 +1605,7 @@ class PaddleOcrEngine @Inject constructor(
                 }
                 val crop = Bitmap.createBitmap(item.crop, bounds.left, bounds.top, bounds.width, bounds.height)
                 candidateCrop = crop
-                val candidate = recognizeCrop(crop, item.orientation, session, e, runId, item.boxIndex)
+                val candidate = recognizeCrop(crop, item.orientation, session, e, runId, item.boxIndex, trace, "$node[${item.boxIndex}]")
                 val accepted = candidate.text.isNotBlank() && PaddleRecognitionCropPolicy.accept(original.score, candidate.score)
                 if (accepted) results[item.boxIndex] = candidate
                 Timber.i("PaddleOCR run#%d rec[%d] inkCrop bounds=%s score=%.3f->%.3f accepted=%s elapsed=%dms",
@@ -1424,19 +1632,23 @@ class PaddleOcrEngine @Inject constructor(
         quad: DBPostprocessor.Quad,
         runId: Long,
         boxIndex: Int,
-    ): PreparedRecognitionCrop? {
-        val cropQuad = DBPostprocessor.fitRecognitionCropQuad(quad, src.width, src.height)
-        val warped = cropQuad?.let { warpCropQuad(src, it) } ?: run {
+        trace: OcrPerfTrace? = null,
+        node: String = "paddle.rec.crop[$boxIndex]",
+    ): PreparedRecognitionCrop? = trace.measure(node) {
+        val cropQuad = trace.measure("$node.fit") { DBPostprocessor.fitRecognitionCropQuad(quad, src.width, src.height) }
+        val warped = trace.measure("$node.warp") { cropQuad?.let { warpCropQuad(src, it) } } ?: run {
             Timber.w("PaddleOCR run#%d rec[%d] warp failed quad=%s", runId, boxIndex, quad.toPaddleLogString())
-            return null
+            return@measure null
         }
         val sourceWidth = warped.width
         val sourceHeight = warped.height
         val rotationDegrees = paddleVerticalCropRotationDegrees(sourceWidth, sourceHeight)
-        val oriented = if (rotationDegrees != null) {
-            rotateCrop(warped, rotationDegrees)?.also { warped.recycle() } ?: warped
-        } else {
-            warped
+        val oriented = trace.measure("$node.rotate") {
+            if (rotationDegrees != null) {
+                rotateCrop(warped, rotationDegrees)?.also { warped.recycle() } ?: warped
+            } else {
+                warped
+            }
         }
         val orientation = if (rotationDegrees != null && oriented !== warped) {
             PaddleCropOrientation.ROTATED_90
@@ -1456,7 +1668,7 @@ class PaddleOcrEngine @Inject constructor(
             plan.targetWidth,
             quad.toPaddleLogString(),
         )
-        return PreparedRecognitionCrop(boxIndex, oriented, orientation, plan, cropQuad)
+        PreparedRecognitionCrop(boxIndex, oriented, orientation, plan, cropQuad)
     }
 
     /**
@@ -1494,29 +1706,36 @@ class PaddleOcrEngine @Inject constructor(
         e: OrtEnvironment,
         runId: Long,
         batchIndex: Int,
+        trace: OcrPerfTrace?,
+        node: String,
     ): List<PaddleRecognitionCandidate> {
         require(batch.isNotEmpty()) { "recognition batch must not be empty" }
         val startMs = System.currentTimeMillis()
         val targetHeight = PaddleRecognitionSizing.TARGET_HEIGHT
-        val resized = batch.map { item ->
-            if (item.crop.width == item.resizePlan.targetWidth && item.crop.height == targetHeight) {
-                item.crop
-            } else {
-                Bitmap.createScaledBitmap(item.crop, item.resizePlan.targetWidth, targetHeight, true)
+        val resized = trace.measure("$node.resize") {
+            batch.map { item ->
+                if (item.crop.width == item.resizePlan.targetWidth && item.crop.height == targetHeight) {
+                    item.crop
+                } else {
+                    Bitmap.createScaledBitmap(item.crop, item.resizePlan.targetWidth, targetHeight, true)
+                }
             }
         }
         val contentWidth = resized.maxOf { it.width }
         val tensorWidth = PaddleRecognitionSizing.tensorWidth(contentWidth)
         return try {
-            val input = bitmapBatchToNCHW(resized, tensorWidth, REC_MEAN, REC_STD)
+            val input = trace.measure("$node.nchw") { bitmapBatchToNCHW(resized, tensorWidth, REC_MEAN, REC_STD) }
             withRecInputTensor(
                 e,
                 input,
                 longArrayOf(batch.size.toLong(), 3, targetHeight.toLong(), tensorWidth.toLong()),
+                trace,
+                node,
             ) { t ->
-                session.run(mapOf(session.inputNames.first() to t)).use { result ->
+                val result = trace.measure("$node.run") { session.run(mapOf(session.inputNames.first() to t)) }
+                result.use {
                     @Suppress("UNCHECKED_CAST")
-                    val output = result.get(0).value as Array<Array<FloatArray>>
+                    val output = trace.measure("$node.outputRead") { result.get(0).value as Array<Array<FloatArray>> }
                     require(output.size == batch.size) {
                         "recognition batch output ${output.size} != input ${batch.size}"
                     }
@@ -1533,7 +1752,9 @@ class PaddleOcrEngine @Inject constructor(
                     )
                     output.indices.map { outputIndex ->
                         val item = batch[outputIndex]
-                        val decoded = ctcDecodeWithStats(output[outputIndex])
+                        val decoded = trace.measure("$node.ctc[${item.boxIndex}]") {
+                            ctcDecodeWithStats(output[outputIndex])
+                        }
                         PaddleRecognitionCandidate(
                             text = decoded.text,
                             score = decoded.score,
@@ -1572,27 +1793,36 @@ class PaddleOcrEngine @Inject constructor(
         e: OrtEnvironment,
         runId: Long,
         boxIndex: Int,
-    ): PaddleRecognitionCandidate {
+        trace: OcrPerfTrace? = null,
+        node: String = "paddle.rec.serial[$boxIndex]",
+    ): PaddleRecognitionCandidate = trace.measure(node) {
         val startMs = System.currentTimeMillis()
         val resizePlan = PaddleRecognitionSizing.plan(crop.width, crop.height)
         val targetW = resizePlan.targetWidth
         val targetHeight = PaddleRecognitionSizing.TARGET_HEIGHT
         val tensorWidth = PaddleRecognitionSizing.tensorWidth(targetW)
-        val resized = if (crop.width == targetW && crop.height == targetHeight) {
-            crop
-        } else {
-            Bitmap.createScaledBitmap(crop, targetW, targetHeight, true)
+        val resized = trace.measure("$node.resize") {
+            if (crop.width == targetW && crop.height == targetHeight) {
+                crop
+            } else {
+                Bitmap.createScaledBitmap(crop, targetW, targetHeight, true)
+            }
         }
 
-        return try {
+        try {
+            val input = trace.measure("$node.nchw") { bitmapBatchToNCHW(listOf(resized), tensorWidth, REC_MEAN, REC_STD) }
             withRecInputTensor(
                 e,
-                bitmapBatchToNCHW(listOf(resized), tensorWidth, REC_MEAN, REC_STD),
+                input,
                 longArrayOf(1, 3, targetHeight.toLong(), tensorWidth.toLong()),
+                trace,
+                node,
             ) { t ->
-                session.run(mapOf(session.inputNames.first() to t)).use { res ->
-                    val out = res.get(0).value as Array<Array<FloatArray>>
-                    val decoded = ctcDecodeWithStats(out[0])
+                val result = trace.measure("$node.run") { session.run(mapOf(session.inputNames.first() to t)) }
+                result.use { res ->
+                    @Suppress("UNCHECKED_CAST")
+                    val out = trace.measure("$node.outputRead") { res.get(0).value as Array<Array<FloatArray>> }
+                    val decoded = trace.measure("$node.ctc") { ctcDecodeWithStats(out[0]) }
                     val elapsedMs = System.currentTimeMillis() - startMs
                     val candidate = PaddleRecognitionCandidate(
                         text = decoded.text,
@@ -1772,11 +2002,18 @@ class PaddleOcrEngine @Inject constructor(
         e: OrtEnvironment,
         input: FloatArray,
         shape: LongArray,
+        trace: OcrPerfTrace?,
+        node: String,
         block: (OnnxTensor) -> T,
-    ): T = recInputBufferPool.acquireFloat(input.size).use { lease ->
-        lease.buffer.put(input)
-        lease.buffer.flip()
-        OnnxTensor.createTensor(e, lease.buffer, shape).use(block)
+    ): T {
+        val lease = trace.measure("$node.bufferAcquire") { recInputBufferPool.acquireFloat(input.size) }
+        return lease.use {
+            trace.measure("$node.bufferFill") {
+                lease.buffer.put(input)
+                lease.buffer.flip()
+            }
+            trace.measure("$node.tensorCreate") { OnnxTensor.createTensor(e, lease.buffer, shape) }.use(block)
+        }
     }
 
     private fun bitmapBatchToNCHW(

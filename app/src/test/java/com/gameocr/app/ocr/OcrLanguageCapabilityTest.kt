@@ -4,11 +4,36 @@ import com.gameocr.app.data.OcrEngineKind
 import com.gameocr.app.data.PaddleModelVersion
 import com.gameocr.app.data.Settings
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OcrLanguageCapabilityTest {
+
+    @Test fun baberuRecognizesJapaneseChineseAndEnglish() {
+        fun supports(code: String) = OcrLanguageCapability.supports(OcrEngineKind.BABERU_OCR, code)
+        listOf("ja", "zh", "zh-CN", "zh-TW", "en").forEach { assertTrue(it, supports(it)) }
+        listOf("ko", "fr", "ru").forEach { assertFalse(it, supports(it)) }
+    }
+
+    @Test fun installedCompatiblePaddlePrecedesMlKitAndCloud() {
+        val settings = Settings(ocrEngine = OcrEngineKind.BAIDU, baiduOcrApiKey = "key",
+            baiduOcrSecretKey = "secret", paddleModelVersion = PaddleModelVersion.V5_MOBILE)
+        val ready = setOf(PaddleModelVersion.V6_SMALL, PaddleModelVersion.V5_KOREAN)
+        fun recommend(lang: String, versions: Set<PaddleModelVersion>) =
+            OcrLanguageCapability.recommendFor(lang, settings, versions)!!
+        val english = recommend("en-US", ready)
+        assertEquals(OcrEngineKind.PADDLE_ONNX, english.engine)
+        assertEquals(PaddleModelVersion.V6_SMALL, english.paddleModelVersion)
+        assertEquals(PaddleModelVersion.V5_MOBILE,
+            recommend("en", ready + PaddleModelVersion.V5_MOBILE).paddleModelVersion)
+        assertEquals(PaddleModelVersion.V5_KOREAN, recommend("ko", ready).paddleModelVersion)
+        assertEquals(OcrEngineKind.ML_KIT_LATIN, recommend("en", emptySet()).engine)
+        assertEquals(OcrEngineKind.ML_KIT_LATIN, recommend("en", setOf(PaddleModelVersion.V5_KOREAN)).engine)
+        assertEquals(OcrEngineKind.ML_KIT_JAPANESE, recommend("ja", setOf(PaddleModelVersion.V6_TINY)).engine)
+        assertEquals(OcrEngineKind.BAIDU, recommend("auto", ready).engine)
+    }
 
     @Test
     fun paddleOnnxModelVersion_tableDriven_matchesOfficialLanguageCoverage() {

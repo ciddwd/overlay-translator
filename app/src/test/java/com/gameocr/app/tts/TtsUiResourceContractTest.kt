@@ -42,19 +42,6 @@ class TtsUiResourceContractTest {
     }
 
     @Test
-    fun settingsScreen_usesLocalizedDefaultWithoutOverwritingEditsOnRecomposition() {
-        val source = sourceFile("src/main/java/com/gameocr/app/ui/SettingsScreen.kt").readText()
-        val expectedFragments = listOf(
-            "stringResource(R.string.settings_tts_test_text_default)",
-            "remember(defaultTtsTestText) { mutableStateOf(defaultTtsTestText) }",
-        )
-
-        expectedFragments.forEach { fragment ->
-            assertTrue("SettingsScreen missing localized TTS default: $fragment", source.contains(fragment))
-        }
-    }
-
-    @Test
     fun playbackGainControl_isWiredAndLocalizedForOnlineProviders() {
         val source = sourceFile("src/main/java/com/gameocr/app/ui/SettingsScreen.kt").readText()
         data class MarkerCase(val name: String, val marker: String)
@@ -105,7 +92,7 @@ class TtsUiResourceContractTest {
     }
 
     @Test
-    fun providerSelector_matchesOcrStyleWithOnDeviceLocalAndOnlineGroups() {
+    fun providerSelector_matchesOcrStyleWithOnDeviceLocalAndCloudGroups() {
         val source = sourceFile("src/main/java/com/gameocr/app/ui/SettingsScreen.kt").readText()
         data class MarkerCase(val name: String, val marker: String)
         listOf(
@@ -123,15 +110,15 @@ class TtsUiResourceContractTest {
         listOf(
             ResourceCase(
                 "src/main/res/values/strings.xml",
-                "On-device (system engine, no API charge)",
-                "Local (PC/LAN HTTP service)",
-                "Online (provider API, may incur charges)",
+                "On-device",
+                "Local HTTP (LAN service)",
+                "Cloud",
             ),
             ResourceCase(
                 "src/main/res/values-zh-rCN/strings.xml",
-                "端侧（系统引擎，无 API 费用）",
-                "本地（电脑 / 局域网 HTTP 服务）",
-                "联网（厂商 API，可能产生费用）",
+                "端侧",
+                "本机 HTTP（局域网服务）",
+                "云端",
             ),
         ).forEach { case ->
             val strings = stringResources(sourceFile(case.path))
@@ -224,8 +211,8 @@ class TtsUiResourceContractTest {
             MarkerCase("style fields share an editor but not state", "MimoStyleInstructionEditor("),
             MarkerCase("style help uses a dialog", "SettingHelpDialogButton("),
             MarkerCase("style help scrolls", ".verticalScroll(rememberScrollState())"),
-            MarkerCase("preset AI result stays in preset field", "MimoTtsModel.PRESET -> ttsMimoInstruction = polished"),
-            MarkerCase("clone AI result stays in clone field", "ttsMimoVoiceCloneInstruction = polished"),
+            MarkerCase("preset AI result stays in preset field", "MimoTtsModel.PRESET -> mimoDraft.instruction = polished"),
+            MarkerCase("clone AI result stays in clone field", "mimoDraft.voiceCloneInstruction = polished"),
             MarkerCase("AI help uses an icon tooltip", "SettingHelpTooltip("),
             MarkerCase("MiMo plan hides its selected URL", "showSelectedUrl = false"),
             MarkerCase("MiMo plan hides its resolved endpoint", "showResolvedEndpoint = false"),

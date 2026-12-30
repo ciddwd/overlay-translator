@@ -69,7 +69,8 @@ internal class CaptureRegionBorderOverlay(
     private var hiddenForCapture: Boolean = false
     private var autoHideOnCapture: Boolean = true
     private var hiddenForEditor: Boolean = false
-    private var hiddenForWordSelect: Boolean = false
+    var hiddenForWordSelect: Boolean = false
+        private set
     private var adjustmentRegion: CaptureRegion? = null
     private var adjustmentScreenWidth: Int = 0
     private var adjustmentScreenHeight: Int = 0

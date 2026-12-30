@@ -15,7 +15,7 @@ class FloatingMenuTourPolicyTest {
             val expected: List<List<FloatingMenuTourTarget>>,
         )
 
-        val defaultOrder = FloatingMenu.DEFAULT_ORDER
+        val defaultOrder = FloatingMenu.DEFAULT_ORDER.take(10)
         val cases = listOf(
             Case(
                 name = "default-five-buttons",

@@ -20,7 +20,7 @@ class DialogueTranslationContextPolicyTest {
             TranslatorEngine.LOCAL_SAKURA,
             TranslatorEngine.LOCAL_HY_MT2,
             TranslatorEngine.LOCAL_INDEX_TRANSLATE,
-            TranslatorEngine.LOCAL_QWEN3,
+            TranslatorEngine.LOCAL_GGUF,
         )
 
         TranslatorEngine.values().forEach { engine ->

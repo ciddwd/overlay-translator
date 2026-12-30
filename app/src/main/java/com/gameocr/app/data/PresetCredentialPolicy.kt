@@ -63,7 +63,8 @@ internal object PresetCredentialPolicy {
             TtsProvider.VOLCENGINE -> add(Group.TTS_VOLC)
             TtsProvider.MINIMAX -> add(Group.TTS_MINIMAX)
             TtsProvider.MIMO -> add(Group.TTS_MIMO)
-            TtsProvider.SYSTEM -> Unit
+            // The DeepSeek tools key is app-level and survives preset switches by design.
+            TtsProvider.SYSTEM, TtsProvider.DEEPSEEK -> Unit
         }
     }
 

@@ -206,6 +206,7 @@ internal object DialogueTranslationContextPolicy {
         settings.model,
         settings.anthropicModel,
         settings.activeTranslationPresetId,
+        settings.runtimeTextProcessingSnapshot?.revision ?: 0L,
     ).joinToString("|")
 
     fun contextualize(

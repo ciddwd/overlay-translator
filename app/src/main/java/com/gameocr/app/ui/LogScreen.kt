@@ -4,6 +4,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +26,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.database.sqlite.SQLiteException
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
@@ -28,14 +34,23 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.withContext
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -68,9 +83,14 @@ import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import com.gameocr.app.R
+import com.gameocr.app.BuildConfig
 import com.gameocr.app.data.LogRepository
+import com.gameocr.app.data.RuntimeLogCursor
+import com.gameocr.app.data.RuntimeLogFilter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.io.File
+import java.io.OutputStream
+import java.io.OutputStreamWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -79,103 +99,228 @@ import java.util.zip.ZipOutputStream
 import javax.inject.Inject
 
 /**
- * 运行日志页：倒序显示 [LogRepository.entries]。
+ * 运行日志页：按任务分组倒序读取当天的日志摘要。
  *
- * - 顶部 chip 过滤（全部 / OCR / 翻译 / 截屏 / 错误）
- * - 右上角清空按钮
- * - 每条卡片：时间戳 + 类别 tag + 等级颜色 + message；OCR/翻译有"原文 → 译文"对的两行展开
+ * - 每次触发（全屏 / 框选 / 输入框 / 选中文字）或会话（语音 / 自动翻译）是一张固定形状的卡片：
+ *   结果摘要 + 耗时瀑布图 + 页脚，不展开不折叠；点卡片进入详情页看完整结果与逐步日志。
+ * - 没有任务归属的条目（崩溃、服务级提示）仍用原来的单条卡片。
+ * - 顶部 chip 过滤（全部 / 屏幕 / 仅提取文字 / 语音 / 错误）。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LogScreen(
     onBack: () -> Unit,
-    viewModel: LogViewModel = hiltViewModel()
+    viewModel: LogViewModel = hiltViewModel(),
+    billingViewModel: BillingViewModel = hiltViewModel(),
 ) {
-    val entries by viewModel.entries.collectAsState()
-    var filter by remember { mutableStateOf<LogFilter>(LogFilter.All) }
+    var selectedTab by rememberSaveable { mutableStateOf(TASKS_TAB) }
+    var pricingPage by remember { mutableStateOf<PricingPage?>(null) }
+    var confirmResetStatistics by remember { mutableStateOf(false) }
+    val activeTaskIds by viewModel.activeTaskIds.collectAsState()
+    var filter by rememberSaveable { mutableStateOf(LogTaskFilter.ALL) }
+    var openTaskId by rememberSaveable { mutableStateOf<Long?>(null) }
     var showExportOptions by remember { mutableStateOf(false) }
     var includeImagesInExport by remember { mutableStateOf(false) }
-    var visibleLogLimit by remember { mutableStateOf(LOG_PAGE_SIZE) }
+    var page by remember(filter) { mutableStateOf(LogScreenPage()) }
+    var olderLoaded by remember(filter) { mutableStateOf(false) }
+    var loadingOlder by remember(filter) { mutableStateOf(false) }
+    var loadFailed by remember(filter) { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
+    LaunchedEffect(viewModel) { viewModel.prune() }
+    LaunchedEffect(filter) { listState.scrollToItem(0) }
+
+    // Live tasks show a growing duration; tick only while one is running.
+    val hasLiveTask = activeTaskIds.isNotEmpty()
+    val nowMs by produceState(System.currentTimeMillis(), hasLiveTask) {
+        value = System.currentTimeMillis()
+        while (hasLiveTask) {
+            delay(1_000L)
+            value = System.currentTimeMillis()
+        }
+    }
+
+    fun exportLogs(
+        includeImages: Boolean,
+        selectedEntries: List<LogRepository.Entry>? = null,
+        messageOnly: Boolean = false,
+    ) {
+        scope.launch {
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    val visitor: LogEntrySource = if (selectedEntries == null) {
+                        { action -> viewModel.visit(filter, action) }
+                    } else {
+                        { action -> selectedEntries.all(action); Unit }
+                    }
+                    val count = selectedEntries?.size ?: viewModel.entryCount(filter)
+                    val hasTrace = selectedEntries?.any { it.crashTracePath != null }
+                        ?: viewModel.hasCrashTrace(filter)
+                    writeStreamingLogExport(context, count, visitor, includeImages, hasTrace, messageOnly) {
+                        ensureActive()
+                    }
+                }
+                shareFile(context, file.first, file.second)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                snackbarHostState.showSnackbar(context.getString(
+                    R.string.gallery_export_failed, error.message ?: error.javaClass.simpleName,
+                ))
+            }
+        }
+    }
+
+    fun copyText(text: String, successMessage: String) {
+        val copiedFull = copyToClipboardSafely(context, text)
+        val msg = if (copiedFull) successMessage else context.getString(R.string.log_snack_copied_summary)
+        scope.launch { snackbarHostState.showSnackbar(msg) }
+    }
+
+    pricingPage?.let { page ->
+        TokenPricingFlow(page = page, viewModel = billingViewModel, onNavigate = { pricingPage = it })
+        return
+    }
+
+    if (confirmResetStatistics) {
+        CatalystAlertDialog(
+            onDismissRequest = { confirmResetStatistics = false },
+            title = { Text(stringResource(R.string.billing_reset_title)) },
+            text = { Text(stringResource(R.string.billing_reset_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmResetStatistics = false
+                    billingViewModel.resetStatistics()
+                }) {
+                    Text(stringResource(R.string.billing_reset_stats), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmResetStatistics = false }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            },
+        )
+    }
+
+    openTaskId?.let { taskId ->
+        val detail by produceState<Pair<Boolean, LogTaskSummary?>>(false to null, taskId) {
+            viewModel.changes.collect { value = true to viewModel.detail(taskId) }
+        }
+        val summary = detail.second?.withActivity(taskId in activeTaskIds, nowMs)
+        LogTaskDetailScreen(
+            summary = summary,
+            snackbarHostState = snackbarHostState,
+            onBack = { openTaskId = null },
+            onCopyTask = { task ->
+                scope.launch {
+                    val text = withContext(Dispatchers.Default) {
+                        clipLogText(context, task.entries.size) { action -> task.entries.asReversed().all(action); Unit }
+                    }
+                    copyText(text, context.getString(R.string.log_snack_copied_format, task.entries.size))
+                }
+            },
+            onShareTask = { task ->
+                exportLogs(includeImages = false, selectedEntries = task.entries.asReversed())
+            },
+            onCopyResult = { task ->
+                scope.launch {
+                    val text = withContext(Dispatchers.Default) { task.resultText() }
+                    copyText(text, context.getString(R.string.log_task_snack_result_copied))
+                }
+            },
+            loading = !detail.first,
+        )
+        return
+    }
+
     // 不拦系统返回手势 / 物理键的话会走 ComponentActivity 默认行为 = 退出 App。
     // 跟 SettingsScreen 的 BackHandler 保持一致：回主屏。
     BackHandler { onBack() }
 
-    val filtered = remember(entries, filter) {
-        when (filter) {
-            LogFilter.All -> entries
-            LogFilter.OCR -> entries.filter { it.category == LogRepository.Category.OCR }
-            LogFilter.Translate -> entries.filter { it.category == LogRepository.Category.TRANSLATE }
-            LogFilter.Capture -> entries.filter { it.category == LogRepository.Category.CAPTURE }
-            LogFilter.Errors -> entries.filter { it.level == LogRepository.Level.ERROR || it.level == LogRepository.Level.WARN }
-        }.asReversed()
+    LaunchedEffect(filter, selectedTab) {
+        if (selectedTab == TASKS_TAB) {
+            viewModel.changes.collect {
+                val latest = viewModel.page(filter, LOG_PAGE_SIZE)
+                if (!olderLoaded || latest.dayStart != page.dayStart || latest.total < page.total || latest.total == 0) {
+                    page = latest
+                    olderLoaded = false
+                    loadFailed = false
+                } else {
+                    page = latest.copy(items = mergeLogItems(latest.items, page.items), next = page.next)
+                }
+            }
+        }
     }
-    val hasFilteredImages = remember(filtered) { filtered.any { it.imagePath != null } }
-    val displayed = remember(filtered, visibleLogLimit) {
-        filtered.take(visibleLogLimit)
-    }
-    val hasMoreLogs = displayed.size < filtered.size
-    val shouldAutoLoadMore by remember(displayed.size, filtered.size) {
+    val footerVisible by remember {
         derivedStateOf {
-            shouldLoadMoreLogs(
-                lastVisibleItemIndex = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index,
-                displayedCount = displayed.size,
-                totalCount = filtered.size,
-                prefetchThreshold = LOG_PAGE_PREFETCH_THRESHOLD
-            )
+            listState.layoutInfo.visibleItemsInfo.any { it.key == LOG_LOAD_FOOTER }
         }
     }
-
-    LaunchedEffect(filter) {
-        visibleLogLimit = LOG_PAGE_SIZE
-        listState.scrollToItem(0)
-    }
-    LaunchedEffect(shouldAutoLoadMore, filtered.size) {
-        if (shouldAutoLoadMore) {
-            visibleLogLimit = nextLogPageLimit(
-                currentLimit = visibleLogLimit,
-                totalCount = filtered.size,
-                pageSize = LOG_PAGE_SIZE
-            )
+    val loadMore = selectedTab == TASKS_TAB && footerVisible && !loadFailed
+    val cursor = page.next
+    LaunchedEffect(filter, loadMore, cursor) {
+        if (!loadMore || cursor == null) return@LaunchedEffect
+        loadingOlder = true
+        try {
+            val older = viewModel.page(filter, LOG_PAGE_SIZE, cursor)
+            if (older.dayStart != page.dayStart || older.total < page.total) {
+                page = viewModel.page(filter, LOG_PAGE_SIZE)
+                olderLoaded = false
+            } else {
+                page = older.copy(items = mergeLogItems(page.items, older.items))
+                olderLoaded = true
+            }
+        } catch (_: SQLiteException) {
+            loadFailed = true
+        } finally {
+            loadingOlder = false
         }
     }
-
+    val displayed = page.items
+    val running = remember(displayed, activeTaskIds) {
+        displayed.filter { it is LogListItem.Task && it.summary.id in activeTaskIds }
+    }
+    val recent = remember(displayed, running) { displayed - running.toSet() }
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.log_title)) },
+                title = { Text(stringResource(R.string.main_logs)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back))
                     }
                 },
                 actions = {
-                    val copiedFormat = stringResource(R.string.log_snack_copied_format)
-                    val copiedSummary = stringResource(R.string.log_snack_copied_summary)
+                    if (selectedTab == BILLING_TAB) {
+                        IconButton(onClick = { pricingPage = PricingPage.Overview }) {
+                            Icon(Icons.Default.Tune, contentDescription = stringResource(R.string.pricing_title))
+                        }
+                        IconButton(onClick = { confirmResetStatistics = true }) {
+                            Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.billing_reset_stats))
+                        }
+                        return@TopAppBar
+                    }
                     IconButton(
-                        enabled = filtered.isNotEmpty(),
+                        enabled = displayed.isNotEmpty(),
                         onClick = {
-                            val text = formatForExport(context, filtered)
-                            val copiedFull = copyToClipboardSafely(context, text)
-                            val msg = if (copiedFull) {
-                                String.format(copiedFormat, filtered.size)
-                            } else {
-                                copiedSummary
-                            }
                             scope.launch {
-                                snackbarHostState.showSnackbar(msg)
+                                val (count, text) = withContext(Dispatchers.IO) {
+                                    val count = viewModel.entryCount(filter)
+                                    count to clipLogText(context, count) { action -> viewModel.visit(filter, action) }
+                                }
+                                copyText(text, context.getString(R.string.log_snack_copied_format, count))
                             }
                         }
                     ) {
                         Icon(Icons.Default.ContentCopy, contentDescription = stringResource(R.string.log_copy))
                     }
                     IconButton(
-                        enabled = filtered.isNotEmpty(),
+                        enabled = displayed.isNotEmpty(),
                         onClick = {
                             includeImagesInExport = false
                             showExportOptions = true
@@ -195,40 +340,54 @@ fun LogScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { inner ->
         Column(modifier = Modifier.fillMaxSize().padding(inner)) {
+            TabRow(
+                selectedTabIndex = selectedTab,
+                containerColor = MaterialTheme.colorScheme.background,
+            ) {
+                listOf(R.string.log_tab_tasks, R.string.log_tab_billing).forEachIndexed { index, label ->
+                    Tab(
+                        selected = selectedTab == index,
+                        onClick = { selectedTab = index },
+                        text = { Text(stringResource(label)) },
+                    )
+                }
+            }
+            if (selectedTab == BILLING_TAB) {
+                LogBillingTab(billingViewModel)
+                return@Column
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FilterChip(
-                    selected = filter == LogFilter.All,
-                    onClick = { filter = LogFilter.All },
-                    label = { Text(stringResource(R.string.log_filter_all_format, entries.size)) }
-                )
-                FilterChip(
-                    selected = filter == LogFilter.OCR,
-                    onClick = { filter = LogFilter.OCR },
-                    label = { Text(stringResource(R.string.log_category_ocr)) }
-                )
-                FilterChip(
-                    selected = filter == LogFilter.Translate,
-                    onClick = { filter = LogFilter.Translate },
-                    label = { Text(stringResource(R.string.log_filter_translate)) }
-                )
-                FilterChip(
-                    selected = filter == LogFilter.Errors,
-                    onClick = { filter = LogFilter.Errors },
-                    label = { Text(stringResource(R.string.log_filter_errors)) }
-                )
+                LogTaskFilter.entries.forEach { option ->
+                    FilterChip(
+                        selected = filter == option,
+                        onClick = { filter = option },
+                        label = {
+                            Text(
+                                when (option) {
+                                    LogTaskFilter.ALL -> stringResource(R.string.log_filter_all_format, page.allCount)
+                                    LogTaskFilter.SCREEN -> stringResource(R.string.log_filter_screen)
+                                    LogTaskFilter.TEXT_ONLY -> stringResource(R.string.log_filter_text_only)
+                                    LogTaskFilter.SPEECH -> stringResource(R.string.log_filter_speech)
+                                    LogTaskFilter.ERRORS -> stringResource(R.string.log_filter_errors)
+                                }
+                            )
+                        }
+                    )
+                }
             }
-            if (filtered.isEmpty()) {
+            if (displayed.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        stringResource(if (entries.isEmpty()) R.string.log_empty_no_logs else R.string.log_empty_no_match),
+                        stringResource(if (page.allCount == 0) R.string.log_empty_no_logs else R.string.log_empty_no_match),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -240,35 +399,41 @@ fun LogScreen(
                         horizontal = 12.dp,
                         vertical = 4.dp
                     ),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(displayed, key = { it.id }) { entry ->
-                        LogCard(
-                            e = entry,
-                            onCopyFull = { message ->
-                                val copiedFull = copyToClipboardSafely(context, message)
-                                val msg = if (copiedFull) {
-                                    context.getString(R.string.log_snack_copied_full)
-                                } else {
-                                    context.getString(R.string.log_snack_copied_summary)
-                                }
-                                scope.launch { snackbarHostState.showSnackbar(msg) }
-                            },
-                            onShareFull = { message -> shareText(context, message) }
-                        )
-                    }
-                    item(key = "log_paging_footer") {
-                        LogListFooter(
-                            displayedCount = displayed.size,
-                            totalCount = filtered.size,
-                            hasMoreLogs = hasMoreLogs,
-                            onLoadMore = {
-                                visibleLogLimit = nextLogPageLimit(
-                                    currentLimit = visibleLogLimit,
-                                    totalCount = filtered.size,
-                                    pageSize = LOG_PAGE_SIZE
+                    fun section(titleRes: Int, key: String, items: List<LogListItem>) {
+                        if (items.isEmpty()) return
+                        item(key = key) { LogSectionHeader(stringResource(titleRes)) }
+                        items(items, key = { it.key }) { item ->
+                            when (item) {
+                                is LogListItem.Task -> LogTaskCard(
+                                    summary = if (item.summary.id in activeTaskIds) item.summary.withActivity(true, nowMs)
+                                    else item.summary,
+                                    onOpen = { openTaskId = item.summary.id },
+                                )
+                                is LogListItem.Single -> LogCard(
+                                    e = item.entry,
+                                    messageTruncated = item.messageTruncated,
+                                    loadFull = { viewModel.readEntry(item.entry.id) ?: item.entry },
+                                    onCopyFull = { message ->
+                                        copyText(message, context.getString(R.string.log_snack_copied_full))
+                                    },
+                                    onShareFull = { entry ->
+                                        exportLogs(includeImages = false, selectedEntries = listOf(entry), messageOnly = true)
+                                    }
                                 )
                             }
+                        }
+                    }
+                    section(R.string.log_section_running, "section_running", running)
+                    section(R.string.log_section_recent, "section_recent", recent)
+                    item(key = LOG_LOAD_FOOTER) {
+                        LogListFooter(
+                            hasMore = page.next != null,
+                            totalCount = page.total,
+                            loading = loadingOlder,
+                            failed = loadFailed,
+                            onRetry = { loadFailed = false },
                         )
                     }
                     item(key = "footer_spacer") { Box(modifier = Modifier.size(24.dp)) }
@@ -278,32 +443,33 @@ fun LogScreen(
     }
     if (showExportOptions) {
         ExportLogDialog(
-            hasImages = hasFilteredImages,
+            hasImages = page.hasImages,
             includeImages = includeImagesInExport,
             onIncludeImagesChange = { includeImagesInExport = it },
             onDismiss = { showExportOptions = false },
             onExport = { includeImages ->
                 showExportOptions = false
-                val text = formatForExport(context, filtered)
-                shareLogExport(
-                    context = context,
-                    text = text,
-                    entries = filtered,
-                    includeImages = includeImages
-                )
+                exportLogs(includeImages = includeImages)
             }
         )
     }
 }
 
-private enum class LogFilter { All, OCR, Translate, Capture, Errors }
+/** Inline screenshot for a log line, opening the full-size dialog on tap. */
+@Composable
+internal fun LogEntryImage(path: String) {
+    var expanded by remember(path) { mutableStateOf(false) }
+    LogImagePreview(path = path, onOpen = { expanded = true })
+    if (expanded) LogImageDialog(path = path, onDismiss = { expanded = false })
+}
 
 @Composable
 private fun LogListFooter(
-    displayedCount: Int,
+    hasMore: Boolean,
     totalCount: Int,
-    hasMoreLogs: Boolean,
-    onLoadMore: () -> Unit,
+    loading: Boolean,
+    failed: Boolean,
+    onRetry: () -> Unit,
 ) {
     Box(
         modifier = Modifier
@@ -311,12 +477,10 @@ private fun LogListFooter(
             .padding(vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
-        if (hasMoreLogs) {
-            TextButton(onClick = onLoadMore) {
-                Text(stringResource(R.string.log_load_more_format, displayedCount, totalCount))
-            }
-        } else {
-            Text(
+        when {
+            failed -> TextButton(onClick = onRetry) { Text(stringResource(R.string.log_load_retry)) }
+            loading -> CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            !hasMore -> Text(
                 stringResource(R.string.log_all_loaded_format, totalCount),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -390,11 +554,15 @@ private fun ExportLogDialog(
 @Composable
 private fun LogCard(
     e: LogRepository.Entry,
+    messageTruncated: Boolean,
+    loadFull: suspend () -> LogRepository.Entry,
     onCopyFull: (String) -> Unit,
-    onShareFull: (String) -> Unit,
+    onShareFull: (LogRepository.Entry) -> Unit,
 ) {
     val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
     var expanded by remember(e.id) { mutableStateOf(false) }
+    var fullMessage by remember(e.id) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     var expandedImagePath by remember(e.imagePath) { mutableStateOf<String?>(null) }
     val levelColor = when (e.level) {
         LogRepository.Level.ERROR -> MaterialTheme.colorScheme.error
@@ -468,9 +636,9 @@ private fun LogCard(
                     color = MaterialTheme.colorScheme.onSurface
                 )
             } else {
-                val preview = remember(e.message, expanded) {
+                val preview = remember(e.message, expanded, fullMessage) {
                     if (expanded) {
-                        LogPreview(e.message, truncated = false, omittedChars = 0)
+                        LogPreview(fullMessage ?: e.message, truncated = false, omittedChars = 0)
                     } else {
                         previewLogText(e.message)
                     }
@@ -482,22 +650,32 @@ private fun LogCard(
                         MaterialTheme.colorScheme.error
                     else MaterialTheme.colorScheme.onSurface
                 )
-                if (preview.truncated || expanded) {
+                if (preview.truncated || messageTruncated || expanded) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TextButton(onClick = { expanded = !expanded }) {
+                        TextButton(onClick = {
+                            if (expanded) {
+                                expanded = false
+                                fullMessage = null
+                            } else {
+                                scope.launch {
+                                    fullMessage = loadFull().message
+                                    expanded = true
+                                }
+                            }
+                        }) {
                             Text(
                                 stringResource(
                                     if (expanded) R.string.log_action_collapse else R.string.log_action_expand_full
                                 )
                             )
                         }
-                        TextButton(onClick = { onCopyFull(e.message) }) {
+                        TextButton(onClick = { scope.launch { onCopyFull(loadFull().message) } }) {
                             Text(stringResource(R.string.log_action_copy_full))
                         }
-                        TextButton(onClick = { onShareFull(e.message) }) {
+                        TextButton(onClick = { scope.launch { onShareFull(loadFull()) } }) {
                             Text(stringResource(R.string.log_action_share_full))
                         }
                     }
@@ -585,9 +763,101 @@ private fun LogImageDialog(
 class LogViewModel @Inject constructor(
     private val repo: LogRepository
 ) : ViewModel() {
-    val entries = repo.entries
+    val activeTaskIds = repo.activeTaskIds
+    internal val changes = repo.changes
     fun clear() = repo.clear()
+    internal fun prune() = repo.pruneRuntimeLogs()
+
+    internal suspend fun page(filter: LogTaskFilter, limit: Int, after: RuntimeLogCursor? = null): LogScreenPage {
+        val crashes = crashItems(filter)
+        val stored = repo.page(filter.storageFilter, limit + 1, after)
+        return withContext(Dispatchers.Default) {
+            val runtime = stored.cards.mapNotNull { card ->
+                val entry = card.preview.firstOrNull() ?: return@mapNotNull null
+                if (entry.task == null) LogListItem.Single(entry, card.messageTruncated)
+                else LogListItem.Task(
+                    summarizeLogTask(card.preview, live = false, nowMs = card.lastAt, originOverride = card.origin)
+                        .copy(storedLevel = card.level, pairCount = card.pairCount),
+                )
+            }
+            val eligibleCrashes = crashes.filter { after == null || after.includes(it.sortTimestamp, it.key) }
+            val sorted = mergeLogItems(runtime, eligibleCrashes)
+            val displayed = sorted.take(limit)
+            LogScreenPage(
+                displayed,
+                stored.total + crashes.size,
+                stored.allCount + crashItems(LogTaskFilter.ALL).size,
+                stored.hasImages,
+                stored.dayStart,
+                displayed.lastOrNull()?.takeIf { sorted.size > limit }?.let {
+                    RuntimeLogCursor(it.sortTimestamp, it.key)
+                },
+            )
+        }
+    }
+
+    internal suspend fun detail(id: Long): LogTaskSummary? {
+        val records = repo.readTask(id)
+        if (records.isEmpty()) return null
+        return withContext(Dispatchers.Default) {
+            summarizeLogTask(records, live = false, nowMs = records.last().timestamp)
+        }
+    }
+
+    internal suspend fun readEntry(id: Long) = repo.readEntry(id)
+
+    internal fun entryCount(filter: LogTaskFilter) =
+        repo.countRuntimeEntries(filter.storageFilter) + crashItems(filter).size
+
+    internal fun hasCrashTrace(filter: LogTaskFilter) = crashItems(filter).any { it.entry.crashTracePath != null }
+
+    internal fun visit(filter: LogTaskFilter, visitor: (LogRepository.Entry) -> Boolean) {
+        val crashes = crashItems(filter).asReversed().iterator()
+        var crash = if (crashes.hasNext()) crashes.next().entry else null
+        var keepReading = true
+        repo.visitRuntimeEntries(filter.storageFilter) { entry ->
+            while (keepReading && crash != null && crash!!.timestamp >= entry.timestamp) {
+                keepReading = visitor(crash!!)
+                crash = if (crashes.hasNext()) crashes.next().entry else null
+            }
+            keepReading = keepReading && visitor(entry)
+            keepReading
+        }
+        while (keepReading && crash != null) {
+            keepReading = visitor(checkNotNull(crash))
+            crash = if (crashes.hasNext()) crashes.next().entry else null
+        }
+    }
+
+    private fun crashItems(filter: LogTaskFilter) =
+        repo.entries.value.map { LogListItem.Single(it) }.filter { it.matches(filter) }
 }
+
+internal data class LogScreenPage(
+    val items: List<LogListItem> = emptyList(),
+    val total: Int = 0,
+    val allCount: Int = 0,
+    val hasImages: Boolean = false,
+    val dayStart: Long? = null,
+    val next: RuntimeLogCursor? = null,
+)
+
+internal fun mergeLogItems(preferred: List<LogListItem>, other: List<LogListItem>): List<LogListItem> =
+    (preferred + other).distinctBy { it.key }.sortedWith(
+        compareByDescending<LogListItem> { it.sortTimestamp }.thenByDescending { it.key },
+    )
+
+private val LogTaskFilter.storageFilter: RuntimeLogFilter
+    get() = when (this) {
+        LogTaskFilter.ALL -> RuntimeLogFilter.ALL
+        LogTaskFilter.SCREEN -> RuntimeLogFilter.SCREEN
+        LogTaskFilter.TEXT_ONLY -> RuntimeLogFilter.TEXT_ONLY
+        LogTaskFilter.SPEECH -> RuntimeLogFilter.SPEECH
+        LogTaskFilter.ERRORS -> RuntimeLogFilter.ERRORS
+    }
+
+private fun LogTaskSummary.withActivity(active: Boolean, now: Long): LogTaskSummary =
+    if (active) copy(live = true, durationMs = maxOf(durationMs, now - originMs)) else this
 
 /**
  * 把当前显示的日志渲染为纯文本，方便复制 / 分享。
@@ -598,13 +868,21 @@ class LogViewModel @Inject constructor(
  *
  * 顺序按传入的 entries 顺序（UI 已经按倒序展示，导出时也保持倒序）。
  */
-private fun formatForExport(context: Context, entries: List<LogRepository.Entry>): String {
+private typealias LogEntrySource = ((LogRepository.Entry) -> Boolean) -> Unit
+
+private class LogTextWriter(
+    private val context: Context,
+    private val output: Appendable,
+) {
     val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
-    val sb = StringBuilder()
-    sb.append(context.getString(R.string.log_export_header_format, entries.size)).append('\n')
-    sb.append(context.getString(R.string.log_export_export_time)).append(ts.format(Date())).append('\n')
-    sb.append("─".repeat(40)).append('\n')
-    for (e in entries) {
+
+    fun header(count: Int) {
+        output.append(context.getString(R.string.log_export_header_format, count)).append('\n')
+        output.append(context.getString(R.string.log_export_export_time)).append(ts.format(Date())).append('\n')
+        output.append("─".repeat(40)).append('\n')
+    }
+
+    fun entry(e: LogRepository.Entry) {
         val cat = context.getString(
             when (e.category) {
                 LogRepository.Category.CAPTURE -> R.string.log_category_capture
@@ -614,16 +892,45 @@ private fun formatForExport(context: Context, entries: List<LogRepository.Entry>
                 LogRepository.Category.SPEECH -> R.string.log_category_speech
             }
         )
-        sb.append(ts.format(Date(e.timestamp)))
+        output.append(ts.format(Date(e.timestamp)))
             .append(" [").append(cat).append('/').append(e.level.name).append(']')
-        e.elapsedMs?.let { sb.append(" [").append(formatLogElapsedMs(it)).append(']') }
-        sb.append(' ')
+        e.task?.let { output.append(" [task ").append(it.id.toString()).append(' ').append(it.kind.name).append(']') }
+        e.elapsedMs?.let { output.append(" [").append(formatLogElapsedMs(it)).append(']') }
+        output.append(' ')
             .append(e.message).append('\n')
-        if (e.source != null) sb.append("  ").append(context.getString(R.string.log_export_source)).append(e.source).append('\n')
-        if (e.translated != null) sb.append("  ").append(context.getString(R.string.log_export_translated)).append(e.translated).append('\n')
-        if (e.imagePath != null) sb.append("  ").append(context.getString(R.string.log_export_image)).append(e.imagePath).append('\n')
+        if (e.source != null) output.append("  ").append(context.getString(R.string.log_export_source)).append(e.source).append('\n')
+        if (e.translated != null) output.append("  ").append(context.getString(R.string.log_export_translated)).append(e.translated).append('\n')
+        if (e.imagePath != null) output.append("  ").append(context.getString(R.string.log_export_image)).append(e.imagePath).append('\n')
     }
-    return sb.toString()
+}
+
+private fun clipLogText(context: Context, count: Int, visit: LogEntrySource): String {
+    val limit = CLIPBOARD_SUMMARY_THRESHOLD_CHARS + 1
+    val text = StringBuilder()
+    val output = object : Appendable {
+        override fun append(value: CharSequence?): Appendable {
+            val chars = value ?: "null"
+            return append(chars, 0, chars.length)
+        }
+
+        override fun append(value: CharSequence?, start: Int, end: Int): Appendable {
+            val chars = value ?: "null"
+            text.append(chars, start, start + minOf(end - start, limit - text.length))
+            return this
+        }
+
+        override fun append(value: Char): Appendable {
+            if (text.length < limit) text.append(value)
+            return this
+        }
+    }
+    val writer = LogTextWriter(context, output)
+    writer.header(count)
+    visit { entry ->
+        writer.entry(entry)
+        text.length < limit
+    }
+    return text.toString()
 }
 
 internal data class LogPreview(
@@ -658,26 +965,8 @@ internal fun previewLogText(
     )
 }
 
-internal fun shouldShareLogAsFile(text: String): Boolean =
-    text.length > MAX_DIRECT_TEXT_SHARE_CHARS
-
-internal fun nextLogPageLimit(currentLimit: Int, totalCount: Int, pageSize: Int): Int {
-    val safeTotal = totalCount.coerceAtLeast(0)
-    if (pageSize <= 0) return safeTotal
-    return (currentLimit.coerceAtLeast(0) + pageSize).coerceAtMost(safeTotal)
-}
-
-internal fun shouldLoadMoreLogs(
-    lastVisibleItemIndex: Int?,
-    displayedCount: Int,
-    totalCount: Int,
-    prefetchThreshold: Int,
-): Boolean {
-    if (lastVisibleItemIndex == null) return false
-    if (displayedCount <= 0 || totalCount <= displayedCount) return false
-    val threshold = prefetchThreshold.coerceAtLeast(0)
-    return lastVisibleItemIndex >= (displayedCount - threshold).coerceAtLeast(0)
-}
+internal fun shouldTruncateLogForClipboard(text: String): Boolean =
+    text.length > CLIPBOARD_SUMMARY_THRESHOLD_CHARS
 
 internal fun formatLogElapsedMs(elapsedMs: Long): String {
     val safe = elapsedMs.coerceAtLeast(0L)
@@ -717,7 +1006,7 @@ private fun decodeLogImagePreview(
 }.getOrNull()
 
 private fun copyToClipboardSafely(context: Context, text: String): Boolean {
-    val clipboardText = if (shouldShareLogAsFile(text)) {
+    val clipboardText = if (shouldTruncateLogForClipboard(text)) {
         previewLogText(text, maxChars = MAX_SAFE_CLIPBOARD_CHARS, maxLines = Int.MAX_VALUE).text
     } else {
         text
@@ -729,65 +1018,91 @@ private fun copyToClipboardSafely(context: Context, text: String): Boolean {
     return copied && clipboardText === text
 }
 
-private fun shareText(context: Context, text: String) {
-    runCatching {
-        if (shouldShareLogAsFile(text)) {
-            shareTextFile(context, text)
-        } else {
-            sharePlainText(context, text)
+private fun writeStreamingLogExport(
+    context: Context,
+    count: Int,
+    visit: LogEntrySource,
+    includeImages: Boolean,
+    hasTrace: Boolean,
+    messageOnly: Boolean,
+    checkCancelled: () -> Unit,
+): Pair<File, String> {
+    val directory = File(context.cacheDir, "log_exports")
+    fun writeText(output: Appendable) {
+        val writer = LogTextWriter(context, output)
+        if (!messageOnly) writer.header(count)
+        visit { entry ->
+            checkCancelled()
+            if (messageOnly) output.append(entry.message) else writer.entry(entry)
+            true
         }
-    }.recoverCatching {
-        copyToClipboardSafely(context, text)
+    }
+    if (!includeImages && !hasTrace) {
+        return writeLogTextFile(directory, BuildConfig.VERSION_NAME) { writeText(it) } to "text/plain"
+    }
+    check(directory.mkdirs() || directory.isDirectory)
+    val file = File.createTempFile("screen-translator-log-", ".zip", directory)
+    try {
+        ZipOutputStream(file.outputStream().buffered()).use { zip ->
+            zip.putNextEntry(ZipEntry("screen-translator-log.txt"))
+            val output = OutputStreamWriter(zip, Charsets.UTF_8).buffered()
+            writeText(output)
+            output.flush()
+            zip.closeEntry()
+            writeLogAttachments(zip, visit, includeImages, checkCancelled)
+        }
+        return file to "application/zip"
+    } catch (error: Exception) {
+        file.delete()
+        throw error
     }
 }
 
-private fun shareLogExport(
-    context: Context,
+internal enum class LogExportKind { TEXT_FILE, ARCHIVE }
+
+internal fun logExportKind(entries: List<LogRepository.Entry>, includeImages: Boolean): LogExportKind = when {
+    includeImages || entries.any { it.crashTracePath != null } -> LogExportKind.ARCHIVE
+    else -> LogExportKind.TEXT_FILE
+}
+
+internal fun writeLogZip(
+    output: OutputStream,
     text: String,
     entries: List<LogRepository.Entry>,
     includeImages: Boolean,
 ) {
-    if (!includeImages) {
-        shareText(context, text)
-        return
-    }
-    runCatching {
-        val file = writeLogZipFile(context, text, entries)
-        shareFile(context, file, mimeType = "application/zip")
-    }.recoverCatching {
-        shareText(context, text)
-    }
-}
-
-private fun writeLogZipFile(
-    context: Context,
-    text: String,
-    entries: List<LogRepository.Entry>,
-): File {
-    val dir = File(context.cacheDir, "log_exports").apply { mkdirs() }
-    val file = File(dir, "screen-translator-log-${System.currentTimeMillis()}.zip")
-    ZipOutputStream(file.outputStream().buffered()).use { zip ->
+    ZipOutputStream(output).use { zip ->
         zip.putNextEntry(ZipEntry("screen-translator-log.txt"))
         zip.write(text.toByteArray(Charsets.UTF_8))
         zip.closeEntry()
 
-        val usedNames = mutableSetOf("screen-translator-log.txt")
-        entries.forEach { entry ->
-            val imagePath = entry.imagePath ?: return@forEach
-            val imageFile = File(imagePath)
-            if (!imageFile.isFile) return@forEach
-            val zipName = uniqueZipEntryName(
-                preferred = zipImageEntryName(entry.id, imagePath),
-                usedNames = usedNames
-            )
-            zip.putNextEntry(ZipEntry(zipName))
-            imageFile.inputStream().buffered().use { input ->
-                input.copyTo(zip)
-            }
-            zip.closeEntry()
-        }
+        writeLogAttachments(zip, { action -> entries.all(action); Unit }, includeImages)
     }
-    return file
+}
+
+private fun writeLogAttachments(
+    zip: ZipOutputStream,
+    visit: LogEntrySource,
+    includeImages: Boolean,
+    checkCancelled: () -> Unit = {},
+) {
+    val usedNames = mutableSetOf("screen-translator-log.txt")
+    val addedTraces = mutableSetOf<String>()
+    fun add(path: String, name: String) {
+        val file = File(path)
+        if (!file.isFile) return
+        zip.putNextEntry(ZipEntry(uniqueZipEntryName(name, usedNames)))
+        file.inputStream().buffered().use { it.copyTo(zip) }
+        zip.closeEntry()
+    }
+    visit { entry ->
+        checkCancelled()
+        entry.crashTracePath?.takeIf(addedTraces::add)?.let { path ->
+            add(path, "crash/${sanitizeZipFileName(File(path).name)}")
+        }
+        if (includeImages) entry.imagePath?.let { add(it, zipImageEntryName(entry.id, it)) }
+        true
+    }
 }
 
 internal fun zipImageEntryName(logId: Long, imagePath: String): String {
@@ -820,24 +1135,6 @@ internal fun uniqueZipEntryName(preferred: String, usedNames: MutableSet<String>
     }
 }
 
-private fun sharePlainText(context: Context, text: String) {
-    val send = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.log_share_subject))
-        putExtra(Intent.EXTRA_TEXT, text)
-    }
-    val chooser = Intent.createChooser(send, context.getString(R.string.log_share_chooser))
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    context.startActivity(chooser)
-}
-
-private fun shareTextFile(context: Context, text: String) {
-    val dir = File(context.cacheDir, "log_exports").apply { mkdirs() }
-    val file = File(dir, "screen-translator-log-${System.currentTimeMillis()}.txt")
-    file.writeText(text, Charsets.UTF_8)
-    shareFile(context, file, mimeType = "text/plain")
-}
-
 private fun shareFile(context: Context, file: File, mimeType: String) {
     val uri = FileProvider.getUriForFile(
         context,
@@ -846,7 +1143,6 @@ private fun shareFile(context: Context, file: File, mimeType: String) {
     )
     val send = Intent(Intent.ACTION_SEND).apply {
         type = mimeType
-        putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.log_share_subject))
         putExtra(Intent.EXTRA_STREAM, uri)
         clipData = ClipData.newUri(context.contentResolver, context.getString(R.string.log_clipboard_label), uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -860,8 +1156,10 @@ private fun shareFile(context: Context, file: File, mimeType: String) {
 private const val LOG_PREVIEW_MAX_CHARS = 2 * 1024
 private const val LOG_PREVIEW_MAX_LINES = 80
 private const val LOG_PAGE_SIZE = 50
-private const val LOG_PAGE_PREFETCH_THRESHOLD = 6
+private const val LOG_LOAD_FOOTER = "log_load_footer"
 private const val LOG_IMAGE_PREVIEW_MAX_DIMENSION = 720
 private const val LOG_IMAGE_DIALOG_MAX_DIMENSION = 1600
-private const val MAX_DIRECT_TEXT_SHARE_CHARS = 256 * 1024
+private const val CLIPBOARD_SUMMARY_THRESHOLD_CHARS = 256 * 1024
 private const val MAX_SAFE_CLIPBOARD_CHARS = 64 * 1024
+private const val TASKS_TAB = 0
+private const val BILLING_TAB = 1

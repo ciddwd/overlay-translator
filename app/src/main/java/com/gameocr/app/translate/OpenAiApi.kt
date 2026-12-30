@@ -19,6 +19,7 @@ internal data class ChatRequest(
     val stream: Boolean = false,
     @SerialName("max_tokens") val maxTokens: Int? = null,
     @SerialName("response_format") val responseFormat: ChatResponseFormat? = null,
+    @SerialName("stream_options") val streamOptions: ChatStreamOptions? = null,
 )
 
 @Serializable
@@ -88,6 +89,33 @@ internal data class ChatUsage(
     @SerialName("prompt_tokens") val promptTokens: Int? = null,
     @SerialName("completion_tokens") val completionTokens: Int? = null,
     @SerialName("total_tokens") val totalTokens: Int? = null,
+    /** OpenAI: cached part of [promptTokens]. */
+    @SerialName("prompt_tokens_details") val promptTokensDetails: ChatPromptTokensDetails? = null,
+    /** DeepSeek: cache-hit part of [promptTokens]. */
+    @SerialName("prompt_cache_hit_tokens") val promptCacheHitTokens: Int? = null,
+)
+
+@Serializable
+internal data class ChatPromptTokensDetails(
+    @SerialName("cached_tokens") val cachedTokens: Int? = null,
+)
+
+/** [com.gameocr.app.billing.TokenUsage] with input including the cached part, or null when nothing was reported. */
+internal fun ChatUsage.toTokenUsage(): com.gameocr.app.billing.TokenUsage? {
+    if (promptTokens == null && completionTokens == null) return null
+    val input = (promptTokens ?: 0).toLong()
+    val cached = (promptTokensDetails?.cachedTokens ?: promptCacheHitTokens ?: 0).toLong()
+    return com.gameocr.app.billing.TokenUsage(
+        inputTokens = input,
+        cachedInputTokens = cached.coerceIn(0L, input),
+        outputTokens = (completionTokens ?: 0).toLong(),
+    )
+}
+
+/** `stream_options` — asks OpenAI-compatible servers to append a final usage chunk to the stream. */
+@Serializable
+internal data class ChatStreamOptions(
+    @SerialName("include_usage") val includeUsage: Boolean = true,
 )
 
 @Serializable

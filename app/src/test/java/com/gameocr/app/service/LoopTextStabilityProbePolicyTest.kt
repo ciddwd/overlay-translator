@@ -24,6 +24,7 @@ class LoopTextStabilityProbePolicyTest {
             OcrEngineKind.ML_KIT_DEVANAGARI,
             OcrEngineKind.PADDLE_ONNX,
             OcrEngineKind.MANGA_OCR_JA,
+            OcrEngineKind.BABERU_OCR,
         )
         val cases = OcrEngineKind.entries.map { engine ->
             Case(engine, engine in localOrLan)

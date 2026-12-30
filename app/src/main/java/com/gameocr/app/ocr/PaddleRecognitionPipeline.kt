@@ -1,5 +1,6 @@
 package com.gameocr.app.ocr
 
+import com.gameocr.app.util.InferenceTiming
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
@@ -18,13 +19,14 @@ internal fun <T> runPipelinedBatches(
     executor: ExecutorService,
     prepared: MutableList<T>,
     prepare: (batchIndex: Int) -> List<T>,
+    await: (batchIndex: Int, wait: () -> List<T>) -> List<T> = { _, wait -> wait() },
     consume: (batchIndex: Int, items: List<T>) -> Unit,
 ) {
     if (batchCount <= 0) return
     var pending: Future<List<T>>? = executor.submit(Callable { prepare(0) })
     try {
         for (batchIndex in 0 until batchCount) {
-            val items = awaitBatch(checkNotNull(pending))
+            val items = await(batchIndex) { awaitBatch(checkNotNull(pending)) }
             prepared += items
             pending = if (batchIndex + 1 < batchCount) {
                 val next = batchIndex + 1
@@ -56,3 +58,11 @@ internal fun paddlePlannedRecognitionWidth(cropWidth: Int, cropHeight: Int): Int
     } else {
         PaddleRecognitionSizing.plan(cropWidth, cropHeight).targetWidth
     }
+
+/** Monotonic wall-clock window, so overlapping workers are counted only once in the total. */
+internal data class PaddleOcrStageWindow(val startNs: Long, val endNs: Long) {
+    val durationUs: Long get() = InferenceTiming.elapsedUs(startNs, endNs)
+
+    fun overlapUs(other: PaddleOcrStageWindow): Long =
+        InferenceTiming.elapsedUs(maxOf(startNs, other.startNs), minOf(endNs, other.endNs))
+}

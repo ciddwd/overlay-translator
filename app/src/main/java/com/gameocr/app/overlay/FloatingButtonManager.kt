@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.SurfaceControl
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
@@ -23,6 +24,7 @@ import com.gameocr.app.capture.LoopIndicatorMode
 import com.gameocr.app.capture.LoopIndicatorSpec
 import com.gameocr.app.data.FloatingMenu
 import com.gameocr.app.data.FloatingSkill
+import com.gameocr.app.data.QuickPanelModes
 import com.gameocr.app.data.InputTranslationDoubleAction
 import com.gameocr.app.data.MenuItemId
 import com.gameocr.app.data.SettingsRepository
@@ -103,7 +105,9 @@ class FloatingButtonManager(
             if (field == value) return
             field = value
             val v = view ?: return
-            if (dockSide != DockSide.NONE) v.post { snapToEdge() }
+            if (dockSide != DockSide.NONE) v.post {
+                if (view === v && dockSide != DockSide.NONE) snapToEdge()
+            }
         }
     private val loopProgressState = FloatingLoopProgressState()
     /** Loop state survives temporary removal of the floating-ball window. */
@@ -138,12 +142,15 @@ class FloatingButtonManager(
     @Volatile var menuItemOrder: List<MenuItemId> = FloatingMenu.DEFAULT_ORDER
     @Volatile var arcMenuPageSize: Int = FloatingMenu.DEFAULT_PAGE_SIZE
     @Volatile private var quickPanelEnabled: Boolean = false
+    @Volatile private var quickPanelModes: List<FloatingSkill> = FloatingQuickPanelPolicy.modes
     @Volatile var quickPanelLanguages: Pair<String, String> = "auto" to "zh-CN"
     private var quickPanelOpen = false
 
-    fun applyQuickPanelPreference(enabled: Boolean) {
-        if (quickPanelEnabled == enabled) return
+    fun applyQuickPanelPreference(enabled: Boolean, slots: List<FloatingSkill?>?) {
+        val modes = QuickPanelModes.visible(slots)
+        if (quickPanelEnabled == enabled && quickPanelModes == modes) return
         quickPanelEnabled = enabled
+        quickPanelModes = modes
         if (tourStage == TourStage.NONE) dismissArcMenu()
     }
     @Volatile var firstUseTourPending: Boolean = false
@@ -349,6 +356,7 @@ class FloatingButtonManager(
         longPressGuideView = longPressGuide
 
         val (screenW, screenH) = currentScreenSize()
+        val hasPreviousPosition = initialX >= 0 && initialY >= 0
 
         val params = WindowManager.LayoutParams(
             containerW, containerH,
@@ -358,14 +366,19 @@ class FloatingButtonManager(
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
+            gravity = Gravity.TOP or Gravity.LEFT
+            if (Build.VERSION.SDK_INT >= 33) {
+                flags = flags or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+            }
             alpha = buttonAlpha
-            if (initialX >= 0 && initialY >= 0) {
+            if (hasPreviousPosition) {
                 x = initialX.coerceIn(0, (screenW - containerW).coerceAtLeast(0))
                 y = initialY.coerceIn(0, (screenH - containerH).coerceAtLeast(0))
             } else {
-                x = (16 * density).toInt()
-                y = (screenH / 4).coerceIn(containerH, screenH - containerH * 2)
+                x = (16 * density).toInt().coerceAtMost((screenW - containerW).coerceAtLeast(0))
+                y = (screenH / 4)
+                    .coerceIn(containerH, (screenH - containerH * 2).coerceAtLeast(containerH))
+                    .coerceAtMost((screenH - containerH).coerceAtLeast(0))
             }
             // ALWAYS：让 floating window 延伸到 cutout / status bar 区，window 原点 = 物理 (0, 0)。
             // 不设的话 system 让开 cutout+status bar（横屏 K60 至尊让出 147+147），params.x=0 实际
@@ -432,9 +445,9 @@ class FloatingButtonManager(
         if (hiddenForCapture) container.visibility = View.INVISIBLE
         updateAccessibilityDescription()
 
-        // 启动时如果开了吸附但上次保存的位置不在边（用户上次拖到中间没吸边），自动吸一下。
+        // 首次显示用初始坐标；只有恢复已有位置时才自动吸边。
         // post 到下一帧确保 view layout 完成再 snap，否则 SpringAnimation 用错的 start value 跳变。
-        if (snapToEdgeEnabled) {
+        if (snapToEdgeEnabled && hasPreviousPosition) {
             container.post { snapToEdge() }
         }
         if (firstUseTourPending) {
@@ -457,6 +470,8 @@ class FloatingButtonManager(
         val size = (sizeDp.coerceIn(28, 128) * density).toInt()
         val containerW = (size * 1.3f).toInt()
         val containerH = (size * 1.4f).toInt()
+        val oldWidth = params.width
+        val oldHeight = params.height
         params.width = containerW
         params.height = containerH
         container.ballRadius = size / 2f
@@ -468,65 +483,55 @@ class FloatingButtonManager(
             lp.height = size
             child.layoutParams = lp
         }
-        runCatching { ballWm.updateViewLayout(container, params) }
+        repositionButton(container, params, currentScreenSize(), oldWidth, oldHeight)
+        if (positionBeforeMenu == null) persistPositionDebounced()
     }
 
-    /**
-     * 屏幕方向变了：clamp 进新方向的可视区，dock 状态下重新 snap。
-     *
-     * A 路径（API 30+）：wm 是 display-bound 的，旋转自动反映在 `currentWindowMetrics`，本函数
-     * 只负责把 X/Y 拉回合理范围 + re-dock。
-     *
-     * C 路径（API < 30）：服务持有的默认 wm 不一定感知旋转。理论上这里可以 removeView + addView
-     * 强制 wm 重绑定，但默认 wm 的 internal state 也未必随之更新——老 API 是 known limitation，
-     * 还是同样的 clamp + re-dock，best effort。
-     */
+    private fun repositionButton(
+        v: View,
+        params: WindowManager.LayoutParams,
+        size: Pair<Int, Int>,
+        oldWidth: Int = params.width,
+        oldHeight: Int = params.height,
+    ) {
+        // Neither a pending spring nor closing the menu should restore stale coordinates.
+        snapAnimX?.cancel()
+        snapAnimY?.cancel()
+        val (width, height) = size
+        val side = dockSide
+        val range = if (side == DockSide.NONE) 0..height else menuYRange(height)
+        fun position(x: Int, y: Int) = floatingButtonPosition(
+            x, y, oldWidth, oldHeight, params.width, params.height,
+            width, height, dockEdgeInsetPx, side, range,
+        )
+        positionBeforeMenu = positionBeforeMenu?.let { (x, y) -> position(x, y) }
+        val (x, y) = position(params.x, params.y)
+        params.x = x
+        params.y = y
+        lastScreenSize = size
+        runCatching { ballWm.updateViewLayout(v, params) }
+            .onFailure { android.util.Log.w("FBM", "Unable to reposition floating button", it) }
+    }
+
     fun onConfigurationChanged() {
+        val v = view ?: return
+        val params = layoutParams ?: return
         val reopenPanel = quickPanelOpen
         if (reopenPanel) dismissArcMenu()
-        val params = layoutParams ?: run {
-            android.util.Log.w("FBM", "onConfigurationChanged: layoutParams null, skip")
-            return
-        }
-        val v = view ?: run {
-            android.util.Log.w("FBM", "onConfigurationChanged: view null, skip")
-            return
-        }
-        val (screenW, screenH) = currentScreenSize()
-        lastScreenSize = screenW to screenH
-        params.x = params.x.coerceIn(0, (screenW - params.width).coerceAtLeast(0))
-        params.y = params.y.coerceIn(0, (screenH - params.height).coerceAtLeast(0))
-        runCatching { ballWm.updateViewLayout(v, params) }
-        // post 到下一帧再 snap：避开 onConfigurationChanged 到达时 wm 尺寸尚未切换的窗口期
-        v.post {
-            if (dockSide != DockSide.NONE) snapToEdge()
-            if (reopenPanel && view === v && tourStage == TourStage.NONE) showArcMenu()
-            if (tourStage != TourStage.NONE) {
-                restartFirstUseTourAfterConfigurationChange()
-            }
+
+        repositionButton(v, params, currentScreenSize())
+        v.postOnAnimation {
+            if (view !== v || layoutParams !== params) return@postOnAnimation
+            // The display event may precede the service configuration update.
+            val size = currentScreenSize()
+            if (size != lastScreenSize) repositionButton(v, params, size)
+            if (reopenPanel && tourStage == TourStage.NONE) showArcMenu()
+            if (tourStage != TourStage.NONE) restartFirstUseTourAfterConfigurationChange()
         }
     }
 
-    /** Read the live display: a service WindowManager can retain pre-rotation bounds. */
-    private fun currentScreenSize(): Pair<Int, Int> {
-        val currentDisplay = displayManager.getDisplay(android.view.Display.DEFAULT_DISPLAY)
-        if (currentDisplay != null) {
-            val metrics = android.util.DisplayMetrics()
-            @Suppress("DEPRECATION")
-            currentDisplay.getRealMetrics(metrics)
-            return metrics.widthPixels to metrics.heightPixels
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val cur = wm.currentWindowMetrics.bounds
-            return cur.width() to cur.height()
-        }
-        @Suppress("DEPRECATION")
-        val display = view?.display ?: wm.defaultDisplay
-        val metrics = android.util.DisplayMetrics()
-        @Suppress("DEPRECATION")
-        display.getRealMetrics(metrics)
-        return metrics.widthPixels to metrics.heightPixels
-    }
+    private fun currentScreenSize(): Pair<Int, Int> =
+        com.gameocr.app.util.physicalDisplaySize(context).let { it.width to it.height }
 
     /**
      * 返回系统 bar（status / nav）+ 挖孔的占位（left, top, right, bottom）px。
@@ -614,8 +619,30 @@ class FloatingButtonManager(
             return false
         }
         hiddenForCapture = hidden
+        if (!hidden) liquidView?.captureContentHidden = false
         currentView.visibility = if (hidden) View.INVISIBLE else View.VISIBLE
         arcMenuView?.visibility = if (hidden) View.INVISIBLE else View.VISIBLE
+        return true
+    }
+
+    /** Keep the window attached so SurfaceFlinger can acknowledge its transparent frame. */
+    internal fun submitHiddenCaptureFrame(onCommitted: (Long) -> Unit): Boolean {
+        if (Build.VERSION.SDK_INT < 33 || arcMenuView != null || tourStage != TourStage.NONE ||
+            inputTranslationGuideVisible
+        ) return false
+        val container = liquidView?.takeIf { it.isShown && it.isHardwareAccelerated } ?: return false
+        val root = container.rootSurfaceControl ?: return false
+        SurfaceControl.Transaction().use { transaction ->
+            transaction.addTransactionCommittedListener({ command -> command.run() }) {
+                onCommitted(System.nanoTime())
+                // If the virtual display queued this draw before the callback arrived, another
+                // transparent draw supplies a fresh buffer even on a static page.
+                container.postInvalidateOnAnimation()
+            }
+            if (!root.applyTransactionOnDraw(transaction)) return false
+        }
+        hiddenForCapture = true
+        container.captureContentHidden = true
         return true
     }
 
@@ -685,33 +712,23 @@ class FloatingButtonManager(
     private fun snapToEdge() {
         val v = view ?: return
         val params = layoutParams ?: return
-        val density = context.resources.displayMetrics.density
         val (screenW, screenH) = currentScreenSize()
-        // 系统 bar / 挖孔区域真实占位：横屏 3-button nav 在右侧时 inset 必须从这开始算，
-        // 否则球贴右边落到 nav bar 里看起来"贴着屏幕边缘"忽略了 inset
-        val sysInsets = systemInsetsLtrb()
-        val safeLeft = sysInsets[0]
-        val safeTop = sysInsets[1].coerceAtLeast((30 * density).toInt())
-        val safeRight = sysInsets[2]
-        val safeBottom = sysInsets[3].coerceAtLeast((48 * density).toInt())
         val containerW = params.width
-        val containerH = params.height
 
         // Y 直接用 menuYRange()——既保证不入状态栏 / 导航栏死区，又留出弧菜单展开需要的
         // 垂直空间。openArcMenuPage 的腾位判定也用同一个 range，避免「snap 在边界 + 腾位
         // 又判越界」的死循环。
-        val yRange = menuYRange()
+        val yRange = menuYRange(screenH)
         val targetY = params.y.coerceIn(yRange.first, yRange.last.coerceAtLeast(yRange.first))
 
         snapAnimX?.cancel(); snapAnimY?.cancel()
 
         if (snapToEdgeEnabled) {
             val centerX = params.x + containerW / 2
-            val dockLeft = centerX < screenW / 2
-            val inset = dockEdgeInsetPx.coerceAtLeast(0)
-            val targetX = if (dockLeft) inset
-            else (screenW - containerW - inset).coerceAtLeast(0)
-            setDockSide(if (dockLeft) DockSide.LEFT else DockSide.RIGHT)
+            val side = if (dockSide != DockSide.NONE) dockSide
+                else if (centerX < screenW / 2) DockSide.LEFT else DockSide.RIGHT
+            val targetX = floatingButtonX(params.x, screenW, containerW, dockEdgeInsetPx, side)
+            setDockSide(side)
 
             snapAnimX = SpringAnimation(FloatValueHolder(params.x.toFloat())).apply {
                 spring = SpringForce(targetX.toFloat()).apply {
@@ -722,7 +739,8 @@ class FloatingButtonManager(
                     params.x = value.toInt()
                     runCatching { ballWm.updateViewLayout(v, params) }
                 }
-                addEndListener { _, _, _, _ ->
+                addEndListener { _, cancelled, _, _ ->
+                    if (cancelled || view !== v) return@addEndListener
                     persistPositionDebounced()
                     v.animate().alpha(0.75f).setDuration(220L).start()
                 }
@@ -1209,9 +1227,8 @@ class FloatingButtonManager(
      * 小屏 / 大球时 lower > upper（不存在满足条件的位置）→ 退化成 [lower, lower]，至少保证球能放下、
      * 菜单最多被切一点（比挤成一团好）。
      */
-    private fun menuYRange(): IntRange {
+    private fun menuYRange(screenH: Int = currentScreenSize().second): IntRange {
         val density = context.resources.displayMetrics.density
-        val (_, screenH) = currentScreenSize()
         val sys = systemInsetsLtrb()
         val safeTop = sys[1].coerceAtLeast((30 * density).toInt())
         val safeBottom = sys[3].coerceAtLeast((48 * density).toInt())
@@ -1244,7 +1261,7 @@ class FloatingButtonManager(
         }
 
         target.setOnTouchListener { v, ev ->
-            if (tourStage == TourStage.COMPLETION) {
+            if (hiddenForCapture || tourStage == TourStage.COMPLETION) {
                 return@setOnTouchListener true
             }
             when (ev.actionMasked) {
@@ -1399,10 +1416,11 @@ class FloatingButtonManager(
         val panelLayout = FloatingQuickPanelPolicy.layout(
             right - left, bottom - top, dp(320), dp(500), dp(480),
         )
+        val modes = quickPanelModes
         val panel = FloatingQuickPanelView.create(
             context,
-            modeItems = FloatingQuickPanelPolicy.modes.map { MenuItemRegistry.buildSkillItem(it, callbacks) },
-            selectedMode = FloatingQuickPanelPolicy.modes.indexOf(skill),
+            modeItems = modes.map { MenuItemRegistry.buildSkillItem(it, callbacks) },
+            selectedMode = modes.indexOf(skill),
             actionItems = MenuItemRegistry.build(FloatingQuickPanelPolicy.actions, skill, callbacks),
             home = MenuItemRegistry.build(listOf(MenuItemId.HOME), skill, callbacks).single(),
             languagePair = quickPanelLanguages.let { (source, target) ->
@@ -1470,7 +1488,7 @@ class FloatingButtonManager(
         }
 
         val allItems = MenuItemRegistry.build(
-            ids = MenuItemRegistry.withSpeechSlot(menuItemOrder),
+            ids = FloatingMenu.normalizeOrder(menuItemOrder),
             currentSkill = skill,
             callbacks = MenuItemRegistry.Callbacks(
                 onSwitchToLoop = { dismissArcMenu(); onSwitchToLoop() },

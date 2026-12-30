@@ -41,12 +41,24 @@ private class HttpSileroSegmenter(assets: AssetManager, durations: AsrSegmentDur
     override fun close() = vad.release()
 }
 
+/** Wire format for one VAD segment (16 kHz mono PCM16). Segmentation and ordering stay shared. */
+internal interface HttpAsrAdapter {
+    fun request(pcm: ByteArray, hints: AsrRecognitionHints): Request
+    fun transcript(body: String): String
+}
+
+internal class OpenAiHttpAsrAdapter(private val config: AsrCloudConnections, private val language: AsrLanguage) : HttpAsrAdapter {
+    override fun request(pcm: ByteArray, hints: AsrRecognitionHints): Request =
+        OpenAiAsrProtocol.request(config, language, pcm, hints)
+    override fun transcript(body: String): String = OpenAiAsrProtocol.transcript(body)
+}
+
 /** Short VAD files overlap their network requests; results publish strictly in audio order. */
 internal class HttpTranscriptionEngine(
     client: OkHttpClient,
     assets: AssetManager?,
-    private val config: AsrCloudConnections,
-    private val language: AsrLanguage,
+    config: AsrCloudConnections,
+    language: AsrLanguage,
     private val sink: (SpeechEvent) -> Unit,
     private val onFailure: (CloudAsrFailure) -> Unit,
     private val metrics: SpeechMetrics?,
@@ -55,6 +67,7 @@ internal class HttpTranscriptionEngine(
     private val clock: () -> Long = SystemClock::elapsedRealtime,
     durations: AsrSegmentDurations = AsrSegmentationSettings().http,
     private val hintSource: AsrHintSource = AsrHintSource(),
+    private val adapter: HttpAsrAdapter = OpenAiHttpAsrAdapter(config, language),
 ) : SpeechEngine {
     private data class Segment(val epoch: Long, val id: Long, val pcm: ByteArray)
     private val client = client.newBuilder().callTimeout(30, TimeUnit.SECONDS).followRedirects(false).build()
@@ -98,7 +111,7 @@ internal class HttpTranscriptionEngine(
         val active = runCatching {
             val request = synchronized(lock) {
                 if (closed || failed || segment.epoch != epoch) return
-                OpenAiAsrProtocol.request(config, language, segment.pcm, hintSource.current)
+                adapter.request(segment.pcm, hintSource.current)
             }
             callFactory.newCall(request)
         }.getOrElse {
@@ -122,7 +135,7 @@ internal class HttpTranscriptionEngine(
                         return
                     }
                 }
-                val text = OpenAiAsrProtocol.transcript(response.body?.string().orEmpty())
+                val text = adapter.transcript(response.body?.string().orEmpty())
                 synchronized(lock) {
                     if (closed || failed || segment.epoch != epoch) return
                     metrics?.onCloudSentence(clock() - startedAt)

@@ -17,11 +17,18 @@ internal object LocalTextBackgroundRepairer {
         val residualScanUs: Long = 0L,
         val patchBuildUs: Long = 0L,
         val otherUs: Long = 0L,
+        val recognizedBoxesUs: Long = 0L,
+        val barrierMaskUs: Long = 0L,
+        val supportMasksUs: Long = 0L,
+        val resultMetricsUs: Long = 0L,
+        val recognizedBoxesAttempts: Int = 0,
+        val recognizedBoxesAccepted: Int = 0,
     ) {
         val measuredStageUs: Long
             get() = cropCopyUs + coverageUs + completionRefineUs +
                 backgroundRepairUs + backgroundSampleUs +
-                foregroundCompleteUs + residualRepairUs + residualScanUs + patchBuildUs
+                foregroundCompleteUs + residualRepairUs + residualScanUs + patchBuildUs +
+                recognizedBoxesUs + barrierMaskUs + supportMasksUs + resultMetricsUs
 
         fun toLogString(): String =
             "total=$totalUs,cropCopy=$cropCopyUs,coverage=$coverageUs," +
@@ -29,7 +36,9 @@ internal object LocalTextBackgroundRepairer {
             "background=$backgroundRepairUs,samples=$backgroundSampleUs," +
                 "foreground=$foregroundCompleteUs,residualRepair=$residualRepairUs," +
                 "residual=$residualScanUs," +
-                "patch=$patchBuildUs,other=$otherUs"
+                "patch=$patchBuildUs,recognizedBoxes=$recognizedBoxesUs," +
+                "recognizedAttempts=$recognizedBoxesAttempts,recognizedAccepted=$recognizedBoxesAccepted,barrierMask=$barrierMaskUs," +
+                "supportMasks=$supportMasksUs,resultMetrics=$resultMetricsUs,other=$otherUs"
     }
 
     data class RejectionDiagnostic(
@@ -146,6 +155,9 @@ internal object LocalTextBackgroundRepairer {
         mask: TextPixelMaskBuilder.BlockMask,
         source: IntArray,
         includeLowContrastOutline: Boolean,
+        pixelAnalysis: TextRepairPixelAnalysis,
+        trace: OcrPerfTrace?,
+        node: String,
     ): BlockRepair? {
         val width = mask.bounds.width
         val height = mask.bounds.height
@@ -153,7 +165,9 @@ internal object LocalTextBackgroundRepairer {
             BubbleClusterer.IntRect(box.left-mask.bounds.left,box.top-mask.bounds.top,
                 box.right-mask.bounds.left,box.bottom-mask.bounds.top)
         }
-        val flat = SourceTextInkPolicy.plan(width,height,source,mask.corePixels,boxes,includeLowContrastOutline)
+        val flat = trace.measure("$node.inkPlan") {
+            SourceTextInkPolicy.plan(width, height, source, mask.corePixels, boxes, includeLowContrastOutline, pixelAnalysis)
+        }
         // Textured/outlined free text keeps the existing stroke-repair pipeline. A clean
         // balloon must not be sent through its interpolation path because of exterior artwork.
         if(flat.unresolved.any { it } || flat.erase.none { it }) return null
@@ -198,6 +212,7 @@ internal object LocalTextBackgroundRepairer {
         masks: List<TextPixelMaskBuilder.BlockMask>,
         coordinateScale: Float = 1f,
         texturedBlockIndices: Set<Int> = emptySet(),
+        trace: OcrPerfTrace? = null,
     ): Result {
         require(imageWidth > 0 && imageHeight > 0)
         require(sourceArgb.size == imageWidth * imageHeight)
@@ -212,7 +227,15 @@ internal object LocalTextBackgroundRepairer {
         var residualRepairUs = 0L
         var residualScanUs = 0L
         var patchBuildUs = 0L
+        var recognizedBoxesUs = 0L
+        var barrierMaskUs = 0L
+        var supportMasksUs = 0L
+        var resultMetricsUs = 0L
+        var recognizedBoxesAttempts = 0
+        var recognizedBoxesAccepted = 0
         val blocks = masks.map { mask ->
+            val node = "mask.repair.block[${mask.blockIndex}]"
+            val blockStartedNs = if (trace == null) 0L else OcrPerfTrace.now()
             val bounds = mask.bounds
             var stageStartedNs = System.nanoTime()
             val localSource = IntArray(bounds.width * bounds.height)
@@ -227,11 +250,26 @@ internal object LocalTextBackgroundRepairer {
                 )
             }
             cropCopyUs += elapsedMicros(stageStartedNs)
+            val pixelAnalysis = TextRepairPixelAnalysis(localSource)
 
             if (mask.recognizedBoxPixels.isNotEmpty()) {
-                repairRecognizedBoxes(mask, localSource,
-                    includeLowContrastOutline = mask.blockIndex !in texturedBlockIndices,
-                )?.let { return@map it }
+                recognizedBoxesAttempts++
+                stageStartedNs = System.nanoTime()
+                val recognizedRepair = trace.measure("$node.recognizedBoxes") {
+                    repairRecognizedBoxes(
+                        mask, localSource,
+                        includeLowContrastOutline = mask.blockIndex !in texturedBlockIndices,
+                        pixelAnalysis = pixelAnalysis,
+                        trace = trace,
+                        node = "$node.recognizedBoxes",
+                    )
+                }
+                recognizedBoxesUs += elapsedMicros(stageStartedNs)
+                if (recognizedRepair != null) {
+                    recognizedBoxesAccepted++
+                    trace?.record(node, blockStartedNs, detail = "path=recognized pixels=${localSource.size}")
+                    return@map recognizedRepair
+                }
             }
 
             stageStartedNs = System.nanoTime()
@@ -245,20 +283,27 @@ internal object LocalTextBackgroundRepairer {
             coverageUs += elapsedMicros(stageStartedNs)
 
             if (mask.barrierPixels.isNotEmpty()) {
+                stageStartedNs = System.nanoTime()
                 coverage = coverage.copy(repairMask = BooleanArray(localSource.size) {
                     coverage.repairMask[it] && !mask.barrierPixels[it]
                 })
+                barrierMaskUs += elapsedMicros(stageStartedNs)
             }
 
             stageStartedNs = System.nanoTime()
-            val flatAudit = TextRegionInkAudit.inspect(bounds.width, bounds.height, localSource,
-                mask.corePixels, mask.semanticPixels, coverage.repairMask, mask.barrierPixels)
-            val strokePlan = if (flatAudit.reason == TextRegionInkAudit.Reason.NO_DOMINANT_BACKGROUND ||
-                (mask.blockIndex in texturedBlockIndices && flatAudit.reason == TextRegionInkAudit.Reason.PARTIAL)) {
-                TextStrokeMaskPolicy.plan(bounds.width, bounds.height, localSource,
-                    mask.corePixels, mask.semanticPixels,
-                    allowChromaticInk = mask.recognizedBoxPixels.isNotEmpty())
-            } else null
+            val flatAudit = trace.measure("$node.flatAudit") {
+                TextRegionInkAudit.inspect(bounds.width, bounds.height, localSource,
+                    mask.corePixels, mask.semanticPixels, coverage.repairMask, mask.barrierPixels)
+            }
+            val strokePlan = trace.measure("$node.strokeMask") {
+                if (flatAudit.reason == TextRegionInkAudit.Reason.NO_DOMINANT_BACKGROUND ||
+                    (mask.blockIndex in texturedBlockIndices && flatAudit.reason == TextRegionInkAudit.Reason.PARTIAL)) {
+                    TextStrokeMaskPolicy.plan(bounds.width, bounds.height, localSource,
+                        mask.corePixels, mask.semanticPixels,
+                        allowChromaticInk = mask.recognizedBoxPixels.isNotEmpty(),
+                        pixelAnalysis = pixelAnalysis)
+                } else null
+            }
             val regionAudit = if (strokePlan == null) flatAudit else flatAudit.copy(
                 foregroundPixels = null, protectedPixels = strokePlan.protected, backgroundColor = null,
             )
@@ -284,10 +329,12 @@ internal object LocalTextBackgroundRepairer {
             }
 
             stageStartedNs = System.nanoTime()
-            val initialForeground = if (strokePlan != null) TextInitialForegroundPolicy.Result(
-                null, null, TextInitialForegroundPolicy.Reason.BACKGROUND_NOT_FLAT,
-            ) else TextInitialForegroundPolicy.plan(bounds.width, bounds.height,
-                localSource, repairCore, mask.supportPixels, mask.semanticPixels, coverage.repairMask)
+            val initialForeground = trace.measure("$node.initialForeground") {
+                if (strokePlan != null) TextInitialForegroundPolicy.Result(
+                    null, null, TextInitialForegroundPolicy.Reason.BACKGROUND_NOT_FLAT,
+                ) else TextInitialForegroundPolicy.plan(bounds.width, bounds.height,
+                    localSource, repairCore, mask.supportPixels, mask.semanticPixels, coverage.repairMask)
+            }
             val firstPassAddedPixels = initialForeground.foreground?.let { foreground ->
                 foreground.mask.indices.count { index -> foreground.mask[index] &&
                     !coverage.repairMask[index] && !regionAudit.protectedPixels[index] }
@@ -320,6 +367,7 @@ internal object LocalTextBackgroundRepairer {
                 }
                 coverageUs += elapsedMicros(stageStartedNs)
             }
+            stageStartedNs = System.nanoTime()
             val auditedSupport = BooleanArray(localSource.size) { index ->
                 mask.supportPixels[index] &&
                     (!regionAudit.protectedPixels[index] || coverage.repairMask[index])
@@ -330,8 +378,9 @@ internal object LocalTextBackgroundRepairer {
             }
             // A protected panel/illustration is not a background sample for nearby text.
             // Sampling it would paint gray streaks through a clean white title strip.
-            val detectorInterior = if (strokePlan != null)
-                BinarySquareDilation.dilate(mask.corePixels, bounds.width, bounds.height, 3) else null
+            val detectorInterior = strokePlan?.let {
+                it.coreDilatedByThree ?: BinarySquareDilation.dilate(mask.corePixels, bounds.width, bounds.height, 3)
+            }
             val outlineSampleGuard = strokePlan?.let {
                 BinarySquareDilation.dilate(it.erase, bounds.width, bounds.height, 3)
             }
@@ -341,6 +390,7 @@ internal object LocalTextBackgroundRepairer {
                     (mask.barrierPixels.isEmpty() || !mask.barrierPixels[it])
             }
 
+            supportMasksUs += elapsedMicros(stageStartedNs)
             stageStartedNs = System.nanoTime()
             val completion = AdaptiveTextEraseCompletionPolicy.refine(
                 width = bounds.width,
@@ -359,21 +409,23 @@ internal object LocalTextBackgroundRepairer {
             completionRefineUs += elapsedMicros(stageStartedNs)
 
             stageStartedNs = System.nanoTime()
-            val firstRepair = MaskedBackgroundRepairer.repair(
-                width = bounds.width,
-                height = bounds.height,
-                sourceArgb = localSource,
-                eraseMask = coverage.repairMask,
-                allowedSampleMask = backgroundSampleMask,
-                // Additional flat completion may smooth verified background pixels, but must
-                // never repaint a differently colored area outside the balloon. Actual glyphs,
-                // outlines and detached strokes are explicit coverage targets from the audit.
-                flatCompletionMask = flatCompletionMask,
-                allowDirectionalInterpolation = true,
-                allowComplexBackgroundInterpolation = true,
-                foregroundReferenceMask = if (strokePlan == null) repairCore else null,
-                preferSpatialInterpolation = strokePlan != null,
-            )
+            val firstRepair = trace.measure("$node.backgroundRepair") {
+                MaskedBackgroundRepairer.repair(
+                    width = bounds.width,
+                    height = bounds.height,
+                    sourceArgb = localSource,
+                    eraseMask = coverage.repairMask,
+                    allowedSampleMask = backgroundSampleMask,
+                    // Additional flat completion may smooth verified background pixels, but must
+                    // never repaint a differently colored area outside the balloon. Actual glyphs,
+                    // outlines and detached strokes are explicit coverage targets from the audit.
+                    flatCompletionMask = flatCompletionMask,
+                    allowDirectionalInterpolation = true,
+                    allowComplexBackgroundInterpolation = true,
+                    foregroundReferenceMask = if (strokePlan == null) repairCore else null,
+                    preferSpatialInterpolation = strokePlan != null,
+                )
+            }
             backgroundRepairUs += elapsedMicros(stageStartedNs)
 
             stageStartedNs = System.nanoTime()
@@ -382,31 +434,37 @@ internal object LocalTextBackgroundRepairer {
                 firstRepair.decisions.all { decision -> decision.accepted &&
                     decision.mode == MaskedBackgroundRepairer.Mode.DOMINANT_FILL &&
                     decision.referenceColor == initialForeground.backgroundColor }
-            val firstBackgroundSamples = if (reuseInitialForeground) IntArray(0) else repairedBackgroundSamples(firstRepair)
+            val firstBackgroundSamples = if (strokePlan == null && !reuseInitialForeground) {
+                repairedBackgroundSamples(firstRepair)
+            } else IntArray(0)
             backgroundSampleUs += elapsedMicros(stageStartedNs)
 
             stageStartedNs = System.nanoTime()
-            val supportedForeground = if (strokePlan != null) strokePlan.erase else if (reuseInitialForeground) requireNotNull(initialForeground.foreground).mask else TextForegroundMaskCompleter.complete(
-                width = bounds.width,
-                height = bounds.height,
-                argb = localSource,
-                strongMask = repairCore,
-                supportMask = auditedSupport,
-                backgroundSamples = firstBackgroundSamples,
-            ).mask
-            val regionForeground = if (strokePlan != null) TextRegionForegroundRecovery.Result(
-                strokePlan.erase, 0, TextRegionForegroundRecovery.Reason.BACKGROUND_NOT_FLAT,
-            ) else if (reuseInitialForeground) requireNotNull(initialForeground.foreground) else TextRegionForegroundRecovery.recover(
-                width = bounds.width,
-                height = bounds.height,
-                argb = localSource,
-                knownForeground = supportedForeground,
-                textRegion = auditedSemantic,
-                backgroundSamples = firstBackgroundSamples,
-                flatRepair = firstRepair.decisions.isNotEmpty() && firstRepair.decisions.all {
-                    it.mode == MaskedBackgroundRepairer.Mode.DOMINANT_FILL
-                },
-            )
+            val supportedForeground = trace.measure("$node.completeForeground") {
+                if (strokePlan != null) strokePlan.erase else if (reuseInitialForeground) requireNotNull(initialForeground.foreground).mask else TextForegroundMaskCompleter.complete(
+                    width = bounds.width,
+                    height = bounds.height,
+                    argb = localSource,
+                    strongMask = repairCore,
+                    supportMask = auditedSupport,
+                    backgroundSamples = firstBackgroundSamples,
+                ).mask
+            }
+            val regionForeground = trace.measure("$node.recoverForeground") {
+                if (strokePlan != null) TextRegionForegroundRecovery.Result(
+                    strokePlan.erase, 0, TextRegionForegroundRecovery.Reason.BACKGROUND_NOT_FLAT,
+                ) else if (reuseInitialForeground) requireNotNull(initialForeground.foreground) else TextRegionForegroundRecovery.recover(
+                    width = bounds.width,
+                    height = bounds.height,
+                    argb = localSource,
+                    knownForeground = supportedForeground,
+                    textRegion = auditedSemantic,
+                    backgroundSamples = firstBackgroundSamples,
+                    flatRepair = firstRepair.decisions.isNotEmpty() && firstRepair.decisions.all {
+                        it.mode == MaskedBackgroundRepairer.Mode.DOMINANT_FILL
+                    },
+                )
+            }
             val completedForeground = regionForeground.mask
             val foregroundSupport = BooleanArray(localSource.size) { index ->
                 auditedSupport[index] || auditedSemantic[index]
@@ -481,7 +539,7 @@ internal object LocalTextBackgroundRepairer {
                 if (finalRepair.repairedPixelCount <= previousRepairedPixels) break
 
                 stageStartedNs = System.nanoTime()
-                val finalBackgroundSamples = repairedBackgroundSamples(finalRepair)
+                val finalBackgroundSamples = if (strokePlan == null) repairedBackgroundSamples(finalRepair) else IntArray(0)
                 backgroundSampleUs += elapsedMicros(stageStartedNs)
 
                 stageStartedNs = System.nanoTime()
@@ -509,11 +567,13 @@ internal object LocalTextBackgroundRepairer {
                 residualScanUs += elapsedMicros(stageStartedNs)
             }
 
+            stageStartedNs = System.nanoTime()
             val repairedPixelCount = finalRepair.repairedPixelCount
             val repairedSemanticPixels = finalRepair.repairedMask.indices.count { index ->
                 finalRepair.repairedMask[index] && mask.semanticPixels[index]
             }
             val publishable = finalRepair.acceptedComponentCount > 0 && repairedPixelCount > 0
+            resultMetricsUs += elapsedMicros(stageStartedNs)
 
             stageStartedNs = System.nanoTime()
             val patch = if (publishable) {
@@ -528,7 +588,8 @@ internal object LocalTextBackgroundRepairer {
                 null
             }
             patchBuildUs += elapsedMicros(stageStartedNs)
-            BlockRepair(
+            stageStartedNs = System.nanoTime()
+            val repair = BlockRepair(
                 blockIndex = mask.blockIndex,
                 mask = mask,
                 coverage = coverage,
@@ -562,11 +623,16 @@ internal object LocalTextBackgroundRepairer {
                 regionAuditInkColorCount = regionAudit.inkColorCount,
                 strokeMaskPixels = strokePlan?.erase?.count { it } ?: 0,
             )
+            resultMetricsUs += elapsedMicros(stageStartedNs)
+            trace?.record(node, blockStartedNs,
+                detail = "path=fallback pixels=${localSource.size} residualPasses=$residualRepairPasses")
+            repair
         }
         val totalUs = elapsedMicros(totalStartedNs)
         val measuredStageUs = cropCopyUs + coverageUs + completionRefineUs +
             backgroundRepairUs + backgroundSampleUs +
-            foregroundCompleteUs + residualRepairUs + residualScanUs + patchBuildUs
+            foregroundCompleteUs + residualRepairUs + residualScanUs + patchBuildUs +
+            recognizedBoxesUs + barrierMaskUs + supportMasksUs + resultMetricsUs
         return Result(
             blocks = blocks,
             timing = Timing(
@@ -581,6 +647,12 @@ internal object LocalTextBackgroundRepairer {
                 residualScanUs = residualScanUs,
                 patchBuildUs = patchBuildUs,
                 otherUs = (totalUs - measuredStageUs).coerceAtLeast(0L),
+                recognizedBoxesUs = recognizedBoxesUs,
+                barrierMaskUs = barrierMaskUs,
+                supportMasksUs = supportMasksUs,
+                resultMetricsUs = resultMetricsUs,
+                recognizedBoxesAttempts = recognizedBoxesAttempts,
+                recognizedBoxesAccepted = recognizedBoxesAccepted,
             ),
         )
     }

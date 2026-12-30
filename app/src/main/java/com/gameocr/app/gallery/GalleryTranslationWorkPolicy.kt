@@ -3,14 +3,17 @@ package com.gameocr.app.gallery
 import com.gameocr.app.data.OcrEngineKind
 import com.gameocr.app.data.TranslatorEngine
 import com.gameocr.app.data.Settings
+import com.gameocr.app.data.resolveOpenAiProvider
 import com.gameocr.app.R
 import java.io.IOException
 
 internal object GalleryTranslationWorkPolicy {
-    fun creationErrorRes(settings: Settings): Int? =
-        if (settings.translatorEngine == TranslatorEngine.OPENAI && settings.apiKey.isBlank()) {
+    fun creationErrorRes(settings: Settings): Int? {
+        val resolved = settings.resolveOpenAiProvider()
+        return if (resolved.translatorEngine == TranslatorEngine.OPENAI && resolved.apiKey.isBlank()) {
             R.string.err_openai_no_api_key
         } else null
+    }
 
     const val ACTION_SEND = "android.intent.action.SEND"
     const val ACTION_SEND_MULTIPLE = "android.intent.action.SEND_MULTIPLE"
@@ -65,7 +68,7 @@ internal object GalleryTranslationWorkPolicy {
             translatorEngine == TranslatorEngine.LOCAL_SAKURA ||
             translatorEngine == TranslatorEngine.LOCAL_HY_MT2 ||
             translatorEngine == TranslatorEngine.LOCAL_INDEX_TRANSLATE ||
-            translatorEngine == TranslatorEngine.LOCAL_QWEN3
+            translatorEngine == TranslatorEngine.LOCAL_GGUF
 
     fun terminalStatus(
         progress: GalleryTaskProgress,
@@ -89,6 +92,14 @@ internal object GalleryTranslationWorkPolicy {
 
     fun shouldRetryFailedTranslation(enabled: Boolean, attemptCount: Int): Boolean =
         enabled && attemptCount == FIRST_RETRY_ATTEMPT
+
+    fun hasIncompleteTranslations(
+        segments: List<GalleryTranslationSegment>,
+        intentionallyBlank: Set<Int> = emptySet(),
+    ): Boolean = (intentionallyBlank.isEmpty() && segments.all { it.translatedText.isBlank() }) ||
+        segments.withIndex().any { (index, segment) ->
+            index !in intentionallyBlank && segment.sourceText.isNotBlank() && segment.translatedText.isBlank()
+        }
 
     private val networkOcrEngines = setOf(
         OcrEngineKind.UMI_OCR,

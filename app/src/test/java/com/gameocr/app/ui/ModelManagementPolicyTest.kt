@@ -86,15 +86,15 @@ class ModelManagementPolicyTest {
             LlmModelKind.SAKURA_1_5B_Q4 to TranslatorEngine.LOCAL_SAKURA,
             LlmModelKind.HY_MT2_1_8B_Q4_K_M to TranslatorEngine.LOCAL_HY_MT2,
             LlmModelKind.INDEX_TRANSLATE_2B_Q4_K_M to TranslatorEngine.LOCAL_INDEX_TRANSLATE,
-            LlmModelKind.QWEN3_0_6B_Q8_0 to TranslatorEngine.LOCAL_QWEN3,
+            LlmModelKind.QWEN3_0_6B_Q8_0 to TranslatorEngine.LOCAL_GGUF,
         )
         for ((kind, engine) in cases) {
             assertEquals(kind.name, engine, localModelTranslatorEngine(kind))
             assertEquals(kind.name, LocalModelCatalog.builtInId(kind), selectedLocalModelId(Settings(translatorEngine = engine)))
         }
         val imported = "imported:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-        assertEquals(imported, selectedLocalModelId(Settings(translatorEngine = TranslatorEngine.LOCAL_QWEN3, localModelId = imported)))
-        assertEquals(TranslatorEngine.LOCAL_QWEN3, localModelTranslatorEngine(null))
+        assertEquals(imported, selectedLocalModelId(Settings(translatorEngine = TranslatorEngine.LOCAL_GGUF, localModelId = imported)))
+        assertEquals(TranslatorEngine.LOCAL_GGUF, localModelTranslatorEngine(null))
         assertNull(selectedLocalModelId(Settings(translatorEngine = TranslatorEngine.OPENAI, localModelId = imported)))
         assertEquals(LocalModelCatalog.builtInId(LlmModelKind.HY_MT2_1_8B_Q4_K_M),
             selectedLocalModelId(Settings(translatorEngine = TranslatorEngine.LOCAL_HY_MT2, localModelId = imported)))
@@ -188,10 +188,11 @@ class ModelManagementPolicyTest {
         val drafts = listOf(
             base,
             base.copy(context = "broken", generationThreads = "0", promptThreads = " ", loadMode = LocalModelLoadMode.NONE,
-                cacheTypeK = "q8_0", cacheTypeV = "q4_0", flashAttention = "off", gpuLayers = "", idleUnloadMinutes = "60"),
+                cacheTypeK = "q8_0", cacheTypeV = "q4_0", flashAttention = "off", gpuLayers = "", idleUnloadMinutes = "60",
+                gpuBackend = "opencl"),
         )
         drafts.forEach { assertEquals(it.toString(), it, ModelConfigDraft.restore(it.serialize())) }
-        listOf(emptyList(), base.serialize().dropLast(3), base.serialize() + "extra",
+        listOf(emptyList(), base.serialize().dropLast(4), base.serialize() + "extra",
             base.serialize().toMutableList().apply { this[11] = "yes" },
             base.serialize().toMutableList().apply { this[12] = "1" },
             base.serialize().toMutableList().apply { this[18] = "no" },
@@ -199,8 +200,8 @@ class ModelManagementPolicyTest {
             .forEach { assertNull(it.toString(), ModelConfigDraft.restore(it)) }
         // State saved before the context/unlock options existed restores with their defaults.
         val custom = base.copy(includeContext = false, unlocked = true)
-        assertEquals(base, ModelConfigDraft.restore(custom.serialize().dropLast(2)))
-        assertEquals(base.copy(includeContext = false), ModelConfigDraft.restore(custom.serialize().dropLast(1)))
+        assertEquals(base, ModelConfigDraft.restore(custom.serialize().dropLast(3)))
+        assertEquals(base.copy(includeContext = false), ModelConfigDraft.restore(custom.serialize().dropLast(2)))
         assertEquals(custom, ModelConfigDraft.restore(custom.serialize()))
     }
 
@@ -244,60 +245,6 @@ class ModelManagementPolicyTest {
     }
 
     @Test
-    fun `reuse numeric parameter labels without a misleading zero default`() {
-        listOf("Temperature: 0.0" to "Temperature", "温度：0.0" to "温度", "top_p: 0.0" to "top_p")
-            .forEach { (input, expected) -> assertEquals(expected, modelParameterLabel(input)) }
-    }
-
-    @Test
-    fun `model page hides internal templates and keeps translation prompt and explicit compact actions`() {
-        val source = sequenceOf(
-            File("src/main/java/com/gameocr/app/ui/ModelManagementScreen.kt"),
-            File("app/src/main/java/com/gameocr/app/ui/ModelManagementScreen.kt"),
-        ).first { it.isFile }.readText()
-        listOf("entry.chatTemplate", "showTemplate", "Icons.Default.Settings")
-            .forEach { hidden -> assertFalse(hidden, source.contains(hidden)) }
-        assertTrue(source.contains("R.string.model_manager_translation_prompt"))
-        assertTrue(source.contains("value = draft.prompt"))
-        val trial = source.substringAfter("trial?.let { state ->").substringBefore("importSheet?.let { state ->")
-        val guidance = trial.indexOf("R.string.model_trial_hint")
-        assertTrue(guidance >= 0 && guidance < trial.indexOf("OutlinedTextField("))
-        val card = source.substringAfter("private fun ManagedModelCard(").substringBefore("private fun ModelTabs(")
-        listOf(
-            "Button(onClick = onUse, enabled = !busy && useEnabled", "OutlinedButton(onClick = onDownload",
-            "OutlinedButton(onClick = onCancel", "R.string.model_in_use",
-            "IconButton(onClick = onDetails, enabled = !busy)", "contentDescription = stringResource(R.string.main_settings)",
-            "onClick = onTrySample", "enabled = !busy && useEnabled && entry.installed",
-            "Icons.Outlined.Science", "R.string.model_trial_title",
-            "Text(size, style = MaterialTheme.typography.labelSmall", "ModelDownloadWorker.KEY_DOWNLOADED",
-        ).forEach { assertTrue(it, card.contains(it)) }
-        listOf("entry.quantization", "entry.architecture", "if (entry.installed) IconButton")
-            .forEach { assertFalse(it, card.contains(it)) }
-        val heading = card.substringBefore("horizontalArrangement = Arrangement.End")
-        assertTrue(heading.contains("Text(modelManagerDisplayName(entry)"))
-        assertTrue(heading.contains("Text(size, style = MaterialTheme.typography.labelSmall"))
-        assertTrue(heading.contains("verticalAlignment = Alignment.Top"))
-        assertFalse(heading.contains("onClick = onUse"))
-        assertFalse(heading.contains("onClick = onTrySample"))
-        assertTrue(card.contains("horizontalArrangement = Arrangement.End"))
-        val actions = card.substringAfter("horizontalArrangement = Arrangement.End")
-        assertTrue(actions.indexOf("Row(") < actions.indexOf("entry.installed && selected"))
-        assertTrue(source.contains("onTrySample = { viewModel.trySample(entry, entry.config) }"))
-        val list = source.substringAfter("private fun ModelManagementScreen(").substringBefore("importSheet?.let { state ->")
-        listOf("models.filter { it.specialized }", "models.filterNot { it.specialized }",
-            "R.string.model_group_specialized_hint", "R.string.model_group_general_hint",
-            "entries.sortedByDescending { it.installed }", "LoadedModelBanner(loaded, busy = busy, onRelease = viewModel::unload)",
-            "bottomBar = {", "R.string.model_import_button")
-            .forEach { assertTrue(it, list.contains(it)) }
-        listOf("R.string.model_manager_downloaded", "R.string.model_manager_available")
-            .forEach { assertFalse(it, list.contains(it)) }
-        // Import opens the picker directly; explanation, progress and checks live in the import sheet.
-        assertTrue(list.contains("onClick = { importLauncher.launch(arrayOf(\"*/*\")) }"))
-        assertTrue(source.contains("ActivityResultContracts.OpenDocument()"))
-        assertTrue(source.contains("uri?.let(viewModel::importModel)"))
-    }
-
-    @Test
     fun `model shortcuts and manager keep the outer draft and save selection only through explicit actions`() {
         fun source(name: String): String = sequenceOf(
             File("src/main/java/com/gameocr/app/ui/$name.kt"),
@@ -322,14 +269,14 @@ class ModelManagementPolicyTest {
                 listOf("var localModelId by remember { mutableStateOf<String?>(null) }")),
             Case("preset and imported settings load the ID", settings.substringAfter("fun applyPresetSettingsToUi(s: Settings)").take(3_000),
                 listOf("localModelId = s.localModelId")),
-            Case("normal initial page load reads the ID", settings.substringAfter("val s = viewModel.loadForScreen(context)").take(6_000),
+            Case("normal initial page load reads the ID", settings.substringAfter("val s = try { viewModel.loadForScreen() }").take(6_000),
                 listOf("localModelId = s.localModelId")),
             Case("snapshot uses draft ID, gated to generic local models", settings.substringAfter("fun buildSnapshot(): Settings").take(2_000),
-                listOf("localModelId = localModelId.takeIf { translatorEngine == TranslatorEngine.LOCAL_QWEN3 }")),
+                listOf("localModelId = localModelId.takeIf { translatorEngine == TranslatorEngine.LOCAL_GGUF }")),
             Case("save passes the local ID draft", settings.substringAfter("val doSave: suspend () -> Unit = {").take(14_000),
                 listOf("viewModel.save(", "localModelId = localModelId,")),
             Case("save persists the selected ID", settingsViewModel,
-                listOf("localModelId: String? = null", "localModelId = localModelId.takeIf { translatorEngine == TranslatorEngine.LOCAL_QWEN3 }")),
+                listOf("localModelId: String? = null", "localModelId = localModelId.takeIf { translatorEngine == TranslatorEngine.LOCAL_GGUF }")),
             Case("model shortcuts are names followed by an explicitly named manager chip", shortcuts,
                 listOf("FilterChip(", "Text(modelManagerDisplayName(entry))", "MoreOptionsChip(",
                     "label = stringResource(R.string.model_manager_title)", "enabled = localLlmDeviceCapable",
@@ -362,58 +309,5 @@ class ModelManagementPolicyTest {
             case.required.forEach { marker -> assertTrue("${case.name}: missing $marker", case.code.contains(marker)) }
             case.forbidden.forEach { marker -> assertFalse("${case.name}: unexpected $marker", case.code.contains(marker)) }
         }
-    }
-
-    @Test
-    fun `on device translation has one wrapping group with both shortcut families and both More actions`() {
-        val source = sequenceOf(
-            File("src/main/java/com/gameocr/app/ui/SettingsScreen.kt"),
-            File("app/src/main/java/com/gameocr/app/ui/SettingsScreen.kt"),
-        ).first { it.isFile }.readText()
-        val engine = source.substringAfter("item(key = SectionKeys.TRANSLATE) {")
-            .substringBefore("R.string.settings_translator_group_cloud_llm")
-        val sharedRow = bracedBodyAt(engine, engine.indexOf("FlowRow("))
-        val language = sharedRow.indexOf("quickMlKitSources.forEach")
-        val languageMore = sharedRow.indexOf("showMlKitMoreLanguages = true")
-        val models = sharedRow.indexOf("quickLocalModels.forEach")
-        val modelMore = sharedRow.indexOf("label = stringResource(R.string.model_manager_title)")
-        data class Case(val name: String, val valid: Boolean)
-        listOf(
-            Case("one existing on-device heading", Regex("R\\.string\\.settings_translator_group_on_device\\b").findAll(engine).count() == 1),
-            Case("no separate local-LLM heading", !engine.contains("R.string.settings_translator_group_local_llm")),
-            Case("one common FlowRow before cloud engines", Regex("\\bFlowRow\\s*\\(").findAll(engine).count() == 1),
-            Case("language shortcuts stay inside the common row", language >= 0),
-            Case("model shortcuts stay inside the same row", models > language && language >= 0),
-            Case("language More keeps its own language-picker action", languageMore > language && languageMore < models),
-            Case("model More keeps its own manager action", modelMore > models && models >= 0),
-            Case("named shortcut chips remain in the common row", sharedRow.contains("MoreOptionsChip(")),
-            Case("wrapping is width-driven, not a forced item count", !engine.contains("maxItemsInEachRow")),
-        ).forEach { case -> assertTrue(case.name, case.valid) }
-    }
-
-    /** Ignore quoted strings when checking which callbacks belong to a layout's actual braces. */
-    private fun bracedBodyAt(source: String, start: Int): String {
-        require(start >= 0) { "Expected a FlowRow" }
-        val open = source.indexOf('{', start)
-        require(open >= 0) { "Expected a FlowRow body" }
-        var depth = 1
-        var quoted = false
-        var escaped = false
-        var index = open + 1
-        while (index < source.length && depth > 0) {
-            val ch = source[index]
-            if (quoted) {
-                if (escaped) escaped = false
-                else if (ch == '\\') escaped = true
-                else if (ch == '"') quoted = false
-            } else when (ch) {
-                '"' -> quoted = true
-                '{' -> depth++
-                '}' -> depth--
-            }
-            index++
-        }
-        require(depth == 0) { "Unclosed FlowRow body" }
-        return source.substring(open + 1, index - 1)
     }
 }

@@ -41,8 +41,11 @@ private data class AnthropicMessageResponse(
 
 @Serializable
 internal data class AnthropicUsage(
+    /** Uncached input only; cache reads and writes are reported separately. */
     @SerialName("input_tokens") val inputTokens: Int? = null,
     @SerialName("output_tokens") val outputTokens: Int? = null,
+    @SerialName("cache_read_input_tokens") val cacheReadInputTokens: Int? = null,
+    @SerialName("cache_creation_input_tokens") val cacheCreationInputTokens: Int? = null,
 )
 
 internal fun mergeAnthropicUsage(
@@ -51,7 +54,24 @@ internal fun mergeAnthropicUsage(
 ): AnthropicUsage = AnthropicUsage(
     inputTokens = next.inputTokens ?: previous?.inputTokens,
     outputTokens = next.outputTokens ?: previous?.outputTokens,
+    cacheReadInputTokens = next.cacheReadInputTokens ?: previous?.cacheReadInputTokens,
+    cacheCreationInputTokens = next.cacheCreationInputTokens ?: previous?.cacheCreationInputTokens,
 )
+
+/**
+ * Normalised so input includes cache reads (billed at the cached price) and cache writes (billed
+ * as normal input here; Anthropic's write premium is not modelled).
+ */
+internal fun AnthropicUsage.toTokenUsage(): com.gameocr.app.billing.TokenUsage? {
+    if (inputTokens == null && outputTokens == null) return null
+    val cacheRead = (cacheReadInputTokens ?: 0).toLong()
+    val input = (inputTokens ?: 0).toLong() + cacheRead + (cacheCreationInputTokens ?: 0).toLong()
+    return com.gameocr.app.billing.TokenUsage(
+        inputTokens = input,
+        cachedInputTokens = cacheRead,
+        outputTokens = (outputTokens ?: 0).toLong(),
+    )
+}
 
 internal data class ParsedAnthropicResponse(
     val text: String,

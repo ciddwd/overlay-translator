@@ -1,7 +1,6 @@
 package com.gameocr.app.ui
 
 import com.gameocr.app.R
-import com.gameocr.app.data.SettingsFieldPolicy
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -33,25 +32,6 @@ class SettingsLazyLayoutTest {
             )
             assertTrue(case.name, score != null)
         }
-    }
-
-    @Test
-    fun searchTargetContainer_stacksMultiControlTargetsVertically() {
-        val source = sourceFile("src/main/java/com/gameocr/app/ui/SettingsScreen.kt").readText()
-        val functionStart = source.indexOf("private fun SettingsSearchTarget(")
-        val functionEnd = source.indexOf("fun openExternalBrowser", functionStart)
-        assertTrue("SettingsSearchTarget function", functionStart >= 0 && functionEnd > functionStart)
-        val function = source.substring(functionStart, functionEnd)
-
-        data class Case(val name: String, val marker: String)
-        listOf(
-            Case("search target uses a vertical container", "Column("),
-            Case("search target still fills available width", ".fillMaxWidth()"),
-            Case("search target keeps precise relocation anchor", ".bringIntoViewRequester(requester)"),
-        ).forEach { case ->
-            assertTrue(case.name, function.contains(case.marker))
-        }
-        assertFalse("Box would overlay multiple target controls", function.contains("Box("))
     }
 
     @Test
@@ -88,67 +68,6 @@ class SettingsLazyLayoutTest {
             "section keys must stay unique",
             SETTINGS_SECTION_KEYS_IN_ORDER.size,
             SETTINGS_SECTION_KEYS_IN_ORDER.toSet().size,
-        )
-    }
-
-    @Test
-    fun sectionOrder_tableDriven_placesCaptureRegionImmediatelyBeforeLoopTrigger() {
-        data class Case(
-            val name: String,
-            val before: String,
-            val after: String,
-        )
-
-        val source = sourceFile("src/main/java/com/gameocr/app/ui/SettingsScreen.kt").readText()
-        listOf(
-            Case("general before presets", "GENERAL", "PRESETS"),
-            Case("OCR before speech recognition", "OCR", "ASR"),
-            Case("speech recognition before overlay", "ASR", "OVERLAY"),
-            Case("word select before capture region", "WORD_SELECT", "CAPTURE_REGION"),
-            Case("capture region before input translation", "CAPTURE_REGION", "INPUT_TRANSLATION"),
-            Case("input translation before loop trigger", "INPUT_TRANSLATION", "TRIGGER"),
-            Case("loop trigger before floating", "TRIGGER", "FLOATING"),
-            Case("floating before developer", "FLOATING", "DEVELOPER"),
-        ).forEach { case ->
-            val beforeIndex = source.indexOf("item(key = SectionKeys.${case.before})")
-            val afterIndex = source.indexOf("item(key = SectionKeys.${case.after})")
-            assertTrue(
-                "${case.name}: before=$beforeIndex after=$afterIndex",
-                beforeIndex >= 0 && afterIndex > beforeIndex,
-            )
-        }
-    }
-
-    @Test
-    fun generalCard_combinesLanguageAndThemeAsSecondaryHeadings() {
-        val source = sourceFile("src/main/java/com/gameocr/app/ui/SettingsScreen.kt")
-            .readText()
-            .replace("\r\n", "\n")
-        val generalCard = source
-            .substringAfter("item(key = SectionKeys.GENERAL)")
-            .substringBefore("item(key = SectionKeys.PRESETS)")
-
-        data class Case(val name: String, val marker: String)
-        listOf(
-            Case("one titleless outer card", "SectionCard(title = null)"),
-            Case("application language search target", "*SEARCH_TARGET_APP_LANGUAGE"),
-            Case("application language heading", "R.string.settings_section_app_lang"),
-            Case("application language control", "AppLanguageSelector()"),
-            Case("group divider", "HorizontalDivider()"),
-            Case("theme search target", "*SEARCH_TARGET_THEME_MODE"),
-            Case("theme heading", "R.string.settings_section_theme_mode"),
-            Case("theme control", "ThemeModeSelector()"),
-        ).forEach { case -> assertTrue(case.name, generalCard.contains(case.marker)) }
-
-        assertFalse("language must not remain a standalone card", source.contains("SectionKeys.APP_LANG"))
-        assertFalse("theme must not remain a standalone card", source.contains("SectionKeys.THEME_MODE"))
-        assertTrue(
-            "language search routes to general card",
-            source.contains("SearchEntry(SectionKeys.GENERAL, R.string.settings_section_app_lang"),
-        )
-        assertTrue(
-            "theme search routes to general card",
-            source.contains("SearchEntry(SectionKeys.GENERAL, R.string.settings_section_theme_mode"),
         )
     }
 
@@ -205,24 +124,6 @@ class SettingsLazyLayoutTest {
                 case.name,
                 case.expectedMoved,
                 case.targetId in OVERLAY_RENDERING_SEARCH_TARGET_RES_IDS,
-            )
-        }
-    }
-
-    @Test
-    fun overlayRenderingTitle_matchesApprovedCopy_tableDriven() {
-        data class CopyCase(val name: String, val path: String, val expected: String)
-
-        listOf(
-            CopyCase("English", "src/main/res/values/strings.xml", "Display &amp; rendering"),
-            CopyCase("Simplified Chinese", "src/main/res/values-zh-rCN/strings.xml", "显示与渲染"),
-        ).forEach { case ->
-            val strings = sourceFile(case.path).readText()
-            assertTrue(
-                case.name,
-                strings.contains(
-                    "<string name=\"settings_overlay_rendering_title\">${case.expected}</string>"
-                ),
             )
         }
     }

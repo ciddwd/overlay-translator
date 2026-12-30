@@ -51,13 +51,26 @@ class RoutingOcrEngine @Inject constructor(
         bitmap: Bitmap,
         kind: OcrEngineKind,
         settings: Settings,
-    ): List<TextBlock> {
+    ): List<TextBlock> = recognizeWithSettings(bitmap, kind, settings, OcrPerfTrace.start())
+
+    internal suspend fun recognizeWithSettings(
+        bitmap: Bitmap,
+        kind: OcrEngineKind,
+        settings: Settings,
+        trace: OcrPerfTrace?,
+    ): List<TextBlock> = trace.measure("routing") {
         val ocrStartedAt = SystemClock.elapsedRealtime()
         val autoResult = if (kind == OcrEngineKind.ML_KIT_AUTO) {
-            automatic.recognize(bitmap, settings, ::recognizeRaw)
+            trace.measure("routing.automatic") {
+                automatic.recognize(bitmap, settings) { input, engine, snapshot ->
+                    recognizeRaw(input, engine, snapshot, trace)
+                }
+            }
         } else null
-        val raw = autoResult?.blocks ?: recognizeRaw(bitmap, kind, settings)
-        val mergeMangaFreeText = autoResult?.manga ?: (kind == OcrEngineKind.MANGA_OCR_JA)
+        val raw = autoResult?.blocks ?: trace.measure("routing.engine[$kind]") {
+            recognizeRaw(bitmap, kind, settings, trace)
+        }
+        val mergeMangaFreeText = autoResult?.manga ?: (kind == OcrEngineKind.MANGA_OCR_JA || kind == OcrEngineKind.BABERU_OCR)
         performanceDiagnostics.observe(
             stage = RuntimePerformanceStage.OCR,
             operationKey = RuntimePerformanceKeyPolicy.bitmap(
@@ -72,8 +85,8 @@ class RoutingOcrEngine @Inject constructor(
             kind, raw.size, settings.mergeAdjacentBlocks, settings.mergeStrength
         )
         if (!settings.mergeAdjacentBlocks) {
-            logBoxes("raw-no-merge", raw)
-            return raw
+            trace.measure("routing.logRaw") { logBoxes("raw-no-merge", raw) }
+            return@measure raw
         }
         if (OcrMergePresentationPolicy.deferGeometricMerge(
                 renderMode = settings.renderMode,
@@ -85,40 +98,46 @@ class RoutingOcrEngine @Inject constructor(
                 "defer geometric merge for floating ALL; preserve %d atomic regions for reading order",
                 raw.size,
             )
-            logBoxes("raw-floating-all", raw)
-            return raw
+            trace.measure("routing.logRaw") { logBoxes("raw-floating-all", raw) }
+            return@measure raw
         }
         // 详细日志：打 box 坐标，用于诊断"为什么这两段没合"。仅 Timber（logcat），不写 LogRepository
         // 避免污染用户可见日志。tag = OcrMerge，过滤用。
-        logBoxes("before", raw)
-        val protectedCount = raw.count { block ->
-            !SemanticBoxMergePolicy.isMergeEligible(
-                granularity = block.regionGranularity,
-                parentRegionId = block.parentRegionId,
-                mergeStandaloneFreeText = mergeMangaFreeText,
-            )
-        }
-        val merged = SemanticBoxMergePolicy.mergeEligibleRuns(
-            items = raw,
-            isEligible = { block ->
-                SemanticBoxMergePolicy.isMergeEligible(
+        trace.measure("routing.logBeforeMerge") { logBoxes("before", raw) }
+        val protectedCount = trace.measure("routing.countProtected") {
+            raw.count { block ->
+                !SemanticBoxMergePolicy.isMergeEligible(
                     granularity = block.regionGranularity,
                     parentRegionId = block.parentRegionId,
                     mergeStandaloneFreeText = mergeMangaFreeText,
                 )
-            },
-        ) { lineLevelRun ->
-            mergeAdjacentBlocks(lineLevelRun, MergeParams.forStrength(settings.mergeStrength))
+            }
+        }
+        val merged = trace.measure("routing.merge") {
+            SemanticBoxMergePolicy.mergeEligibleRuns(
+                items = raw,
+                isEligible = { block ->
+                    SemanticBoxMergePolicy.isMergeEligible(
+                        granularity = block.regionGranularity,
+                        parentRegionId = block.parentRegionId,
+                        mergeStandaloneFreeText = mergeMangaFreeText,
+                    )
+                },
+            ) { lineLevelRun ->
+                mergeAdjacentBlocks(lineLevelRun, MergeParams.forStrength(settings.mergeStrength))
+            }
         }
         Timber.tag("OcrMerge").i(
             "strength=%s, %d -> %d blocks (final) semanticProtected=%d",
             settings.mergeStrength, raw.size, merged.size, protectedCount
         )
-        logBoxes("after", merged)
-        return merged
+        trace.measure("routing.logAfterMerge") { logBoxes("after", merged) }
+        merged
     }
 
-    private suspend fun recognizeRaw(bitmap: Bitmap, kind: OcrEngineKind, settings: Settings): List<TextBlock> =
+    private suspend fun recognizeRaw(
+        bitmap: Bitmap, kind: OcrEngineKind, settings: Settings, trace: OcrPerfTrace?,
+    ): List<TextBlock> =
         when (kind) {
             OcrEngineKind.BAIDU -> baidu.recognize(bitmap, kind, settings)
             OcrEngineKind.TENCENT -> tencent.recognize(bitmap, kind, settings)
@@ -126,8 +145,9 @@ class RoutingOcrEngine @Inject constructor(
             OcrEngineKind.UMI_OCR -> umi.recognize(bitmap, kind, settings)
             OcrEngineKind.LUNA_OCR -> luna.recognize(bitmap, kind, settings)
             OcrEngineKind.PADDLE_AI_STUDIO -> paddleAiStudio.recognize(bitmap, kind, settings)
-            OcrEngineKind.PADDLE_ONNX -> paddle.recognize(bitmap, kind, settings)
-            OcrEngineKind.MANGA_OCR_JA -> manga.recognize(bitmap, kind, settings)
+            OcrEngineKind.PADDLE_ONNX -> paddle.recognizeTraced(bitmap, settings, trace)
+            OcrEngineKind.MANGA_OCR_JA,
+            OcrEngineKind.BABERU_OCR -> manga.recognize(bitmap, kind, settings)
             else -> mlKit.recognize(bitmap, kind, settings)
         }
 

@@ -4,31 +4,40 @@ import kotlin.math.ceil
 
 /** Recover outlined ink on textured manga backgrounds, instead of erasing a DBNet rectangle. */
 internal object TextStrokeMaskPolicy {
-    data class Plan(val ink: BooleanArray, val erase: BooleanArray, val protected: BooleanArray)
+    data class Plan(
+        val ink: BooleanArray,
+        val erase: BooleanArray,
+        val protected: BooleanArray,
+        val coreDilatedByThree: BooleanArray? = null,
+    )
 
     fun plan(width: Int, height: Int, argb: IntArray, core: BooleanArray, semantic: BooleanArray,
         allowChromaticInk: Boolean = false,
+        pixelAnalysis: TextRepairPixelAnalysis = TextRepairPixelAnalysis(argb),
         diagnostic: ((BubbleClusterer.IntRect, String) -> Unit)? = null): Plan? {
         require(width > 0 && height > 0 && argb.size == width * height)
         require(core.size == argb.size && semantic.size == argb.size)
         // This fallback only explains grayscale ink. A partial grayscale plan must not
         // replace a detector mask that also contains colored glyphs/background evidence.
-        if (!allowChromaticInk && core.indices.count { core[it] && !grayscale(argb[it]) } >= 4) return null
+        val grayscale = pixelAnalysis.grayscale
+        if (!allowChromaticInk && core.indices.count { core[it] && !grayscale[it] } >= 4) return null
+        val luminance = pixelAnalysis.luminance
+        fun luma(index: Int) = luminance[index].toInt() and 255
         val ink = BooleanArray(argb.size)
         val erase = BooleanArray(argb.size)
         val frames = TextRegionBorderMask.detect(width, height,
-            BooleanArray(argb.size) { grayscale(argb[it]) && luma(argb[it]) < 90 }, semantic)
+            BooleanArray(argb.size) { grayscale[it] && luma(it) < 90 }, semantic)
         val queue = IntArray(argb.size)
+        val diskCoverage = StrokeDiskCoverage(width, height)
         val evidenceRadius = (minOf(width, height) / 40).coerceIn(3, 8)
         val nearbyCore = BinarySquareDilation.dilate(core, width, height, evidenceRadius)
         for (mode in 0..if(allowChromaticInk) 2 else 1) {
             val light=mode==1
             val colored=mode==2
             val candidate = BooleanArray(argb.size) { i ->
-                val c = argb[i]
-                val gray = maxOf(c ushr 16 and 255, c ushr 8 and 255, c and 255) -
-                    minOf(c ushr 16 and 255, c ushr 8 and 255, c and 255) <= 24
-                if(colored) !gray && luma(c)<190 else gray && if (light) luma(c) >= 225 else luma(c) <= 160
+                val gray = grayscale[i]
+                val value = luma(i)
+                if (colored) !gray && value < 190 else gray && if (light) value >= 225 else value <= 160
             }
             val visited = BooleanArray(argb.size)
             for (start in candidate.indices) {
@@ -64,11 +73,14 @@ internal object TextStrokeMaskPolicy {
                         candidate[i-1] && candidate[i+1] && candidate[i-width] && candidate[i+width]) continue
                     boundary++
                     var opposite = false
-                    for (dy in -2..2) for (dx in -2..2) {
+                    outline@ for (dy in -2..2) for (dx in -2..2) {
                         val nx = x + dx; val ny = y + dy
                         if (nx !in 0 until width || ny !in 0 until height) continue
-                        val value = luma(argb[ny * width + nx])
-                        if (if (light) value < 90 else value > 210) opposite = true
+                        val value = luma(ny * width + nx)
+                        if (if (light) value < 90 else value > 210) {
+                            opposite = true
+                            break@outline
+                        }
                     }
                     if (opposite) outlined++
                 }
@@ -82,20 +94,11 @@ internal object TextStrokeMaskPolicy {
                 val radius = if (boundary > 0 && outlined >= boundary * 0.30f)
                     ceil(maxOf(right-left, bottom-top) * 0.25f).toInt()
                         .coerceIn(2, maxOf(2, minOf(width, height) / 8)) else 1
-                for (position in 0 until tail) {
-                    val i = queue[position]; val x = i % width; val y = i / width
-                    ink[i] = true
-                    for (dy in -radius..radius) for (dx in -radius..radius) {
-                        if (dx * dx + dy * dy > radius * radius) continue
-                        val nx = x + dx; val ny = y + dy
-                        if (nx !in 0 until width || ny !in 0 until height) continue
-                        val next = ny * width + nx
-                        val c = argb[next]
-                        val gray = maxOf(c ushr 16 and 255, c ushr 8 and 255, c and 255) -
-                            minOf(c ushr 16 and 255, c ushr 8 and 255, c and 255) <= 24
-                        if (semantic[next] && !frames[next] && (gray ||
-                                (colored && luma(c)<190 && sameChroma(argb[start],c)))) erase[next] = true
-                    }
+                for (position in 0 until tail) ink[queue[position]] = true
+                diskCoverage.forEachCoveredPixel(queue, tail, bounds, radius) { next ->
+                    if (semantic[next] && !frames[next] && (grayscale[next] ||
+                            (colored && luma(next) < 190 && sameChroma(argb[start], argb[next])))
+                    ) erase[next] = true
                 }
             }
         }
@@ -104,7 +107,7 @@ internal object TextStrokeMaskPolicy {
         // patches. A page or open white balloon reaches the crop boundary and is excluded.
         val nearInk = BinarySquareDilation.dilate(ink, width, height,
             if(allowChromaticInk) (minOf(width,height)/30).coerceIn(3,10) else 3)
-        val white = BooleanArray(argb.size) { grayscale(argb[it]) && luma(argb[it]) >= 210 }
+        val white = BooleanArray(argb.size) { grayscale[it] && luma(it) >= 210 }
         val whiteEdge = BinarySquareDilation.dilate(BooleanArray(white.size) { !white[it] },
             width, height, evidenceRadius)
         val seen = BooleanArray(argb.size)
@@ -146,23 +149,24 @@ internal object TextStrokeMaskPolicy {
         // repair to the detector's whole paragraph rectangle.
         val fringe = BinarySquareDilation.dilate(erase, width, height,
             (minOf(width, height) / 100).coerceIn(2, 4))
-        for (i in erase.indices) if (fringe[i] && semantic[i] && !frames[i] && grayscale(argb[i])) erase[i] = true
-        return if (ink.count { it } >= 16) Plan(ink, erase, frames) else null
+        for (i in erase.indices) if (fringe[i] && semantic[i] && !frames[i] && grayscale[i]) erase[i] = true
+        return if (ink.count { it } >= 16) {
+            Plan(ink, erase, frames, coreDilatedByThree = nearbyCore.takeIf { evidenceRadius == 3 })
+        } else null
     }
 
-    private fun luma(c: Int) = ((c ushr 16 and 255) * 299 +
-        (c ushr 8 and 255) * 587 + (c and 255) * 114) / 1000
-
-    private fun grayscale(c: Int) = maxOf(c ushr 16 and 255, c ushr 8 and 255, c and 255) -
-        minOf(c ushr 16 and 255, c ushr 8 and 255, c and 255) <= 24
-
-    private fun sameChroma(a:Int,b:Int):Boolean {
-        if(grayscale(a) || grayscale(b))return false
-        val amin=minOf(a ushr 16 and 255,a ushr 8 and 255,a and 255)
-        val bmin=minOf(b ushr 16 and 255,b ushr 8 and 255,b and 255)
-        val av=intArrayOf((a ushr 16 and 255)-amin,(a ushr 8 and 255)-amin,(a and 255)-amin)
-        val bv=intArrayOf((b ushr 16 and 255)-bmin,(b ushr 8 and 255)-bmin,(b and 255)-bmin)
-        val dot=av.indices.sumOf { av[it]*bv[it] }.toDouble()
-        return dot*dot>=av.sumOf { it*it }.toDouble()*bv.sumOf { it*it }*.85
+    // Both pixels are chromatic at every call site. Keep the original integer dot product.
+    private fun sameChroma(a: Int, b: Int): Boolean {
+        val amin = minOf(a ushr 16 and 255, a ushr 8 and 255, a and 255)
+        val bmin = minOf(b ushr 16 and 255, b ushr 8 and 255, b and 255)
+        val ar = (a ushr 16 and 255) - amin
+        val ag = (a ushr 8 and 255) - amin
+        val ab = (a and 255) - amin
+        val br = (b ushr 16 and 255) - bmin
+        val bg = (b ushr 8 and 255) - bmin
+        val bb = (b and 255) - bmin
+        val dot = (ar * br + ag * bg + ab * bb).toDouble()
+        return dot * dot >= (ar * ar + ag * ag + ab * ab).toDouble() *
+            (br * br + bg * bg + bb * bb) * .85
     }
 }

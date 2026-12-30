@@ -177,7 +177,6 @@
     <string name="gallery_task_retry">إعادة محاولة الصور الفاشلة</string>
     <string name="gallery_task_settings_summary">OCR: %1$s\nالمترجم: %2$s\nاللغات: %3$s → %4$s</string>
     <string name="gallery_task_success_count">نجح %1$d</string>
-    <string name="gallery_tasks_empty">لا توجد مهام ترجمة معرض بعد.</string>
     <string name="gallery_tasks_new">مهمة جديدة</string>
     <string name="gallery_tasks_title">مهام الترجمة</string>
     <string name="glossary_add">إضافة مصطلح</string>
@@ -285,7 +284,6 @@
     <string name="input_translation_success_format">تُرجم إلى %1$s</string>
     <string name="input_translation_target_changed">تغير حقل الإدخال، لذا لم يتم استبداله</string>
     <string name="input_translation_translating">جارٍ ترجمة الإدخال…</string>
-    <string name="input_translation_wechat_unsupported">WeChat لا يدعم ترجمة الإدخال حاليًا.</string>
     <string name="lang_ace">الآتشيهية</string>
     <string name="lang_af">الأفريقانية</string>
     <string name="lang_an">الأراغونية</string>
@@ -413,7 +411,6 @@
     <string name="llm_delete_button">حذف</string>
     <string name="llm_download_button">تنزيل النموذج</string>
     <string name="llm_mirror_custom">مخصص…</string>
-    <string name="llm_mirror_hf_mirror">hf-mirror.com (مرآة صينية)</string>
     <string name="llm_mirror_hf_official">huggingface.co (رسمي)</string>
     <string name="llm_mirror_label">عنوان URL مخصص لمرآة النموذج (أساسي، مع / في النهاية)</string>
     <string name="llm_mirror_placeholder">على سبيل المثال، https://my-cdn.example/models/</string>
@@ -455,7 +452,6 @@
     <string name="log_filter_all_format">الكل %1$d</string>
     <string name="log_filter_errors">أخطاء</string>
     <string name="log_filter_translate">ترجمة</string>
-    <string name="log_load_more_format">جارٍ عرض %1$d/%2$d. تحميل سجلات أقدم</string>
     <string name="log_msg_batch_translate_failed_format">فشلت الترجمة الدفعية [%1$s]</string>
     <string name="log_msg_capture_failed">فشل الالتقاط: لا يوجد إطار (قد تحتاج إلى إعادة التفويض / Shizuku غير متاح)</string>
     <string name="log_msg_loop_off">وضع التكرار متوقف</string>
@@ -473,7 +469,6 @@
     <string name="log_snack_copied_format">تم نسخ %1$d إدخال سجل إلى الحافظة</string>
     <string name="log_snack_copied_full">تم نسخ السجل الكامل إلى الحافظة</string>
     <string name="log_snack_copied_summary">كان السجل كبيرًا جدًا بحيث لا يمكن وضعه في الحافظة، لذلك تم نسخ ملخص. استخدم المشاركة لحفظ السجل الكامل.</string>
-    <string name="log_title">السجلات</string>
     <string name="loop_countdown_hint">جارٍ بدء الترجمة التلقائية…</string>
     <string name="main_action_grant_overlay_first">امنح تراكب أولاً</string>
     <string name="main_action_start_format">بدء الالتقاط (%1$s)</string>
@@ -498,7 +493,6 @@
     <string name="main_hint_shizuku_ready">Shizuku جاهز: لا يوجد مربع حوار إذن</string>
     <string name="main_label_start_mode">وضع البدء</string>
     <string name="main_label_usage">الاستخدام</string>
-    <string name="main_logs">السجلات</string>
     <string name="main_preset_discard_then_apply">تجاهل ثم تطبيق</string>
     <string name="main_preset_loading">جارٍ تحميل الإعدادات المسبقة…</string>
     <string name="main_preset_models_not_ready">النماذج المطلوبة غير جاهزة</string>
@@ -522,7 +516,6 @@
     <string name="main_status_battery_whitelist">قائمة البطارية البيضاء</string>
     <string name="main_status_capture_service">خدمة الالتقاط</string>
     <string name="main_status_disabled">معطل</string>
-    <string name="main_status_enabled">ممكن</string>
     <string name="main_status_idle">غير قيد التشغيل</string>
     <string name="main_status_overlay_perm">إذن التراكب</string>
     <string name="main_status_region">منطقة الالتقاط</string>
@@ -659,7 +652,6 @@
     <string name="onboarding_method_offline">ترجمة غير متصلة بالإنترنت</string>
     <string name="onboarding_method_offline_desc">يقوم بتنزيل حزم اللغات المحددة ويعمل على هذا الجهاز. لا يتطلب مفتاح API.</string>
     <string name="onboarding_method_offline_manga_desc">موصى به للمانجا اليابانية → الصينية المبسطة: التعرف الضوئي على الحروف (OCR) لـ Manga + ترجمة Sakura على الجهاز. يتم تنزيل المكونات المطلوبة تلقائيًا.</string>
-    <string name="onboarding_method_offline_manga_multilingual_desc">موصى به لهذه اللغة: OCR بلغة المصدر + ترجمة Hy-MT2 على الجهاز.</string>
     <string name="onboarding_method_offline_mlkit_fallback_desc">لا يمكن لهذا الجهاز تشغيل LLM المحلي، لذا ستستخدم الترجمة غير المتصلة ML Kit. لا يزال التعرف على المانجا يستخدم OCR الموصى به.</string>
     <string name="onboarding_method_title">كيف يجب ترجمة النص؟</string>
     <string name="onboarding_mlkit_body">تحضير %1$s ← %2$s قبل أول ترجمة لك. يبلغ حجم كل نموذج مطلوب حوالي 30 ميجابايت؛ يوصى باستخدام Wi-Fi.</string>
@@ -709,11 +701,9 @@
     <string name="onboarding_source_body">اختر لغة مصدر صريحة حتى تتمكن الترجمة دون اتصال بالإنترنت من إعداد حزمة اللغة الصحيحة.</string>
     <string name="onboarding_source_label">لغة المصدر</string>
     <string name="onboarding_source_title">ما هي اللغة التي تقرأها؟</string>
-    <string name="onboarding_summary_body">راجع الأساس أدناه. يتم حفظ التغييرات المتعلقة بالترجمة وإعدادات العرض فقط.</string>
     <string name="onboarding_summary_display">عرض</string>
     <string name="onboarding_summary_languages">اللغات</string>
     <string name="onboarding_summary_manga_defaults">توصيات المانجا قيد التشغيل: نمط صور متكيف وترجمة منفصلة لكل منطقة نص مكتشفة.</string>
-    <string name="onboarding_summary_manga_multilingual_offline">OCR بلغة المصدر + Hy-MT2</string>
     <string name="onboarding_summary_manga_offline">Manga OCR + Sakura</string>
     <string name="onboarding_summary_mlkit_offline">OCR الموصى به + ترجمة ML Kit غير متصلة بالإنترنت</string>
     <string name="onboarding_summary_title">جاهز للترجمة</string>
@@ -769,7 +759,6 @@
     <string name="performance_overlay_title">الإحصائيات:</string>
     <string name="performance_overlay_total">الإجمالي: %1$s</string>
     <string name="preset_quick_applied_format">تم تطبيق الإعداد المسبق: %1$s</string>
-    <string name="preset_quick_summary_format">OCR: %1$s\nالمترجم: %2$s\nاللغات: %3$s → %4$s\nTTS: %5$s</string>
     <string name="preset_quick_title">تبديل الإعداد المسبق</string>
     <string name="process_text_label">مترجم الشاشة</string>
     <string name="process_text_need_overlay">يحتاج مترجم الشاشة إلى إذن \"العرض فوق التطبيقات الأخرى\"</string>
@@ -823,14 +812,12 @@
     <string name="settings_about_share_label">شارك مع الأصدقاء</string>
     <string name="settings_about_share_subject">مترجم الشاشة ترجمة شاشة مجانية ومفتوحة المصدر</string>
     <string name="settings_about_share_summary">هل تستمتع بمترجم الشاشة؟ أوصي به لصديق.</string>
-    <string name="settings_about_share_text">مترجم الشاشة هو تطبيق ترجمة/OCR مفتوح المصدر ومجاني.\nإنه مفيد بشكل خاص للمنتديات الأجنبية، ومنصات التسوق والتداول الخارجية، والمانجا، والألعاب التي لا تحتوي على ترجمة مدمجة.\nيدعم ترجمة لقطة الشاشة العائمة، والتعرف الضوئي على الأحرف (OCR) للمنطقة والشاشة الكاملة، والترجمة المستمرة، ووضع المانجا، وترجمة LLM دون اتصال وعبر السحابة، وتحديد الكلمات مع التصريفات والمرادفات، وقراءة TTS.\nآخر إصدار: %1$s\nرمز المصدر: %2$s\nقم بالتنزيل فقط من قنوات الإصدار الرسمية.</string>
     <string name="settings_about_tagline">ترجمة في الوقت الفعلي على الشاشة مفتوحة المصدر</string>
     <string name="settings_about_third_party_notice_summary">إشعارات الطرف الثالث للتبعيات وأصول النموذج المضمنة في هذا التطبيق أو التي تم تنزيلها بواسطة هذا التطبيق</string>
     <string name="settings_about_third_party_notices_title">إشعارات الطرف الثالث</string>
     <string name="settings_about_user_guide">دليل المستخدم</string>
     <string name="settings_about_version_format">الإصدار %1$s</string>
     <string name="settings_about_view_licenses">عرض التراخيص والإشعارات</string>
-    <string name="settings_allow_wrap">السماح بتضمين النص (إيقاف = فرض سطر واحد)</string>
     <string name="settings_alpha">الشفافية</string>
     <string name="settings_alpha_label_format">الشفافية: %1$d%%</string>
     <string name="settings_anthropic_api_key_placeholder">sk-...</string>
@@ -867,8 +854,6 @@
     <string name="settings_auto_ocr_title">إعدادات التعرف التلقائي</string>
     <string name="settings_auto_ocr_unconfigured">غير مكون</string>
     <string name="settings_auto_ocr_unsupported">غير مدعوم</string>
-    <string name="settings_avoid_collision">تجنب تغطية النصوص الأخرى (كشف التصادم في 4 اتجاهات)</string>
-    <string name="settings_avoid_collision_hint">مع كشف التصادم: لن يتعدى التراكب على مربع النص التالي على اليمين؛ تنكمش الخطوط الملتفة في الارتفاع لتناسب المربع أدناه.</string>
     <string name="settings_baidu_api_key">مفتاح API لـ Baidu</string>
     <string name="settings_baidu_current_format">الحالي: %1$s %2$s%3$s</string>
     <string name="settings_baidu_endpoint_accurate">دقيق</string>
@@ -892,14 +877,11 @@
     <string name="settings_baidu_with_loc_hint">\nمع الموقع: يتصل التراكب بكل مربع نص</string>
     <string name="settings_base_url">عنوان URL الأساسي</string>
     <string name="settings_base_url_placeholder">https://api.siliconflow.cn/v1/ / https://api.deepseek.com/v1/</string>
-    <string name="settings_batch_cumulative_completion_time_hint">عند التمكين، تعرض سجلات الترجمة الوقت المنقضي من بداية الدفعة الكاملة لكل عنصر مكتمل. عند التعطيل، تعرض وقت العنصر الفردي أو مدة المجموعة الأصلية.</string>
-    <string name="settings_batch_cumulative_completion_time_label">الوقت التراكمي لإكمال الدفعة</string>
     <string name="settings_border_style_dashed">متقطع</string>
     <string name="settings_border_style_dotted">منقط</string>
     <string name="settings_border_style_double">مزدوج</string>
     <string name="settings_border_style_groove">أخدود</string>
     <string name="settings_border_style_solid">صلب</string>
-    <string name="settings_btn_a11y_enabled">خدمة تسهيلات الاستخدام ممكّنة ✓</string>
     <string name="settings_btn_open_a11y">فتح إعدادات تسهيلات الاستخدام بالنظام</string>
     <string name="settings_bundle_export_failed_format">فشل تصدير الإعدادات: %1$s</string>
     <string name="settings_bundle_exported_format">تم تصدير الإعدادات المحمولة، %1$d إعداد مسبق مخصص، %2$d خط (خطوط)، و %3$d عنصر مصطلحات. لم يتم تضمين بيانات الاعتماد، ونقاط النهاية الخاصة، والمضيفين المسموحين، وهندسة الجهاز.</string>
@@ -974,7 +956,6 @@
     <string name="settings_deepl_protocol_label">البروتوكول</string>
     <string name="settings_deepl_protocol_official">DeepL الرسمي</string>
     <string name="settings_deepl_protocol_official_hint">يستخدم نقاط نهاية DeepL الرسمية v2 (مجانية/احترافية) مع مفتاح API أعلاه. يتم تجاهل عنوان URL الأساسي / الرمز المخصص / Bearer.</string>
-    <string name="settings_deepl_tip">نصيحة: الخطة المجانية تمنح 500 ألف حرف/شهريًا — سجل في https://www.deepl.com/pro-api. DeepL لا يبث؛ تصل النتيجة الكاملة دفعة واحدة. الصينية (التقليدية) تتطلب Pro.</string>
     <string name="settings_deepl_use_pro">استخدام نقطة نهاية Pro (api.deepl.com)</string>
     <string name="settings_developer_mode_hint">يعرض عناصر تحكم تشخيصية لاستكشاف أخطاء OCR والترجمة وإصلاحها.</string>
     <string name="settings_developer_mode_label">وضع المطور</string>
@@ -1022,7 +1003,6 @@
     <string name="settings_glossary_enabled">مصطلحات متسقة</string>
     <string name="settings_glossary_enabled_summary">استخدام الأسماء والمصطلحات العالمية وحسب التطبيق أثناء ترجمة LLM</string>
     <string name="settings_google_mlkit_tip">يتم معالجة محتوى الترجمة بالكامل على الجهاز بعد تنزيل نموذج اللغة. مطلوب نموذج لغة بحجم 30 ميجابايت. لا يلزم مفتاح API.</string>
-    <string name="settings_google_tip">لا حاجة إلى تكوين. قد تحد Google من المعدل أو تغير نقطة النهاية في أي وقت - للتعلم فقط. مطلوب وكيل داخل البر الرئيسي للصين.</string>
     <string name="settings_grant_usage_access">الوصول إلى الاستخدام</string>
     <string name="settings_help_content_description">إظهار المساعدة</string>
     <string name="settings_image_detail">تفاصيل الصورة</string>
@@ -1088,7 +1068,6 @@
     <string name="settings_manga_ocr_btn_delete">حذف</string>
     <string name="settings_manga_ocr_btn_local_import">استيراد محليًا</string>
     <string name="settings_manga_ocr_btn_processing">جارٍ العمل…</string>
-    <string name="settings_manga_ocr_desc">Manga-ocr على الجهاز للمانجا اليابانية (≈ 205 ميجابايت؛ ملفات التشفير + فك التشفير + التشفير). يعيد استخدام PaddleOCR DBNet للكشف — يرجى تنزيل نموذج PaddleOCR أيضًا. المصدر: huggingface.co — مطلوب VPN / وكيل.</string>
     <string name="settings_manga_ocr_download_failed_format">فشل التنزيل: %1$s</string>
     <string name="settings_manga_ocr_imported_format">تم استيراد %1$d ملفات ← %2$s</string>
     <string name="settings_manga_ocr_model_name">manga-ocr 2025 (l0wgear)</string>
@@ -1183,7 +1162,6 @@
     <string name="settings_ocr_group_cloud">سحابي (يتطلب مفتاح API، الدفع حسب الاستخدام)</string>
     <string name="settings_ocr_group_local">على الجهاز (لا توجد شبكة، يتم تنزيل النماذج عند الطلب)</string>
     <string name="settings_ocr_group_local_http">HTTP محلي (خدمة PC/LAN)</string>
-    <string name="settings_ocr_intro">اختر محرك OCR لنوع النص:\n• تلقائي / ياباني / كوري / صيني / لاتيني: Google ML Kit على الجهاز (مجاني؛ لا يتم تحميل الصور الملتقطة والنص المتعترف عليه. قد يتصل SDK للتحديثات ومقاييس الأداء / الاستخدام). \"تلقائي\" يختار النموذج عن طريق كشف Hangul / kana؛ تثبيت لغة محددة يحسن الدقة قليلاً.\n• PaddleOCR: متعدد اللغات على الجهاز؛ أفضل على التخطيطات المعقدة. الاستخدام الأول يقوم بتنزيل نماذج بحجم ~20 ميجابايت. (لا يتم تجميع القاموس الكوري — استخدم ML Kit أو السحابة للكورية.)\n• Manga-OCR (مانجا يابانية، على الجهاز، ≈ 205 ميجابايت؛ ملفات المشفّر + فك التشفير + التشفير)\n• Baidu / Tencent Cloud: OCR سحابي بمفتاح API (الدفع حسب الاستخدام)؛ اختر الكورية / اليابانية وما إلى ذلك ضمن \"لغة التعرف\" كحل بديل.</string>
     <string name="settings_ocr_japanese">اليابانية</string>
     <string name="settings_ocr_latin">اللاتينية (الإنجليزية وغيرها)</string>
     <string name="settings_ocr_paddle">PaddleOCR (على الجهاز)</string>
@@ -1234,7 +1212,6 @@
     <string name="settings_orientation_model_status_checking">جارٍ الفحص...</string>
     <string name="settings_orientation_model_status_missing_hint">نماذج الاتجاه غير مكتملة (لا يزال الرجوع الهندسي بعد OCR يعمل)</string>
     <string name="settings_orientation_model_status_ready_format">نموذج الاتجاه جاهز (%1$d كيلوبايت)</string>
-    <string name="settings_overlay_adaptive_layout_locked">عند التمكين، يتم تثبيت الموضع ليتداخل مع صفر إزاحات، وتضمين التفاف النص ممكن، وتعطيل تجنب الاصطدام. يؤدي إيقاف تشغيله إلى استعادة التخطيط المحفوظ.</string>
     <string name="settings_overlay_font_current_format">الحالي: %1$s</string>
     <string name="settings_overlay_font_default">افتراضي النظام</string>
     <string name="settings_overlay_font_delete_confirm_message">هل تريد حذف \"%1$s\"؟ إذا كان محددًا حاليًا، فسيعود نص الترجمة إلى الخط الافتراضي للنظام.</string>
@@ -1312,7 +1289,6 @@
     <string name="settings_preprocess_upscale_help">تزيد الزيادة بمقدار 2× من حجم لقطة الشاشة قبل OCR ويمكن أن تساعد في النصوص الصغيرة جدًا على الجهاز. تجنبها مع OCR السحابي: قد تستند مربعات النص المعادة إلى الصورة الموسعة، لذلك قد تتحرك التراكبات المترجمة على لقطة الشاشة الأصلية. كما أنها تزيد من حجم التحميل.</string>
     <string name="settings_prompt">قالب الموجه</string>
     <string name="settings_prompt_advanced_header">إعدادات الموجه</string>
-    <string name="settings_prompt_label">قالب الموجه ({source} {target} سيتم استبداله)</string>
     <string name="settings_prompt_replace_source_format">استبدال \"%1$s\" بـ {source}</string>
     <string name="settings_prompt_replace_target_format">استبدال \"%1$s\" بـ {target}</string>
     <string name="settings_prompt_reset">استعادة الموجه الافتراضي (مع حقول البدائل)</string>
@@ -1535,13 +1511,8 @@
     <string name="settings_thinking_mode">وضع التفكير</string>
     <string name="settings_thinking_mode_hint">عند التمكين، يقوم النموذج بالاستدلال قبل الإجابة. قد يحسن هذا الترجمات الصعبة ولكنه يزيد من وقت الانتظار واستخدام الرموز. ابقه معطلاً لمعظم الترجمات.</string>
     <string name="settings_thinking_parameter_format">تنسيق معلمة التفكير</string>
-    <string name="settings_thinking_parameter_format_hint">يغير حقول التفكير فقط، وليس عنوان API أو بروتوكول الطلب. يتعرف التلقائي على نقاط النهاية الرسمية فقط؛ لا تتلقى الخدمات المتوافقة غير المعروفة حقول تفكير.</string>
     <string name="settings_title">إعدادات الترجمة</string>
     <string name="settings_translation_block_interaction_copy_button">اضغط مطولاً لتحديد</string>
-    <string name="settings_translation_block_interaction_copy_button_hint">اضغط مطولاً على كتلة ترجمة لإظهار مقابض التحديد بالنظام ونسخ أي نطاق. يؤدي النقر إلى إغلاق طبقة الترجمة.</string>
-    <string name="settings_translation_block_interaction_label">نسخ كتلة الترجمة</string>
-    <string name="settings_translation_block_interaction_open_panel">انقر لتحديد</string>
-    <string name="settings_translation_block_interaction_open_panel_hint">انقر على كتلة ترجمة لفتح لوحة حيث يمكنك تحديد جزء من النص أو نسخ المصدر أو الترجمة بالكامل.</string>
     <string name="settings_translation_block_interaction_vertical_help">لا تدعم كتل الترجمة العمودية تحديد النص بالضغط المطول المباشر. لنسخ النص العمودي، استخدم \"انقر للتحديد\" وانسخه من لوحة النص القابلة للتحديد.</string>
     <string name="settings_translation_context_unsupported">لا يمكن لمحرك الترجمة هذا تلقي أسماء التطبيقات أو المصطلحات. تنطبق هذه الخيارات حاليًا على ترجمة LLM المتوافقة مع OpenAI وعلى الجهاز.</string>
     <string name="settings_translation_mode">وضع الترجمة</string>
@@ -1562,7 +1533,6 @@
     <string name="settings_translation_output_rtl">من اليمين إلى اليسار</string>
     <string name="settings_translation_output_vertical">عمودي</string>
     <string name="settings_translation_preset_android_unsupported_confirm">فهمت</string>
-    <string name="settings_translation_preset_android_unsupported_message">يتضمن هذا الإعداد المسبق نموذجًا محليًا يتطلب Android 13 أو أحدث.\nالجهاز الحالي: Android %1$s\n\nفكر في استخدام محرك ترجمة أو OCR آخر متاح.</string>
     <string name="settings_translation_preset_android_unsupported_title">إصدار Android غير مدعوم</string>
     <string name="settings_translation_preset_applied_button">تم التطبيق</string>
     <string name="settings_translation_preset_applied_format">تم تطبيق الإعداد المسبق: %1$s</string>
@@ -1632,17 +1602,12 @@
     <string name="settings_tts_endpoint_mimo_token_plan_cn">خطة الرمز (الصين)</string>
     <string name="settings_tts_endpoint_mimo_token_plan_eu">خطة الرمز (أوروبا)</string>
     <string name="settings_tts_endpoint_mimo_token_plan_sgp">خطة الرمز (سنغافورة)</string>
-    <string name="settings_tts_endpoint_minimax_cn">الصين القياسية</string>
-    <string name="settings_tts_endpoint_minimax_cn_low_latency">الصين منخفضة الكمون</string>
     <string name="settings_tts_endpoint_minimax_global">المعيار الدولي</string>
     <string name="settings_tts_endpoint_minimax_global_low_latency">كمون منخفض دولي</string>
     <string name="settings_tts_endpoint_plan">موقع API</string>
     <string name="settings_tts_endpoint_volcengine_official">نقطة النهاية الرسمية</string>
     <string name="settings_tts_gain_format">كسب التشغيل: %1$d ديسيبل</string>
     <string name="settings_tts_gain_hint">ينطبق فقط على الصوت TTS عبر الإنترنت الذي يتم تشغيله بواسطة هذا التطبيق (HTTP عام، Volcengine، MiniMax، و MiMo). تتجاوز TTS نظام Android مشغل التطبيق. قد يؤدي الكسب العالي إلى ضغط أو تشويه شديد.</string>
-    <string name="settings_tts_group_local">محلي (خدمة HTTP للكمبيوتر الشخصي/الشبكة المحلية)</string>
-    <string name="settings_tts_group_on_device">على الجهاز (محرك النظام، لا توجد رسوم API)</string>
-    <string name="settings_tts_group_online">عبر الإنترنت (API المزود، قد تترتب عليه رسوم)</string>
     <string name="settings_tts_http_base_url">عنوان URL الأساسي لـ TTS HTTP</string>
     <string name="settings_tts_http_base_url_placeholder">http://192.168.0.2:2333 أو https://tts.example.com</string>
     <string name="settings_tts_http_hint">يرسل JSON إلى عنوان URL الأساسي + /api/tts لخدمة كمبيوتر محلي أو بوابة مخصصة.</string>
@@ -1771,7 +1736,6 @@
     <string name="settings_tts_model">نموذج TTS</string>
     <string name="settings_tts_pitch_format">النبرة: %1$.2fx</string>
     <string name="settings_tts_provider_generic_http">HTTP عام</string>
-    <string name="settings_tts_provider_label">مزود TTS</string>
     <string name="settings_tts_provider_mimo">MiMo</string>
     <string name="settings_tts_provider_minimax">MiniMax</string>
     <string name="settings_tts_provider_system">مدمج في النظام</string>
@@ -1868,12 +1832,7 @@
     <string name="toast_loop_on">الترجمة التلقائية قيد التشغيل (كل %1$sث)</string>
     <string name="toast_loop_on_smart">الترجمة التلقائية قيد التشغيل (انتظر حتى يبقى النص ثابتًا لمدة %1$d مللي ثانية)</string>
     <string name="toast_ocr_failed_format">فشل OCR [%1$s]: %2$s</string>
-    <string name="toast_ocr_unreliable_result">ثقة OCR منخفضة جدًا بحيث لا يمكن اكتشاف نص صالح. اضبط منطقة الالتقاط. إذا كانت الصورة الملتقطة فارغة، سوداء، أو ضبابية، تحقق مما إذا كانت حماية مشاركة الشاشة ممكّنة.</string>
     <string name="toast_shizuku_dry_run_failed">التقاط Shizuku لا يعمل — على الأرجح لم يتم الاقتران عبر ADB. افتح تطبيق Shizuku وابدأه باستخدام ADB / تصحيح الأخطاء اللاسلكي، أو انتقل إلى MediaProjection على الشاشة الرئيسية.</string>
-    <string name="toast_skill_switched_full_screen">انقر على الكرة لترجمة ملء الشاشة</string>
-    <string name="toast_skill_switched_input_translate">انقر على الكرة لترجمة حقل الإدخال الحالي</string>
-    <string name="toast_skill_switched_loop">تم تحديد وضع التكرار. انقر على الكرة العائمة للبدء.</string>
-    <string name="toast_skill_switched_word_select">انقر على الكرة لسحب التحديد</string>
     <string name="toast_tts_failed_format">فشل الكلام: %1$s</string>
     <string name="toast_tts_language_unavailable_format">فشل الكلام: محرك صوت النظام لا يدعم %1$s. غيّر لغة الكلام أو ثبّت بيانات الصوت الخاصة بها.</string>
     <string name="toast_word_select_ocr_failed_format">فشل OCR (%1$s): %2$s</string>
@@ -1952,7 +1911,6 @@
     <string name="update_dialog_btn_ok">موافق</string>
     <string name="update_dialog_btn_open_release">فتح صفحة الإصدار</string>
     <string name="update_dialog_btn_skip">تخطي هذا الإصدار</string>
-    <string name="update_dialog_failed_format">%1$s\n\nقد تكون Api.github.com غير قابلة للوصول من بعض الشبكات؛ انقر أدناه لفتح صفحة الإصدار يدويًا.</string>
     <string name="update_dialog_title_failed">فشل التحقق</string>
     <string name="update_dialog_title_new">تحديث متوفر</string>
     <string name="update_dialog_title_uptodate">محدّث</string>

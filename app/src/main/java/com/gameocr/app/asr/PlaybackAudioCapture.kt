@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
+import android.media.MediaRecorder
 import android.media.AudioRecord
 import android.media.projection.MediaProjection
 import android.os.Build
@@ -11,7 +12,7 @@ import androidx.annotation.RequiresApi
 import timber.log.Timber
 
 /**
- * Captures what other apps are playing (API 29+). Output is always 16 kHz mono float.
+ * Captures system playback (API 29+) or the microphone. Output is always 16 kHz mono float.
  *
  * The AudioRecord buffer is about one second and is never drained into an unbounded queue: when
  * recognition falls behind, the platform overwrites old audio and the reader jumps to live audio.
@@ -66,6 +67,15 @@ internal class PlaybackAudioCapture private constructor(
                 .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
                 .excludeUid(excludedUid)
                 .build()
+            return createRecorder { setAudioPlaybackCaptureConfig(config) }
+        }
+
+        @SuppressLint("MissingPermission")
+        fun createMicrophone(): PlaybackAudioCapture? =
+            createRecorder { setAudioSource(MediaRecorder.AudioSource.MIC) }
+
+        @SuppressLint("MissingPermission")
+        private fun createRecorder(configure: AudioRecord.Builder.() -> Unit): PlaybackAudioCapture? {
             for (rate in listOf(TARGET_RATE, 48_000)) {
                 val minBytes = AudioRecord.getMinBufferSize(
                     rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
@@ -81,7 +91,7 @@ internal class PlaybackAudioCapture private constructor(
                                 .build()
                         )
                         .setBufferSizeInBytes(maxOf(minBytes, rate * 2))
-                        .setAudioPlaybackCaptureConfig(config)
+                        .apply(configure)
                         .build()
                 }.onFailure { Timber.w(it, "[asr-capture] AudioRecord rate=%d failed", rate) }.getOrNull()
                 if (record?.state == AudioRecord.STATE_INITIALIZED) {

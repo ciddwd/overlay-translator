@@ -5,10 +5,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FloatingSettingsPagesTest {
-    @Test fun quickPanelDisablesOnlyTheArcMenuPage_tableDriven() {
-        for (quickPanel in listOf(false, true)) {
+    @Test fun onlyTheSelectedMenuStyleHasASettingsPage_tableDriven() {
+        val selectedPages = mapOf(false to FloatingSettingsPage.MENU, true to FloatingSettingsPage.QUICK_PANEL)
+        for ((quickPanel, selectedPage) in selectedPages) {
+            assertEquals(selectedPage, floatingMenuSettingsPage(quickPanel))
             for (page in FloatingSettingsPage.entries) {
-                assertEquals("$quickPanel / $page", !(quickPanel && page == FloatingSettingsPage.MENU),
+                val isStylePage = page == FloatingSettingsPage.MENU || page == FloatingSettingsPage.QUICK_PANEL
+                assertEquals("$quickPanel / $page", !isStylePage || page == selectedPage,
                     canOpenFloatingSettingsPage(page, quickPanel))
             }
         }
@@ -31,10 +34,15 @@ class FloatingSettingsPagesTest {
         }
     }
 
-    @Test fun searchCannotBypassTheDisabledArcMenuEntry_tableDriven() {
+    @Test fun searchOnlyShowsAndOpensTheSelectedMenuStyle_tableDriven() {
         for (enabled in listOf(false, true)) {
             assertEquals(if (enabled) null else FloatingSettingsPage.MENU,
                 floatingSettingsPageForTarget(R.string.settings_search_item_arc_menu_order, enabled))
+            assertEquals(if (enabled) FloatingSettingsPage.QUICK_PANEL else null,
+                floatingSettingsPageForTarget(R.string.settings_quick_panel_title, enabled))
+            assertEquals(!enabled, isMenuSettingsSearchTargetVisible(R.string.settings_search_item_arc_menu_order, enabled))
+            assertEquals(enabled, isMenuSettingsSearchTargetVisible(R.string.settings_quick_panel_title, enabled))
+            assertTrue(isMenuSettingsSearchTargetVisible(R.string.settings_quick_panel_enabled, enabled))
             assertEquals(FloatingSettingsPage.WAKE, floatingSettingsPageForTarget(R.string.gesture_mode, enabled))
             assertEquals(FloatingSettingsPage.BINDINGS,
                 floatingSettingsPageForTarget(R.string.gesture_binding_title, enabled))

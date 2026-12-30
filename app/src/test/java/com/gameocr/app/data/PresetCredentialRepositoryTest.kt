@@ -257,6 +257,41 @@ class PresetCredentialRepositoryTest {
         assertEquals(cloud.anthropicApiKey, repo.get().anthropicApiKey)
     }
 
+    @Test
+    fun deletingBuiltInPresetPersistsAndClearsOnlyItsSelection() = runBlocking {
+        val fixture = Fixture()
+        val repo = fixture.repo()
+        val builtInId = TranslationPresetCatalog.BUILTIN_MANGA_JA_ZH
+        val ownSettings = Settings(sourceLang = "en", targetLang = "zh-CN")
+        val custom = preset("my-preset", ownSettings)
+        repo.saveTranslationPreset(custom, ownSettings)
+        assertNotNull(TranslationPresetCatalog.find(repo.get(), builtInId))
+
+        val applied = requireNotNull(repo.applyTranslationPreset(builtInId))
+        repeat(2) { repo.update { TranslationPresetCatalog.delete(it, builtInId) } }
+
+        val reopened = fixture.repo()
+        val restored = reopened.get()
+        assertTrue(restored.builtInMangaPresetDeleted)
+        assertEquals("", restored.activeTranslationPresetId)
+        assertEquals(applied.translatorEngine, restored.translatorEngine)
+        assertEquals(applied.sourceLang, restored.sourceLang)
+        assertEquals(applied.targetLang, restored.targetLang)
+        assertEquals(listOf(custom.id), TranslationPresetCatalog.all(restored).map { it.id })
+        assertNull(reopened.applyTranslationPreset(builtInId))
+
+        reopened.update { it.copy(activeTranslationPresetId = builtInId) }
+        assertEquals("", reopened.get().activeTranslationPresetId)
+        val imported = SettingsFieldPolicy.applyPortable(restored, Settings())
+        assertTrue(imported.builtInMangaPresetDeleted)
+        assertFalse(SettingsFieldPolicy.encodePortable(restored).containsKey("builtInMangaPresetDeleted"))
+
+        assertNotNull(reopened.applyTranslationPreset(custom.id))
+        reopened.update { TranslationPresetCatalog.delete(it, builtInId) }
+        assertEquals(custom.id, reopened.get().activeTranslationPresetId)
+    }
+
+
     private fun preset(id: String, source: Settings) = TranslationPresetCatalog.fromSettings(id, id, id, source)
 
     private inner class Fixture {

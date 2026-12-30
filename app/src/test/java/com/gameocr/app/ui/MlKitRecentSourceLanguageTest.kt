@@ -25,7 +25,7 @@ class MlKitRecentSourceLanguageTest {
             .substringBefore("private val autoOcrSettingsSaver")
         assertTrue(remember.contains("viewModelScope.launch"))
         assertTrue(remember.contains("recentLanguageMutex.withLock"))
-        assertTrue(remember.contains("repo.update { current ->"))
+        assertTrue(remember.contains("repo.tryUpdate { current ->"))
         assertTrue(remember.contains("current.mlKitRecentSourceLanguages, languageTag"))
     }
 

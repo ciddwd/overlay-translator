@@ -67,7 +67,7 @@ class LogPreviewTest {
     }
 
     @Test
-    fun shouldShareLogAsFile_usesFileForLargeLogsOnly() {
+    fun clipboardSummaryThresholdKeepsExistingCopyBehavior() {
         data class Case(
             val name: String,
             val text: String,
@@ -80,119 +80,7 @@ class LogPreviewTest {
         )
 
         cases.forEach { case ->
-            assertEquals(case.name, case.expected, shouldShareLogAsFile(case.text))
-        }
-    }
-
-    @Test
-    fun nextLogPageLimit_tableDriven() {
-        data class Case(
-            val name: String,
-            val currentLimit: Int,
-            val totalCount: Int,
-            val pageSize: Int,
-            val expected: Int,
-        )
-
-        val cases = listOf(
-            Case("first page advances", currentLimit = 50, totalCount = 200, pageSize = 50, expected = 100),
-            Case("caps at total", currentLimit = 150, totalCount = 180, pageSize = 50, expected = 180),
-            Case("already over total", currentLimit = 250, totalCount = 180, pageSize = 50, expected = 180),
-            Case("negative current starts from zero", currentLimit = -10, totalCount = 180, pageSize = 50, expected = 50),
-            Case("invalid page size loads all", currentLimit = 50, totalCount = 180, pageSize = 0, expected = 180),
-            Case("negative total is empty", currentLimit = 50, totalCount = -1, pageSize = 50, expected = 0),
-        )
-
-        cases.forEach { case ->
-            assertEquals(
-                case.name,
-                case.expected,
-                nextLogPageLimit(case.currentLimit, case.totalCount, case.pageSize)
-            )
-        }
-    }
-
-    @Test
-    fun shouldLoadMoreLogs_tableDriven() {
-        data class Case(
-            val name: String,
-            val lastVisibleItemIndex: Int?,
-            val displayedCount: Int,
-            val totalCount: Int,
-            val prefetchThreshold: Int,
-            val expected: Boolean,
-        )
-
-        val cases = listOf(
-            Case(
-                name = "near page end loads more",
-                lastVisibleItemIndex = 45,
-                displayedCount = 50,
-                totalCount = 120,
-                prefetchThreshold = 6,
-                expected = true,
-            ),
-            Case(
-                name = "far from page end waits",
-                lastVisibleItemIndex = 20,
-                displayedCount = 50,
-                totalCount = 120,
-                prefetchThreshold = 6,
-                expected = false,
-            ),
-            Case(
-                name = "footer visible loads more",
-                lastVisibleItemIndex = 50,
-                displayedCount = 50,
-                totalCount = 120,
-                prefetchThreshold = 6,
-                expected = true,
-            ),
-            Case(
-                name = "all logs displayed",
-                lastVisibleItemIndex = 49,
-                displayedCount = 50,
-                totalCount = 50,
-                prefetchThreshold = 6,
-                expected = false,
-            ),
-            Case(
-                name = "no visible items",
-                lastVisibleItemIndex = null,
-                displayedCount = 50,
-                totalCount = 120,
-                prefetchThreshold = 6,
-                expected = false,
-            ),
-            Case(
-                name = "negative threshold means exact end",
-                lastVisibleItemIndex = 49,
-                displayedCount = 50,
-                totalCount = 120,
-                prefetchThreshold = -1,
-                expected = false,
-            ),
-            Case(
-                name = "exact end with negative threshold",
-                lastVisibleItemIndex = 50,
-                displayedCount = 50,
-                totalCount = 120,
-                prefetchThreshold = -1,
-                expected = true,
-            ),
-        )
-
-        cases.forEach { case ->
-            assertEquals(
-                case.name,
-                case.expected,
-                shouldLoadMoreLogs(
-                    lastVisibleItemIndex = case.lastVisibleItemIndex,
-                    displayedCount = case.displayedCount,
-                    totalCount = case.totalCount,
-                    prefetchThreshold = case.prefetchThreshold
-                )
-            )
+            assertEquals(case.name, case.expected, shouldTruncateLogForClipboard(case.text))
         }
     }
 

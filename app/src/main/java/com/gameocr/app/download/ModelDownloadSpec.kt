@@ -9,6 +9,7 @@ enum class ModelDownloadType {
     MANGA_OCR,
     ORIENTATION,
     ASR,
+    BABERU_OCR,
 }
 
 data class ModelDownloadSpec(
@@ -21,6 +22,7 @@ data class ModelDownloadSpec(
         fun llm(kind: LlmModelKind) = ModelDownloadSpec(ModelDownloadType.LLM, kind.name)
         fun paddle(version: PaddleModelVersion) = ModelDownloadSpec(ModelDownloadType.PADDLE, version.name)
         fun mangaOcr() = ModelDownloadSpec(ModelDownloadType.MANGA_OCR)
+        fun baberuOcr() = ModelDownloadSpec(ModelDownloadType.BABERU_OCR)
         fun orientation() = ModelDownloadSpec(ModelDownloadType.ORIENTATION)
         fun asr(model: com.gameocr.app.asr.AsrModelId) = ModelDownloadSpec(ModelDownloadType.ASR, model.name)
 

@@ -82,10 +82,11 @@ class PresetQuickSwitchOverlay(private val context: Context) {
         val list = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
         }
-        TranslationPresetCatalog.all(settings.translationPresets).forEach { preset ->
+        TranslationPresetCatalog.all(settings).forEach { preset ->
             list.addView(
                 buildPresetRow(
                     preset = preset,
+                    currentAsr = com.gameocr.app.data.AsrPresetSettings.fromSettings(settings),
                     selected = preset.id == settings.activeTranslationPresetId,
                     fgColor = fgColor,
                     mutedColor = mutedColor,
@@ -190,6 +191,7 @@ class PresetQuickSwitchOverlay(private val context: Context) {
     }
 
     private fun buildPresetRow(
+        currentAsr: com.gameocr.app.data.AsrPresetSettings,
         preset: TranslationPreset,
         selected: Boolean,
         fgColor: Int,
@@ -233,10 +235,11 @@ class PresetQuickSwitchOverlay(private val context: Context) {
                 Languages.nameOf(context, preset.sourceLang),
                 Languages.nameOf(context, preset.targetLang),
                 context.getString(ttsPresetSummaryLabelRes(preset.ttsEnabled, preset.ttsProvider)),
+                com.gameocr.app.asr.asrPresetSummaryLabel(context, preset.asr ?: currentAsr),
             )
             setTextColor(mutedColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            maxLines = 4
+            maxLines = 5
             ellipsize = TextUtils.TruncateAt.END
         }
         textCol.addView(title)
@@ -268,7 +271,7 @@ class PresetQuickSwitchOverlay(private val context: Context) {
         TranslatorEngine.LOCAL_SAKURA -> context.getString(R.string.settings_engine_local_sakura)
         TranslatorEngine.LOCAL_HY_MT2 -> context.getString(R.string.settings_engine_local_hymt2)
         TranslatorEngine.LOCAL_INDEX_TRANSLATE -> context.getString(R.string.settings_engine_local_index_translate)
-        TranslatorEngine.LOCAL_QWEN3 -> context.getString(R.string.settings_engine_local_qwen3)
+        TranslatorEngine.LOCAL_GGUF -> context.getString(R.string.settings_engine_local_qwen3)
     }
 
     private fun presetLlmName(preset: TranslationPreset): String = when (preset.translatorEngine) {

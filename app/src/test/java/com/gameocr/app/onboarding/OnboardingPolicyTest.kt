@@ -40,69 +40,76 @@ class OnboardingPolicyTest {
         )
         val dailyStart = commonStart + OnboardingStep.DISPLAY_MODE
         val mangaStart = commonStart + OnboardingStep.MANGA_DIRECTION
+        val finalSteps = listOf(
+            OnboardingStep.TTS,
+            OnboardingStep.SPEECH_RECOGNITION,
+            OnboardingStep.SPEECH_CONFIG,
+            OnboardingStep.MENU_STYLE,
+            OnboardingStep.SUMMARY,
+        )
         val cases = listOf(
             Case(
                 "ja", "zh-CN", OnboardingUsage.DAILY, OnboardingTranslationMethod.OFFLINE, true,
                 dailyStart + OnboardingStep.TRANSLATION_METHOD +
-                    OnboardingStep.OFFLINE_LANGUAGE_DOWNLOAD + OnboardingStep.TTS + OnboardingStep.SUMMARY,
+                    OnboardingStep.OFFLINE_LANGUAGE_DOWNLOAD + finalSteps,
             ),
             Case(
                 "ja", "zh-CN", OnboardingUsage.DAILY, OnboardingTranslationMethod.CLOUD_LLM, true,
                 dailyStart + OnboardingStep.TRANSLATION_METHOD +
-                    OnboardingStep.CLOUD_CONFIG + OnboardingStep.TTS + OnboardingStep.SUMMARY,
+                    OnboardingStep.CLOUD_CONFIG + finalSteps,
             ),
             Case(
                 "ja", "zh-CN", OnboardingUsage.MANGA, OnboardingTranslationMethod.OFFLINE, true,
                 mangaStart + OnboardingStep.TRANSLATION_METHOD +
                     OnboardingStep.MANGA_OFFLINE_DOWNLOAD +
-                    OnboardingStep.TTS + OnboardingStep.SUMMARY,
+                    finalSteps,
             ),
             Case(
                 "ko", "zh-CN", OnboardingUsage.MANGA, OnboardingTranslationMethod.OFFLINE, true,
                 mangaStart + OnboardingStep.TRANSLATION_METHOD +
                     OnboardingStep.RECOMMENDED_MODELS_DOWNLOAD +
-                    OnboardingStep.TTS + OnboardingStep.SUMMARY,
+                    finalSteps,
             ),
             Case(
                 "fr", "zh-CN", OnboardingUsage.MANGA, OnboardingTranslationMethod.OFFLINE, true,
                 mangaStart + OnboardingStep.TRANSLATION_METHOD +
                     OnboardingStep.RECOMMENDED_MODELS_DOWNLOAD +
-                    OnboardingStep.TTS + OnboardingStep.SUMMARY,
+                    finalSteps,
             ),
             Case(
                 "ja", "zh-CN", OnboardingUsage.MANGA, OnboardingTranslationMethod.CLOUD_LLM, true,
                 mangaStart + OnboardingStep.TRANSLATION_METHOD +
                     OnboardingStep.MANGA_OFFLINE_DOWNLOAD +
                     OnboardingStep.CLOUD_CONFIG +
-                    OnboardingStep.TTS + OnboardingStep.SUMMARY,
+                    finalSteps,
             ),
             Case(
                 "ja", "zh-CN", OnboardingUsage.MANGA, OnboardingTranslationMethod.OFFLINE, false,
                 mangaStart + OnboardingStep.TRANSLATION_METHOD +
                     OnboardingStep.MANGA_OFFLINE_DOWNLOAD +
                     OnboardingStep.OFFLINE_LANGUAGE_DOWNLOAD +
-                    OnboardingStep.TTS + OnboardingStep.SUMMARY,
+                    finalSteps,
             ),
             Case(
                 "ko", "zh-CN", OnboardingUsage.MANGA, OnboardingTranslationMethod.OFFLINE, false,
                 mangaStart + OnboardingStep.TRANSLATION_METHOD +
                     OnboardingStep.RECOMMENDED_MODELS_DOWNLOAD +
                     OnboardingStep.OFFLINE_LANGUAGE_DOWNLOAD +
-                    OnboardingStep.TTS + OnboardingStep.SUMMARY,
+                    finalSteps,
             ),
             Case(
                 "fr", "zh-CN", OnboardingUsage.MANGA, OnboardingTranslationMethod.OFFLINE, false,
                 mangaStart + OnboardingStep.TRANSLATION_METHOD +
                     OnboardingStep.RECOMMENDED_MODELS_DOWNLOAD +
                     OnboardingStep.OFFLINE_LANGUAGE_DOWNLOAD +
-                    OnboardingStep.TTS + OnboardingStep.SUMMARY,
+                    finalSteps,
             ),
             Case(
                 "ja", "zh-CN", OnboardingUsage.MANGA, OnboardingTranslationMethod.CLOUD_LLM, false,
                 mangaStart + OnboardingStep.TRANSLATION_METHOD +
                     OnboardingStep.MANGA_OFFLINE_DOWNLOAD +
                     OnboardingStep.CLOUD_CONFIG +
-                    OnboardingStep.TTS + OnboardingStep.SUMMARY,
+                    finalSteps,
             ),
         )
 
@@ -125,13 +132,13 @@ class OnboardingPolicyTest {
     }
 
     @Test
-    fun recommendedModelsStep_combinesOcrAndHyMt2AcrossSupportedCases() {
+    fun recommendedModelsStep_combinesOcrAndHyMt3AcrossSupportedCases() {
         data class Case(
             val sourceLang: String,
             val usage: OnboardingUsage,
             val method: OnboardingTranslationMethod,
             val expectsPaddle: Boolean,
-            val expectsHyMt2: Boolean,
+            val expectsHyMt3: Boolean,
             val expectsStep: Boolean,
         )
         val cases = listOf(
@@ -155,7 +162,7 @@ class OnboardingPolicyTest {
             val steps = OnboardingPolicy.stepsFor(draft)
             val caseName = "${case.sourceLang}/${case.usage}/${case.method}"
             assertEquals(caseName, case.expectsPaddle, OnboardingPolicy.shouldRecommendPaddleOcr(draft))
-            assertEquals(caseName, case.expectsHyMt2, OnboardingPolicy.usesHyMt2MangaTranslation(draft))
+            assertEquals(caseName, case.expectsHyMt3, OnboardingPolicy.usesHyMt3MangaTranslation(draft))
             assertEquals(
                 caseName,
                 case.expectsStep,
@@ -614,6 +621,16 @@ class OnboardingPolicyTest {
                 "",
                 CloudApiProtocol.OPENAI,
             ),
+            Case(
+                CloudProvider.SILICONFLOW_CN,
+                "https://api.siliconflow.cn/v1/",
+                CloudApiProtocol.OPENAI,
+            ),
+            Case(
+                CloudProvider.SILICONFLOW,
+                "https://api.siliconflow.com/v1/",
+                CloudApiProtocol.OPENAI,
+            ),
         )
 
         assertEquals(CloudProvider.entries.size, cases.size)
@@ -810,8 +827,8 @@ class OnboardingPolicyTest {
                 TranslatorEngine.GOOGLE_ML_KIT, false),
             Case("Japanese manga Sakura", "ja", "zh-CN", OnboardingUsage.MANGA, true,
                 TranslatorEngine.LOCAL_SAKURA, true),
-            Case("multilingual manga Hy-MT2", "yue", "zh-CN", OnboardingUsage.MANGA, true,
-                TranslatorEngine.LOCAL_HY_MT2, true),
+            Case("multilingual manga Hy-MT3", "yue", "zh-CN", OnboardingUsage.MANGA, true,
+                TranslatorEngine.LOCAL_GGUF, true),
             Case("Japanese manga ML Kit fallback", "ja", "zh-CN", OnboardingUsage.MANGA, false,
                 TranslatorEngine.GOOGLE_ML_KIT, true),
             Case("unsupported manga fallback pair", "yue", "zh-CN", OnboardingUsage.MANGA, false,
@@ -859,11 +876,15 @@ class OnboardingPolicyTest {
             ),
             Case(
                 "ko", "zh-CN", OnboardingUsage.MANGA, true,
-                TranslatorEngine.LOCAL_HY_MT2, OcrEngineKind.PADDLE_ONNX,
+                TranslatorEngine.LOCAL_GGUF, OcrEngineKind.PADDLE_ONNX,
+            ),
+            Case(
+                "en", "zh-CN", OnboardingUsage.MANGA, true,
+                TranslatorEngine.LOCAL_GGUF, OcrEngineKind.PADDLE_ONNX,
             ),
             Case(
                 "fr", "zh-CN", OnboardingUsage.MANGA, true,
-                TranslatorEngine.LOCAL_HY_MT2, OcrEngineKind.PADDLE_ONNX,
+                TranslatorEngine.LOCAL_GGUF, OcrEngineKind.PADDLE_ONNX,
             ),
             Case(
                 "ja", "zh-CN", OnboardingUsage.MANGA, false,
@@ -892,6 +913,12 @@ class OnboardingPolicyTest {
             )
             val caseName = "${case.sourceLang}/local=${case.localLlmSupported}"
             assertEquals(caseName, case.expectedTranslator, actual.translatorEngine)
+            val expectedModelId = if (case.expectedTranslator == TranslatorEngine.LOCAL_GGUF) {
+                "builtin:HY_MT3_1_8B_Q4_K_M"
+            } else {
+                null
+            }
+            assertEquals(caseName, expectedModelId, actual.localModelId)
             assertEquals(caseName, case.expectedOcr, actual.ocrEngine)
         }
     }
@@ -910,6 +937,7 @@ class OnboardingPolicyTest {
             Case(OnboardingTtsChoice.VOLCENGINE, true, TtsProvider.VOLCENGINE),
             Case(OnboardingTtsChoice.MINIMAX, true, TtsProvider.MINIMAX),
             Case(OnboardingTtsChoice.MIMO, true, TtsProvider.MIMO),
+            Case(OnboardingTtsChoice.DEEPSEEK, true, TtsProvider.DEEPSEEK),
         )
 
         OnboardingTranslationMethod.entries.forEach { method ->
@@ -981,21 +1009,21 @@ class OnboardingPolicyTest {
         data class Case(
             val paddleVersion: PaddleModelVersion?,
             val paddleReady: Boolean,
-            val includeHyMt2: Boolean,
-            val hyMt2Installed: Boolean,
-            val hyMt2Supported: Boolean,
+            val includeHyMt3: Boolean,
+            val hyMt3Installed: Boolean,
+            val hyMt3Supported: Boolean,
             val expected: List<ModelDownloadSpec>,
             val expectedRequiredReady: Boolean,
             val expectedAllReady: Boolean,
         )
         val paddle = ModelDownloadSpec.paddle(PaddleModelVersion.V6_SMALL)
-        val hyMt2 = ModelDownloadSpec.llm(LlmModelKind.HY_MT2_1_8B_Q4_K_M)
+        val hyMt3 = ModelDownloadSpec.llm(LlmModelKind.HY_MT3_1_8B_Q4_K_M)
         val cases = listOf(
-            Case(PaddleModelVersion.V6_SMALL, false, true, false, true, listOf(paddle, hyMt2), false, false),
-            Case(PaddleModelVersion.V6_SMALL, true, true, false, true, listOf(hyMt2), false, false),
+            Case(PaddleModelVersion.V6_SMALL, false, true, false, true, listOf(paddle, hyMt3), false, false),
+            Case(PaddleModelVersion.V6_SMALL, true, true, false, true, listOf(hyMt3), false, false),
             Case(PaddleModelVersion.V6_SMALL, false, true, true, true, listOf(paddle), true, false),
             Case(PaddleModelVersion.V6_SMALL, true, true, true, true, emptyList(), true, true),
-            Case(null, true, true, false, true, listOf(hyMt2), false, false),
+            Case(null, true, true, false, true, listOf(hyMt3), false, false),
             Case(PaddleModelVersion.V6_SMALL, true, true, false, false, emptyList(), false, false),
             Case(PaddleModelVersion.V6_SMALL, true, true, true, false, emptyList(), false, false),
             Case(PaddleModelVersion.V6_SMALL, false, false, true, true, listOf(paddle), true, false),
@@ -1008,12 +1036,12 @@ class OnboardingPolicyTest {
                 paddle = case.paddleVersion?.let {
                     ModelReadiness(ModelDownloadSpec.paddle(it), case.paddleReady, true)
                 },
-                hyMt2 = hyMt2.takeIf { case.includeHyMt2 }?.let {
-                    ModelReadiness(it, case.hyMt2Installed, case.hyMt2Supported)
+                hyMt3 = hyMt3.takeIf { case.includeHyMt3 }?.let {
+                    ModelReadiness(it, case.hyMt3Installed, case.hyMt3Supported)
                 },
             )
             val caseName = "paddle=${case.paddleVersion}/${case.paddleReady}," +
-                "hyMt2=${case.includeHyMt2}/${case.hyMt2Installed}/${case.hyMt2Supported}"
+                "hyMt3=${case.includeHyMt3}/${case.hyMt3Installed}/${case.hyMt3Supported}"
             assertEquals(
                 caseName,
                 case.expected,

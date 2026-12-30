@@ -3,6 +3,7 @@ package com.gameocr.app.glossary
 import com.gameocr.app.appcontext.ForegroundAppResolver
 import com.gameocr.app.data.Settings
 import com.gameocr.app.ocr.TextBlock
+import com.gameocr.app.ocr.TextRegionGranularity
 import java.text.Normalizer
 import java.util.Locale
 import javax.inject.Inject
@@ -15,6 +16,15 @@ internal data class SourcePreservationPlan(
     val retainedIndexes: List<Int>,
     val preservedIndexes: Set<Int>,
 )
+
+internal fun sourcePreservationPlan(blocks: List<TextBlock>, preserved: Set<Int>): SourcePreservationPlan {
+    val retainedIndexes = blocks.indices.filterNot(preserved::contains)
+    return SourcePreservationPlan(
+        retainedBlocks = retainedIndexes.map(blocks::get),
+        retainedIndexes = retainedIndexes,
+        preservedIndexes = preserved,
+    )
+}
 
 internal object SourcePreservationMatcher {
     private val safeEdgePunctuation = setOf(
@@ -45,6 +55,14 @@ internal object SourcePreservationMatcher {
                 normalize(source, term.caseSensitive) ==
                     normalize(term.sourceTerm, term.caseSensitive)
             }
+        }
+    }
+
+    /** OCR-independent region labels are resolved before source-preservation matching. */
+    fun freeTextIndexes(blocks: List<TextBlock>, enabled: Boolean): Set<Int> {
+        if (!enabled) return emptySet()
+        return blocks.indices.filterTo(linkedSetOf()) {
+            blocks[it].regionGranularity == TextRegionGranularity.FREE_TEXT
         }
     }
 
@@ -95,28 +113,23 @@ class SourcePreservationService @Inject constructor(
         lookup: suspend () -> Lookup?,
     ): SourcePreservationPlan {
         if (blocks.isEmpty()) return SourcePreservationPlan(emptyList(), emptyList(), emptySet())
-        if (!settings.sourcePreservationEnabled) {
-            return SourcePreservationPlan(blocks, blocks.indices.toList(), emptySet())
-        }
-        return try {
-            val resolved = lookup() ?: return SourcePreservationPlan(blocks, blocks.indices.toList(), emptySet())
-            val preserved = SourcePreservationMatcher.preservedIndexes(
-                sources = blocks.map(TextBlock::text),
-                sourceLang = settings.sourceLang,
-                packageName = resolved.packageName,
-                terms = resolved.terms,
-                preservationEnabled = settings.sourcePreservationEnabled,
-            )
-            val retainedIndexes = blocks.indices.filterNot(preserved::contains)
-            SourcePreservationPlan(
-                retainedBlocks = retainedIndexes.map(blocks::get),
-                retainedIndexes = retainedIndexes,
-                preservedIndexes = preserved,
-            )
+        val freeText = SourcePreservationMatcher.freeTextIndexes(blocks, settings.skipFreeTextTranslation)
+        if (!settings.sourcePreservationEnabled) return sourcePreservationPlan(blocks, freeText)
+        val matched = try {
+            lookup()?.let { resolved ->
+                SourcePreservationMatcher.preservedIndexes(
+                    sources = blocks.map(TextBlock::text),
+                    sourceLang = settings.sourceLang,
+                    packageName = resolved.packageName,
+                    terms = resolved.terms,
+                    preservationEnabled = settings.sourcePreservationEnabled,
+                )
+            }.orEmpty()
         } catch (error: Throwable) {
             if (error is CancellationException) throw error
             Timber.w(error, "Source preservation lookup failed; translating all OCR blocks")
-            SourcePreservationPlan(blocks, blocks.indices.toList(), emptySet())
+            emptySet()
         }
+        return sourcePreservationPlan(blocks, freeText + matched)
     }
 }

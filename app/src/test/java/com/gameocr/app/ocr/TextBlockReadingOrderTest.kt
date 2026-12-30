@@ -5,6 +5,20 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class TextBlockReadingOrderTest {
+    @Test
+    fun joinedBubbleReadsRightToLeftWithinAHorizontalPage() {
+        val blocks = listOf(
+            block("before", 20, 0, 140, 40),
+            block("left", 30, 100, 85, 245).copy(compoundBubbleId = 0),
+            block("middle", 110, 110, 165, 255).copy(compoundBubbleId = 0),
+            block("right", 190, 90, 245, 250).copy(compoundBubbleId = 0),
+            block("after", 20, 300, 140, 340),
+        )
+        val result = sortTextBlocksForReading(blocks, TextOrientation.HORIZONTAL_LTR)
+
+        assertEquals(listOf("before", "right", "middle", "left", "after"), result.map { it.text })
+    }
+
 
     @Test
     fun sort_horizontal_blocks_groups_same_line_before_sorting_left_to_right() {

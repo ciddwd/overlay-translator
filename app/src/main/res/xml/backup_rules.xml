@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
     <include domain="sharedpref" path="." />
+    <!-- Token usage history (Logs > Billing). Single-file DB: journal mode TRUNCATE. -->
+    <include domain="database" path="token-usage.db" />
 </full-backup-content>

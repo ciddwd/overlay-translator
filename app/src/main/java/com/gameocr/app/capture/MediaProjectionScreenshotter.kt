@@ -9,6 +9,7 @@ import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.os.Handler
 import android.os.HandlerThread
+import com.gameocr.app.BuildConfig
 import com.gameocr.app.util.VerticalDiagnosticLog
 import com.gameocr.app.util.physicalDisplaySize
 import java.util.concurrent.atomic.AtomicBoolean
@@ -26,6 +27,9 @@ class MediaProjectionScreenshotter(
     @Volatile private var width: Int
     @Volatile private var height: Int
     private val density: Int
+    @Volatile private var capturedContentSize = "unknown"
+    internal var lastFrameGeometry: String? = null
+        private set
 
     private var imageReader: ImageReader? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -38,6 +42,7 @@ class MediaProjectionScreenshotter(
         }
 
         override fun onCapturedContentResize(width: Int, height: Int) {
+            capturedContentSize = "${width}x$height"
             VerticalDiagnosticLog.i(
                 "mediaProjection callback resize target=${width}x$height " +
                     "current=${this@MediaProjectionScreenshotter.width}x${this@MediaProjectionScreenshotter.height}"
@@ -128,10 +133,12 @@ class MediaProjectionScreenshotter(
         )
     }
 
-    override suspend fun capture(): Bitmap? {
+    override suspend fun capture(): Bitmap? = captureAfter(null)
+
+    internal suspend fun captureAfter(committedAtNanos: Long?): Bitmap? {
         if (!isReady) return null
         val reader = imageReader ?: return null
-        val image: Image = awaitNextImage(reader) ?: return null
+        val image: Image = awaitNextImage(reader, committedAtNanos) ?: return null
         return try {
             imageToBitmap(image)
         } finally {
@@ -139,10 +146,16 @@ class MediaProjectionScreenshotter(
         }
     }
 
-    private suspend fun awaitNextImage(reader: ImageReader): Image? {
+    private suspend fun awaitNextImage(reader: ImageReader, committedAtNanos: Long?): Image? {
         val image = awaitLatestFrame(
             source = object : LatestFrameSource<Image> {
-                override fun acquireLatest(): Image? = acquireLatestImageOrNull(reader)
+                override fun acquireLatest(): Image? {
+                    val frame = acquireLatestImageOrNull(reader) ?: return null
+                    // Virtual display buffer timestamps and System.nanoTime() use CLOCK_MONOTONIC.
+                    if (committedAtNanos == null || frame.timestamp >= committedAtNanos) return frame
+                    frame.close()
+                    return null
+                }
 
                 override fun setOnFrameAvailableListener(listener: (() -> Unit)?) {
                     val callback = listener
@@ -191,6 +204,13 @@ class MediaProjectionScreenshotter(
                 "bufferBytes=$bufferBytes raw=${bmpWidth}x$frameHeight " +
                 "output=${output.width}x${output.height}"
         )
+        if (BuildConfig.COORDINATE_DIAGNOSTICS) {
+            lastFrameGeometry = "image=${frameWidth}x$frameHeight imageCrop=${image.cropRect.toShortString()} " +
+                "reader=${width}x$height capturedContent=$capturedContentSize " +
+                "virtualDisplayId=${virtualDisplay?.display?.displayId} densityDpi=$density " +
+                "pixelStride=$pixelStride rowStride=$rowStride rowPadding=$rowPadding " +
+                "bufferBitmap=${bmpWidth}x$frameHeight"
+        }
         return output
     }
 

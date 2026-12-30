@@ -145,9 +145,21 @@ class GameOcrAccessibilityService : AccessibilityService() {
             }
         }
 
-        fun captureFocusedInput(): FocusedInputCaptureResult =
-            connectedInstance?.captureFocusedInputInternal()
-                ?: FocusedInputCaptureResult.Error(FocusedInputReadError.SERVICE_UNAVAILABLE)
+        suspend fun captureFocusedInput(packageName: String?): FocusedInputCaptureResult {
+            val service = connectedInstance
+                ?: return FocusedInputCaptureResult.Error(FocusedInputReadError.SERVICE_UNAVAILABLE)
+            val policy = com.gameocr.app.translate.InputTranslationAppPolicy
+            if (Build.VERSION.SDK_INT >= 33) {
+                val active = service.rootInActiveWindow?.packageName?.toString()
+                val useConnection = policy.useInputConnection(packageName, Build.VERSION.SDK_INT, active)
+                Timber.tag("WeChatInput").i(
+                    "route foregroundKnown=%b foregroundWeChat=%b windowKnown=%b windowWeChat=%b connectionRoute=%b",
+                    packageName != null, packageName == policy.WECHAT, active != null, active == policy.WECHAT, useConnection,
+                )
+                if (useConnection) return WeChatEditor.capture(service)
+            }
+            return service.captureFocusedInputInternal()
+        }
 
         fun replaceFocusedInput(
             original: FocusedInputDescriptor,
@@ -166,9 +178,14 @@ class GameOcrAccessibilityService : AccessibilityService() {
 
     private fun captureFocusedInputInternal(): FocusedInputCaptureResult = withFocusedNode(
         onMissing = {
+            Timber.tag("WeChatInput").w("node route: active root or focused node missing")
             FocusedInputCaptureResult.Error(FocusedInputReadError.NO_FOCUSED_INPUT)
         },
     ) { node ->
+        if (node.packageName?.toString() == com.gameocr.app.translate.InputTranslationAppPolicy.WECHAT) {
+            Timber.tag("WeChatInput").w("node route: unexpected WeChat node, stopped")
+            return@withFocusedNode FocusedInputCaptureResult.Error(FocusedInputReadError.NO_FOCUSED_INPUT)
+        }
         val descriptor = node.toDescriptor()
         when (FocusedInputPolicy.eligibility(descriptor)) {
             FocusedInputEligibility.ELIGIBLE -> FocusedInputCaptureResult.Ready(descriptor)
@@ -278,7 +295,7 @@ enum class FocusedInputReadError {
 }
 
 sealed interface FocusedInputCaptureResult {
-    data class Ready(val descriptor: FocusedInputDescriptor) : FocusedInputCaptureResult
+    data class Ready(val descriptor: FocusedInputDescriptor, val editor: InputEditor? = null) : FocusedInputCaptureResult
     data class Error(val reason: FocusedInputReadError) : FocusedInputCaptureResult
 }
 

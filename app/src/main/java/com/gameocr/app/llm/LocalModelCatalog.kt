@@ -60,6 +60,7 @@ data class LocalModelConfig(
     val includeContext: Boolean = true,
     /** Translation-tuned models only: the user chose to edit sampling and add prompt requirements. */
     val unlocked: Boolean = false,
+    val gpuBackend: String = LocalModelGpuBackend.AUTO,
 ) {
     fun normalized(): LocalModelConfig {
         val context = contextTokens.coerceIn(512, 4096)
@@ -88,6 +89,8 @@ data class LocalModelConfig(
             cacheTypeV = if (flash == "off") "f16" else normalizedCacheType(cacheTypeV),
             flashAttention = flash,
             gpuLayers = gpuLayers.coerceIn(-1, 999),
+            gpuBackend = gpuBackend.trim().lowercase().takeIf { it in LocalModelGpuBackend.ALL }
+                ?: LocalModelGpuBackend.AUTO,
             idleUnloadMinutes = idleUnloadMinutes.coerceIn(0, 60),
         )
     }
@@ -103,7 +106,7 @@ data class LocalModelConfig(
             value.batchTokens.toString(), value.microBatchTokens.toString(), value.loadMode,
             value.cacheTypeK, value.cacheTypeV, value.flashAttention,
             value.gpuLayers.toString(), value.idleUnloadMinutes.toString(), value.includeContext.toString(),
-            value.unlocked.toString(),
+            value.unlocked.toString(), value.gpuBackend,
         ))
     }
 
@@ -127,7 +130,7 @@ data class LocalModelConfig(
         return hash(listOf(
             value.contextTokens.toString(), value.batchTokens.toString(), value.microBatchTokens.toString(),
             value.loadMode, value.cacheTypeK, value.cacheTypeV,
-            value.flashAttention, value.gpuLayers.toString(),
+            value.flashAttention, value.gpuLayers.toString(), value.gpuBackend,
         ))
     }
 
@@ -229,6 +232,8 @@ internal object LocalModelCatalogPolicy {
         38 -> "MXFP4_MOE"
         39 -> "NVFP4"
         40 -> "Q1_0"
+        41 -> "Q2_0"
+        42 -> "F8_E4M3"
         else -> raw
     }
 }
@@ -355,6 +360,21 @@ class LocalModelCatalog @Inject constructor(
         mutex.withLock {
             require(isKnownId(loadRegistry(), id)) { "Unknown local model ID" }
             LocalModelConfig()
+        }
+    }
+
+    internal suspend fun applyMeasuredThreads(
+        id: String, expected: LocalModelConfig, threads: LocalLlmThreadConfig,
+    ) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val state = initializedRegistry()
+            val current = state.configs.getValue(id).normalized()
+            // Do not overwrite a manual edit made while the benchmark was running.
+            check(current == expected)
+            val updated = current.copy(
+                generationThreads = threads.generationThreads, promptThreads = threads.promptThreads,
+            )
+            saveRegistry(state.copy(configs = state.configs + (id to updated)))
         }
     }
 

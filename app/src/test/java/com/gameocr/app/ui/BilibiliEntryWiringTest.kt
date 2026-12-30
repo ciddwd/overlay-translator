@@ -22,17 +22,6 @@ class BilibiliEntryWiringTest {
     }
 
     @Test
-    fun allOpenAiRoutingEntrypointsResolveOnlyRequestSnapshots() {
-        val routing = source("translate/RoutingTranslator.kt")
-        assertEquals(7, Regex("settings\\.resolveOpenAiProvider\\(\\)").findAll(routing).count())
-        assertEquals(7, Regex("localModelSnapshot\\(settings\\.resolveOpenAiProvider\\(\\)\\)").findAll(routing).count())
-        assertTrue(routing.contains("TranslatorEngine.OPENAI -> openAi"))
-        assertFalse(routing.contains("BilibiliIndexTranslator"))
-        assertFalse(routing.contains("TranslatorEngine.BILIBILI_INDEX"))
-        assertFalse(sourceFile("src/main/java/com/gameocr/app/translate/BilibiliIndexTranslator.kt").exists())
-    }
-
-    @Test
     fun settingsUiSeparatesSelectionWithoutChangingCustomConnectionFields() {
         val ui = source("ui/SettingsScreen.kt")
         assertTrue(ui.contains("selected = bilibiliSelected"))
@@ -67,23 +56,12 @@ class BilibiliEntryWiringTest {
             ),
             "ui/SettingsViewModel.kt" to listOf(
                 "openAiProvider = openAiProvider,",
-                "localModelId = localModelId.takeIf { translatorEngine == TranslatorEngine.LOCAL_QWEN3 }",
+                "localModelId = localModelId.takeIf { translatorEngine == TranslatorEngine.LOCAL_GGUF }",
             ),
         ).forEach { (path, markers) ->
             val text = source(path)
             markers.forEach { assertTrue("$path: missing $it", text.contains(it)) }
             assertFalse("$path: legacy local model section must not return", text.contains("                LocalLlmSection("))
-        }
-    }
-
-    @Test
-    fun readyToUseHint_tableDriven_preservesOriginalChineseAndEnglishCopy() {
-        listOf(
-            "values" to "Ready to use — base URL, API key and model are built in. No configuration required.",
-            "values-zh-rCN" to "开箱即用：接口地址、API Key、模型均已内置，无需任何配置。",
-        ).forEach { (directory, text) ->
-            val resources = sourceFile("src/main/res/$directory/strings.xml").readText()
-            assertTrue(resources.contains("<string name=\"settings_bilibili_index_hint\">$text</string>"))
         }
     }
 

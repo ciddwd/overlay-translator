@@ -2,6 +2,9 @@ package com.gameocr.app.data
 
 import kotlinx.serialization.Serializable
 
+@Serializable
+enum class AsrAudioSource { SYSTEM_AUDIO, MICROPHONE }
+
 /** Speech recognition engines: three on-device sherpa-onnx families and one cloud provider. */
 @Serializable
 enum class AsrEngineKind(val isCloud: Boolean = false) {
@@ -19,7 +22,7 @@ enum class AsrWhisperVariant {
 }
 
 @Serializable
-enum class AsrCloudProvider { ALIYUN, TENCENT, VOLCENGINE, OPENAI_COMPATIBLE }
+enum class AsrCloudProvider { ALIYUN, TENCENT, VOLCENGINE, OPENAI_COMPATIBLE, DEEPSEEK }
 
 /** Explicit wire protocol; model-list membership never implies realtime support. */
 @Serializable
@@ -225,6 +228,8 @@ object AsrLanguagePolicy {
                 else -> listOf(AsrLanguage.AUTO)
             }
             AsrCloudProvider.VOLCENGINE -> listOf(AsrLanguage.AUTO)
+            // DeepSeek ASR has no language parameter; the service detects it from the audio.
+            AsrCloudProvider.DEEPSEEK -> listOf(AsrLanguage.AUTO)
             AsrCloudProvider.OPENAI_COMPATIBLE -> {
                 val model = connections.openAiModel.lowercase()
                 when {

@@ -30,6 +30,7 @@ object AsrHintPolicy {
             AsrCloudProvider.OPENAI_COMPATIBLE -> openAi(s.asrCloudConnections, s.asrHints.openAiMode)
             AsrCloudProvider.TENCENT -> AsrHintCapabilities(hotwords = !s.asrCloudConnections.tencentModel.translatesSpeech)
             AsrCloudProvider.VOLCENGINE -> AsrHintCapabilities(prompt = true, hotwords = true)
+            AsrCloudProvider.DEEPSEEK -> AsrHintCapabilities()
             AsrCloudProvider.ALIYUN -> when (s.asrCloudModel) {
                 AsrCloudModel.PARAFORMER, AsrCloudModel.FUN_ASR -> AsrHintCapabilities(vocabulary = true)
                 AsrCloudModel.QWEN_AUDIO_STREAMING -> AsrHintCapabilities(hotwords = true, vocabulary = true)

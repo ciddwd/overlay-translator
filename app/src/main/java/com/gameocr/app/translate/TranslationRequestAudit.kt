@@ -19,7 +19,7 @@ internal object TranslationRequestAudit {
         stream: Boolean,
         request: Request,
     ) {
-        if (!BuildConfig.DEBUG) return
+        if (!BuildConfig.DEV_BUILD) return
         val payload = runCatching {
             redactVisualPayload(requestPayload(request))
         }.getOrElse { error ->
@@ -63,7 +63,7 @@ internal object TranslationRequestAudit {
         engine: String,
         body: String,
     ) {
-        if (!BuildConfig.DEBUG) return
+        if (!BuildConfig.DEV_BUILD) return
         val parts = chunkUtf8(body)
         Timber.tag(RESPONSE_TAG).i(
             "inbound request=%s engine=%s kind=translation_batch bodyChars=%d bodyUtf8Bytes=%d parts=%d",
@@ -91,7 +91,7 @@ internal object TranslationRequestAudit {
         eventIndex: Int,
         payload: String,
     ) {
-        if (!BuildConfig.DEBUG) return
+        if (!BuildConfig.DEV_BUILD) return
         val parts = chunkUtf8(payload)
         Timber.tag(RESPONSE_TAG).w(
             "inbound request=%s engine=%s kind=translation_batch malformedEvent=%d " +

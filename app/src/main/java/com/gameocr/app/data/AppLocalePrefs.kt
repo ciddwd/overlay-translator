@@ -22,14 +22,15 @@ internal val APP_LANGUAGE_OPTIONS: List<AppLanguageOption> = listOf(
     AppLanguageOption("es", R.string.settings_app_lang_es),
 )
 
-internal fun normalizeAppLanguageTag(rawTag: String): String {
+/** Resolve Android locale variants to the corresponding language option in the app. */
+internal fun normalizeAppLanguageTag(rawTag: String, supportedTags: List<String> = APP_LANGUAGE_OPTIONS.map { it.tag }): String {
     val tag = rawTag.trim().replace('_', '-')
     if (tag.isEmpty()) return ""
-    APP_LANGUAGE_OPTIONS.firstOrNull { it.tag.equals(tag, ignoreCase = true) }?.let { return it.tag }
+    supportedTags.firstOrNull { it.equals(tag, ignoreCase = true) }?.let { return it }
 
     val locale = Locale.forLanguageTag(tag)
     if (locale.language == "zh") {
-        return when (locale.script) {
+        val chineseTag = when (locale.script) {
             "Hant" -> "zh-Hant"
             "Hans" -> "zh-CN"
             else -> when (locale.country) {
@@ -37,10 +38,11 @@ internal fun normalizeAppLanguageTag(rawTag: String): String {
                 else -> "zh-CN"
             }
         }
+        supportedTags.firstOrNull { it.equals(chineseTag, ignoreCase = true) }?.let { return it }
     }
-    return APP_LANGUAGE_OPTIONS.firstOrNull {
-        it.tag.isNotEmpty() && it.tag.substringBefore('-').equals(locale.language, ignoreCase = true)
-    }?.tag.orEmpty()
+    return supportedTags.firstOrNull {
+        it.isNotEmpty() && it.substringBefore('-').equals(locale.language, ignoreCase = true)
+    }.orEmpty()
 }
 
 /**

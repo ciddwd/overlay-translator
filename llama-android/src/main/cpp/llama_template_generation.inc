@@ -231,7 +231,10 @@ Java_com_gameocr_app_llm_LlamaTemplateGeneration_releaseRequestNative(JNIEnv *, 
 
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_com_gameocr_app_llm_LlamaTemplateGeneration_generateNative(
-        JNIEnv * env, jobject, jlong id, jobjectArray prompts, jint max_tokens, jint context_tokens) {
+        JNIEnv * env, jobject, jlong id, jobjectArray prompts, jint max_tokens, jint context_tokens,
+        jdoubleArray metrics, jobject callback) {
+    gameocr_sequence_completion completion(env, callback);
+    if (callback && !completion.method) return nullptr;
     std::shared_ptr<std::atomic<bool>> cancelled;
     {
         std::lock_guard<std::mutex> lock(template_requests_mutex);
@@ -245,6 +248,11 @@ Java_com_gameocr_app_llm_LlamaTemplateGeneration_generateNative(
     std::vector<template_sequence> sequences(count);
     std::vector<std::string> result;
     const int64_t started = ggml_time_us();
+    int64_t prefill_started = 0;
+    int64_t decode_started = 0;
+    int64_t decode_finished = 0;
+    int input_tokens = 0;
+    int output_tokens = 0;
     gameocr_multi_resources resources;
     // Destruction is reverse declaration order: synchronize/reset before freeing batches/samplers.
     template_request_cleanup cleanup;
@@ -314,6 +322,7 @@ Java_com_gameocr_app_llm_LlamaTemplateGeneration_generateNative(
         // Each prefill owns its complete sequence. Never copy a shared prefix or partially
         // remove recurrent state. Decode still batches one token from every active sequence.
         std::vector<llama_token> first_tokens(count, -1);
+        if (metrics) prefill_started = ggml_time_us();
         for (int i = 0; i < count && !cancelled->load(); ++i) {
             auto & s = sequences[i];
             if (!s.finish.empty()) continue;
@@ -328,7 +337,9 @@ Java_com_gameocr_app_llm_LlamaTemplateGeneration_generateNative(
             if (cancelled->load()) break;
             // Save the sampled token before the next prefill overwrites logits.
             first_tokens[i] = common_sampler_sample(s.sampler, g_context, resources.batch.size() - 1);
+            if (metrics) input_tokens += s.prompt.size();
         }
+        if (metrics) decode_started = ggml_time_us();
         // Sampling has no side effects until accept; restore the saved choice via the sampler
         // by processing this token directly, not by consulting overwritten model logits.
         resources.batch.clear();
@@ -349,18 +360,12 @@ Java_com_gameocr_app_llm_LlamaTemplateGeneration_generateNative(
             s.logits = resources.batch.size();
             resources.batch.add(token, s.position++, i, true);
         }
-        while (resources.batch.size() > 0 && !cancelled->load()) {
-            if (llama_process(g_context, LLAMA_PROCESS_TYPE_DECODE, resources.batch.get()) != 0) throw std::runtime_error("decode_error");
-            resources.batch.clear();
-            for (int i = 0; i < count; ++i)
-                if (sequences[i].finish.empty()) sample(i, sequences[i].logits);
-        }
-        for (auto & s : sequences) {
-            if (cancelled->load()) { s.finish = "cancelled"; continue; }
+        auto finalize = [&](int i) {
+            auto & s = sequences[i];
             // A truncated answer is parsed as partial output so reasoning is still separated;
             // it keeps finish=output_limit and Kotlin never caches it as a complete translation.
             const bool partial = s.finish == "output_limit";
-            if (s.finish != "complete" && !partial) continue;
+            if (s.finish != "complete" && !partial) return true;
             try {
                 common_chat_parser_params parser(s.params);
                 parser.generation_prompt = common_chat_input_tokenize(
@@ -374,18 +379,47 @@ Java_com_gameocr_app_llm_LlamaTemplateGeneration_generateNative(
                 s.content.clear();
                 if (!partial) s.finish = "parse_error";
             }
+            return s.finish != "complete" || cancelled->load() ||
+                    completion.send(i, s.content, s.tokens);
+        };
+        for (int i = 0; i < count && !cancelled->load(); ++i) {
+            if (!sequences[i].finish.empty() && !finalize(i)) return nullptr;
         }
+        while (resources.batch.size() > 0 && !cancelled->load()) {
+            if (llama_process(g_context, LLAMA_PROCESS_TYPE_DECODE, resources.batch.get()) != 0) throw std::runtime_error("decode_error");
+            resources.batch.clear();
+            for (int i = 0; i < count; ++i) {
+                if (!sequences[i].finish.empty()) continue;
+                sample(i, sequences[i].logits);
+                if (!sequences[i].finish.empty() && !finalize(i)) return nullptr;
+            }
+        }
+        if (metrics) decode_finished = ggml_time_us();
     } catch (const std::exception & ex) {
         LOGe("Template generation failed: %s", ex.what());
         for (auto & s : sequences) { s.finish = cancelled->load() ? "cancelled" : "error"; s.content.clear(); }
     }
-    for (const auto & s : sequences) {
+    for (auto & s : sequences) {
+        if (cancelled->load()) s.finish = "cancelled";
         result.push_back(s.finish == "complete" || s.finish == "output_limit" ? s.content : "");
         result.push_back(s.finish);
         result.push_back(std::to_string(s.tokens));
+        if (metrics) output_tokens += s.tokens;
+    }
+    const double total_ms = (ggml_time_us() - started) / 1000.0;
+    if (metrics && input_tokens > 0 && decode_finished != 0 && !cancelled->load()) {
+        const jdouble values[] = {
+            (prefill_started - started) / 1000.0,
+            (decode_started - prefill_started) / 1000.0,
+            (decode_finished - decode_started) / 1000.0,
+            total_ms,
+            static_cast<jdouble>(input_tokens),
+            static_cast<jdouble>(output_tokens),
+        };
+        env->SetDoubleArrayRegion(metrics, 0, sizeof(values) / sizeof(values[0]), values);
     }
     LOGi("TEMPLATE sequences=%d recurrent=%d hybrid=%d totalMs=%.1f cancelled=%d", count,
         llama_model_is_recurrent(g_model), llama_model_is_hybrid(g_model),
-        (ggml_time_us() - started) / 1000.0, cancelled->load());
+        total_ms, cancelled->load());
     return template_strings(env, result);
 }

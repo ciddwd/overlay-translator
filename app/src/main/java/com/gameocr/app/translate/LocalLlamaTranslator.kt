@@ -11,6 +11,8 @@ import com.gameocr.app.llm.LlamaPromptMetrics
 import com.gameocr.app.llm.LlmModelKind
 import com.gameocr.app.util.InferenceTiming
 import com.gameocr.app.util.RuntimePerformanceDiagnostics
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import timber.log.Timber
@@ -214,7 +216,8 @@ abstract class LocalLlamaTranslator(
 
     override val prefersBatch: Boolean get() = BuildConfig.LOCAL_LLM_BATCH_SIZE > 1
 
-    override fun handlesTranslationFailureRetry(settings: Settings): Boolean = true
+    // Capture and gallery callers must not submit failed local outputs a second time.
+    final override fun handlesTranslationFailureRetry(settings: Settings): Boolean = true
 
     override suspend fun translateBatch(
         sources: List<String>,
@@ -312,7 +315,7 @@ abstract class LocalLlamaTranslator(
                 nativeSequenceCapacity = nativeSequenceCapacity,
             )
             val plans = LocalLlmNativeBatchPolicy.plan(
-                items = pending,
+                items = groupLocalPrompts(pending, selectedBatchSize) { it.source.length },
                 requestedBatchSize = requestedBatchSize,
                 configuredContextTokens = settings.localLlmContextSize,
                 engineContextTokens = engineContextTokens,
@@ -349,6 +352,7 @@ abstract class LocalLlamaTranslator(
             )
 
             val outputRecoveries = mutableListOf<BatchOutputRecovery>()
+            val truncatedItems = mutableListOf<Pair<BatchPending, String>>()
             var firstRequest = true
             plans.forEachIndexed { groupIndex, plan ->
                 val requestQueuedAt = if (firstRequest) queuedAt else SystemClock.elapsedRealtime()
@@ -357,7 +361,7 @@ abstract class LocalLlamaTranslator(
                 if (!plan.nativeBatch) {
                     val item = plan.items.single()
                     val itemStartedAt = SystemClock.elapsedRealtime()
-                    val translated = generateLocked(
+                    val translated = generateLockedResult(
                         engine = engine,
                         userPrompt = item.individualPrompt,
                         predictLength = settings.localLlmMaxNewTokens,
@@ -366,9 +370,13 @@ abstract class LocalLlamaTranslator(
                         modelReadyMs = requestModelReadyMs,
                         queuedAt = requestQueuedAt,
                     )
+                    if (translated.hitTokenLimit) {
+                        truncatedItems += item to translated.text.orEmpty()
+                        return@forEachIndexed
+                    }
                     acceptBatchResultOrQueueRecovery(
                         item = item,
-                        translated = translated,
+                        translated = translated.text,
                         results = results,
                         settings = settings,
                         elapsedMs = InferenceTiming.elapsedMs(
@@ -389,13 +397,34 @@ abstract class LocalLlamaTranslator(
                         settings = settings,
                     ).coerceAtLeast(0)
                 }
+                val delivery = SequenceDelivery(plan.items)
+                fun accept(offset: Int, raw: String?) {
+                    delivery.once(offset) { item ->
+                        val text = raw?.trim()
+                        val partial = limitedBatchText(text)
+                        if (partial != null) {
+                            truncatedItems += item to partial
+                            return@once
+                        }
+                        acceptBatchResultOrQueueRecovery(
+                            item = item,
+                            translated = text?.ifBlank { null },
+                            results = results,
+                            settings = settings,
+                            elapsedMs = InferenceTiming.elapsedMs(startedAt, SystemClock.elapsedRealtime()),
+                            publish = ::publish,
+                            recoveries = outputRecoveries,
+                        )
+                    }
+                }
                 val nativeResult = LlamaMultiSequence.generateWithMetrics(
                     prompts = plan.items.map { it.individualPrompt },
                     predictLengths = List(plan.items.size) { settings.localLlmMaxNewTokens },
                     maxOutputLines = lineCaps,
-                    markLimitAsInvalid = markNativeBatchLineLimitAsInvalid && lineCaps.any { it > 0 },
+                    markLimitAsInvalid = markNativeBatchLineLimitAsInvalid || lineCaps.all { it == 0 },
+                    onComplete = ::accept,
                 )
-                val outputs = nativeResult?.outputs?.map { output -> output.trim().ifBlank { null } }
+                val outputs = nativeResult?.outputs
                 val finishedAt = SystemClock.elapsedRealtime()
                 if (outputs != null && performanceDiagnostics.isPerformanceOverlayEnabled()) {
                     nativeResult?.metrics?.let { metrics ->
@@ -411,7 +440,7 @@ abstract class LocalLlamaTranslator(
                             firstTokenMs = null,
                             totalMs = InferenceTiming.elapsedMs(startedAt, finishedAt),
                             inputTokens = systemPromptTokens + plan.decodedPromptTokens,
-                            outputTokens = outputs.filterNotNull().sumOf { output ->
+                            outputTokens = outputs.sumOf { output ->
                                 LlamaPromptMetrics.countTextTokens(
                                     output.replace(LlamaMultiSequence.TOKEN_LIMIT_SENTINEL, "")
                                 ).coerceAtLeast(0)
@@ -436,53 +465,53 @@ abstract class LocalLlamaTranslator(
                     InferenceTiming.elapsedMs(startedAt, finishedAt),
                     outputs != null,
                 )
+                // A late native failure must not overwrite or retry completed siblings.
+                currentCoroutineContext().ensureActive()
                 if (outputs != null) {
-                    val groupElapsedMs = InferenceTiming.elapsedMs(startedAt, finishedAt)
-                    plan.items.zip(outputs).forEach { (item, translated) ->
-                        acceptBatchResultOrQueueRecovery(
-                            item = item,
-                            translated = translated,
-                            results = results,
-                            settings = settings,
-                            elapsedMs = groupElapsedMs,
-                            publish = ::publish,
-                            recoveries = outputRecoveries,
-                        )
-                    }
+                    outputs.forEachIndexed(::accept)
                 } else {
-                    Timber.tag(PERF_TAG).w(
-                        "native batch fallback kind=%s group=%d items=%d reason=native_failure",
-                        modelKind.name,
-                        groupIndex + 1,
-                        plan.items.size,
-                    )
-                    plan.items.forEach { item ->
-                        val itemStartedAt = SystemClock.elapsedRealtime()
-                        val translated = generateLocked(
-                            engine = engine,
-                            userPrompt = item.individualPrompt,
-                            predictLength = settings.localLlmMaxNewTokens,
-                            mode = "native-fallback",
-                            sourceForLog = item.source,
-                            modelReadyMs = 0L,
-                            queuedAt = SystemClock.elapsedRealtime(),
-                        )
-                        acceptBatchResultOrQueueRecovery(
-                            item = item,
-                            translated = translated,
-                            results = results,
-                            settings = settings,
-                            elapsedMs = InferenceTiming.elapsedMs(
-                                itemStartedAt,
-                                SystemClock.elapsedRealtime(),
-                            ),
-                            publish = ::publish,
-                            recoveries = outputRecoveries,
-                        )
+                    plan.items.indices.forEach { offset ->
+                        delivery.once(offset) { item ->
+                            applyBatchResult(item, null, results, settings,
+                                InferenceTiming.elapsedMs(startedAt, finishedAt), ::publish)
+                        }
                     }
                 }
             }
+            // No limit marker or incomplete answer may enter the normal cache path.
+            for ((item, partial) in truncatedItems) {
+                currentCoroutineContext().ensureActive()
+                val budget = if (settings.retryFailedTranslation) GgufOutputLimitPolicy.extendedBudget(
+                    settings.localLlmMaxNewTokens,
+                    minOf(settings.localLlmContextSize, engineContextTokens),
+                    systemPromptTokens + LlamaPromptMetrics.countUserPromptTokens(item.individualPrompt),
+                ) else null
+                val retry = budget?.let {
+                    generateLockedResult(
+                        engine = engine,
+                        userPrompt = item.individualPrompt,
+                        predictLength = it,
+                        mode = "output-limit-retry",
+                        sourceForLog = item.source,
+                        modelReadyMs = 0L,
+                        queuedAt = SystemClock.elapsedRealtime(),
+                    )
+                }
+                currentCoroutineContext().ensureActive()
+                val elapsed = InferenceTiming.elapsedMs(queuedAt, SystemClock.elapsedRealtime())
+                val candidate = retry?.text ?: partial
+                if (retry?.text != null && !retry.hitTokenLimit) {
+                    acceptBatchResultOrQueueRecovery(item, candidate, results, settings, elapsed, ::publish, outputRecoveries)
+                } else {
+                    val normalized = normalizeGeneratedOutputIfNeeded(item.source, candidate, item.individualPrompt, settings)
+                    val valid = outputValidation(item.source, normalized, item.individualPrompt, settings) ==
+                        GeneratedOutputValidation.Accepted
+                    applyBatchResult(item, if (valid) GgufOutputLimitPolicy.partialText(normalized) else null,
+                        results, settings, elapsed, ::publish, cacheable = false)
+                }
+            }
             outputRecoveries.forEach { recovery ->
+                currentCoroutineContext().ensureActive()
                 val recoveryStartedAt = SystemClock.elapsedRealtime()
                 val translated = recoverRejectedOutputLocked(
                     engine = engine,
@@ -491,6 +520,7 @@ abstract class LocalLlamaTranslator(
                     rejection = recovery.rejection,
                     settings = settings,
                 )
+                currentCoroutineContext().ensureActive()
                 applyBatchResult(
                     item = recovery.item,
                     translated = translated.text,
@@ -656,37 +686,6 @@ abstract class LocalLlamaTranslator(
         val predictLength: Int,
         val maxOutputLines: Int = 0,
     )
-
-    protected suspend fun generateUncached(
-        userPrompt: String,
-        sourceForLog: String,
-        settings: Settings,
-        mode: String,
-    ): String? = generateUncachedResult(userPrompt, sourceForLog, settings, mode).text
-
-    protected suspend fun generateUncachedResult(
-        userPrompt: String,
-        sourceForLog: String,
-        settings: Settings,
-        mode: String,
-        predictLength: Int = settings.localLlmMaxNewTokens,
-    ): GenerationResult {
-        val modelReadyStartedAt = SystemClock.elapsedRealtime()
-        return holder.withManagedEngineSession(modelKind, settings, systemPrompt, nativeContextSize(settings)) { engine ->
-            val sessionReadyAt = SystemClock.elapsedRealtime()
-            val modelReadyMs = InferenceTiming.elapsedMs(modelReadyStartedAt, sessionReadyAt)
-            val queuedAt = sessionReadyAt
-            generateLockedResult(
-                engine = engine,
-                userPrompt = managedRuntimePrompt(userPrompt, settings),
-                predictLength = predictLength,
-                mode = mode,
-                sourceForLog = sourceForLog,
-                modelReadyMs = modelReadyMs,
-                queuedAt = queuedAt,
-            ).also { holder.touch() }
-        }
-    }
 
     /**
      * Generates one or more independent requests in the same native decode loop. Strict limit

@@ -51,6 +51,10 @@ internal object LocalLlmSamplingPolicy {
             repeatPenalty = 1.05f,
             frequencyPenalty = 0.0f,
         )
+        LlmModelKind.HY_MT3_1_8B_Q4_K_M -> LocalLlmSamplingConfig(
+            temperature = 0.7f, topP = 0.6f, topK = 20, repeatPenalty = 1.05f,
+            frequencyPenalty = 0f, minP = 0f,
+        )
         LlmModelKind.GEMMA4_E2B_Q4_0, LlmModelKind.GEMMA4_E4B_Q4_0 -> LocalLlmSamplingConfig(
             temperature = 1f, topP = 0.95f, topK = 64, repeatPenalty = 1f,
             frequencyPenalty = 0f, minP = 0f,

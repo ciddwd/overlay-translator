@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.util.Base64
+import com.gameocr.app.data.appString
 import com.gameocr.app.R
 import com.gameocr.app.data.BaiduOcrEndpoint
 import com.gameocr.app.data.BaiduOcrLanguage
@@ -68,7 +69,7 @@ class BaiduOcrEngine @Inject constructor(
         settings: com.gameocr.app.data.Settings,
     ): List<TextBlock> {
         if (settings.baiduOcrApiKey.isBlank() || settings.baiduOcrSecretKey.isBlank()) {
-            throw IllegalStateException(appContext.getString(R.string.err_baidu_no_keys))
+            throw IllegalStateException(appContext.appString(R.string.err_baidu_no_keys))
         }
         val endpoint = settings.baiduOcrEndpoint
         val timedClient = client.withApiTimeout(settings.apiTimeoutSeconds)

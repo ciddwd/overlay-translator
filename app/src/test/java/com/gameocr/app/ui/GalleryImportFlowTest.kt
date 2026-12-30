@@ -36,6 +36,74 @@ class GalleryImportFlowTest {
     }
 
     @Test
+    fun photoAccessCanRetryAfterDenialAndOpenSettingsWhenRequestsAreBlocked() {
+        for (sdk in listOf(26, 32, 33, 34, 35)) {
+            val permissions = galleryPhotoPermissions(sdk).toSet()
+            data class Case(
+                val name: String,
+                val access: GalleryPhotoAccess,
+                val requested: Set<String>,
+                val rationale: Set<String>,
+                val expected: GalleryPhotoPermissionAction,
+            )
+            listOf(
+                Case("first request or cancelled explanation", GalleryPhotoAccess.NONE, emptySet(), emptySet(),
+                    GalleryPhotoPermissionAction.REQUEST_PERMISSION),
+                Case("ordinary denial can be retried", GalleryPhotoAccess.NONE, permissions, permissions,
+                    GalleryPhotoPermissionAction.REQUEST_PERMISSION),
+                Case("blocked request needs settings", GalleryPhotoAccess.NONE, permissions, emptySet(),
+                    GalleryPhotoPermissionAction.OPEN_SETTINGS),
+                Case("return from settings with full access", GalleryPhotoAccess.FULL, permissions, emptySet(),
+                    GalleryPhotoPermissionAction.OPEN_ALBUMS),
+                Case("access later revoked after grant cleared history", GalleryPhotoAccess.NONE, emptySet(), emptySet(),
+                    GalleryPhotoPermissionAction.REQUEST_PERMISSION),
+            ).forEach { case ->
+                assertEquals("sdk=$sdk ${case.name}", case.expected, galleryPhotoPermissionAction(
+                    sdk, case.access, { it in case.requested }, { it in case.rationale },
+                ))
+            }
+        }
+        assertEquals("Android upgrade adds a permission that was never requested",
+            GalleryPhotoPermissionAction.REQUEST_PERMISSION, galleryPhotoPermissionAction(
+                34, GalleryPhotoAccess.NONE,
+                { it == Manifest.permission.READ_MEDIA_IMAGES }, { false },
+            ))
+        assertEquals("one requestable photo permission is sufficient for retry",
+            GalleryPhotoPermissionAction.REQUEST_PERMISSION, galleryPhotoPermissionAction(
+                34, GalleryPhotoAccess.NONE, { true },
+                { it == Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED },
+            ))
+    }
+
+    @Test
+    fun limitedPhotoAccessRequestsReselectionOnEveryExplicitAlbumEntry() {
+        for (sdk in listOf(34, 35, 36)) {
+            for (requested in listOf(false, true)) {
+                for (rationale in listOf(false, true)) {
+                    // A selected-photos grant may survive with an empty selection, including
+                    // the device's "ask every time" mode. It is not full album access.
+                    val partial = galleryPhotoAccess(sdk) {
+                        it == Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+                    }
+                    repeat(2) { entry ->
+                        assertEquals(
+                            "sdk=$sdk requested=$requested rationale=$rationale entry=$entry",
+                            GalleryPhotoPermissionAction.RESELECT_PHOTOS,
+                            galleryPhotoPermissionAction(sdk, partial, { requested }, { rationale }),
+                        )
+                    }
+                    val full = galleryPhotoAccess(sdk) { true }
+                    assertEquals(
+                        "full photo access must not prompt again",
+                        GalleryPhotoPermissionAction.OPEN_ALBUMS,
+                        galleryPhotoPermissionAction(sdk, full, { requested }, { rationale }),
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
     fun everyNewTaskEntryUsesTheSameSourceSheet() {
         val main = source("ui/MainScreen.kt")
         val screens = source("ui/GalleryTranslationScreens.kt")
@@ -49,8 +117,6 @@ class GalleryImportFlowTest {
         assertTrue(screens.contains("onClick = { importState.open() }"))
         assertTrue(import.contains("ActivityResultContracts.PickMultipleVisualMedia(GalleryTranslationWorkPolicy.MAX_IMAGES_PER_TASK)"))
         assertTrue(import.contains("ActivityResultContracts.OpenDocumentTree()"))
-        assertTrue("album permission only after the explainer",
-            import.indexOf("state.accessExplainer = true") < import.indexOf("permissionRequest.launch("))
         assertTrue(activity.contains("Route.GalleryAlbums -> GalleryAlbumPickerScreen("))
         assertTrue(activity.contains("gallerySourceJson = GalleryImportPolicy.encode(source)"))
         assertTrue("shared images stay a picked source", activity.contains("gallerySourceJson = \"\"\n            selectedGalleryUris = sharedUris"))

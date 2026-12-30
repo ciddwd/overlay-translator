@@ -45,6 +45,7 @@ object MangaOcrAdvancedSettingsPolicy {
             name = preset.name,
             shortName = preset.shortName,
             settings = preset.applyTo(Settings()),
+            includeAsr = preset.asr != null,
         )
     }
 }

@@ -21,10 +21,13 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /** The ViewModel owns pending writes, just as it does for the floating-ball settings. */
-internal class QuickPanelSettingsSaver(private val scope: CoroutineScope, private val write: suspend (Boolean) -> Unit) {
+internal class QuickPanelSettingsSaver<T>(private val scope: CoroutineScope, private val write: suspend (T) -> Unit) {
     private val mutex = Mutex()
-    fun save(enabled: Boolean): Deferred<Boolean> = scope.async(start = CoroutineStart.UNDISPATCHED) {
-        mutex.withLock { write(enabled); enabled }
+    fun save(value: T): Deferred<T> = scope.async(start = CoroutineStart.UNDISPATCHED) {
+        mutex.withLock {
+            write(value)
+            value
+        }
     }
 }
 

@@ -1,5 +1,12 @@
 package com.gameocr.app.onboarding
 
+import com.gameocr.app.asr.AsrModelId
+import com.gameocr.app.data.AsrAudioSource
+import com.gameocr.app.data.AsrCloudProvider
+import com.gameocr.app.data.AsrEngineKind
+import com.gameocr.app.data.AsrLanguage
+import com.gameocr.app.data.AsrLanguagePolicy
+import com.gameocr.app.data.AsrWhisperVariant
 import com.gameocr.app.data.Languages
 import com.gameocr.app.data.MergeStrength
 import com.gameocr.app.data.OcrEngineKind
@@ -13,6 +20,8 @@ import com.gameocr.app.data.TranslationOutputLayout
 import com.gameocr.app.data.TranslationContextMode
 import com.gameocr.app.data.TranslatorEngine
 import com.gameocr.app.data.TtsProvider
+import com.gameocr.app.llm.LlmModelKind
+import com.gameocr.app.llm.LocalModelCatalog
 import com.gameocr.app.ocr.OcrLanguageCapability
 import com.gameocr.app.translate.MlKitLanguagePolicy
 import java.net.URI
@@ -31,6 +40,9 @@ enum class OnboardingStep {
     MANGA_OFFLINE_DOWNLOAD,
     CLOUD_CONFIG,
     TTS,
+    SPEECH_RECOGNITION,
+    SPEECH_CONFIG,
+    MENU_STYLE,
     SUMMARY,
 }
 
@@ -63,6 +75,18 @@ enum class OnboardingTtsChoice(val provider: TtsProvider?) {
     VOLCENGINE(TtsProvider.VOLCENGINE),
     MINIMAX(TtsProvider.MINIMAX),
     MIMO(TtsProvider.MIMO),
+    DEEPSEEK(TtsProvider.DEEPSEEK),
+}
+
+enum class OnboardingSpeechChoice {
+    SKIP,
+    ON_DEVICE,
+    ONLINE,
+}
+
+enum class OnboardingMenuStyle {
+    ARC_MENU,
+    QUICK_PANEL,
 }
 
 enum class CloudApiProtocol {
@@ -142,6 +166,14 @@ enum class CloudProvider(
         baseUrl = "https://api.scnet.cn/api/llm/v1/",
         sortName = "SCNet",
     ),
+    SILICONFLOW_CN(
+        displayName = "SiliconFlow CN",
+        baseUrl = "https://api.siliconflow.cn/v1/",
+    ),
+    SILICONFLOW(
+        displayName = "SiliconFlow",
+        baseUrl = "https://api.siliconflow.com/v1/",
+    ),
     CUSTOM(
         displayName = "Custom",
         baseUrl = "",
@@ -177,9 +209,64 @@ data class OnboardingDraft(
     val cloudApiKey: String = "",
     val cloudModel: String = "",
     val ttsChoice: OnboardingTtsChoice = OnboardingTtsChoice.DISABLED,
-)
+    val speechChoice: OnboardingSpeechChoice = OnboardingSpeechChoice.ON_DEVICE,
+    val speechAudioSource: AsrAudioSource = AsrAudioSource.SYSTEM_AUDIO,
+    val speechCloud: Settings? = null,
+    /** First-run setup leaves the choice empty until the user selects a style. */
+    val menuStyle: OnboardingMenuStyle? = null,
+) {
+    val effectiveMenuStyle: OnboardingMenuStyle
+        get() = menuStyle ?: OnboardingMenuStyle.ARC_MENU
+}
 
 object OnboardingPolicy {
+    internal val mangaTranslationModel = LlmModelKind.HY_MT3_1_8B_Q4_K_M
+
+    fun recommendedSpeechEngine(sourceLang: String): AsrEngineKind {
+        val language = speechLanguageCode(sourceLang)
+        return if (AsrLanguagePolicy.senseVoice.any { it != AsrLanguage.AUTO && it.code == language }) {
+            AsrEngineKind.SENSE_VOICE
+        } else {
+            AsrEngineKind.WHISPER
+        }
+    }
+
+    internal fun recommendedSpeechModel(sourceLang: String): AsrModelId =
+        requireNotNull(AsrModelId.forSettings(recommendedSpeechEngine(sourceLang), AsrWhisperVariant.TINY))
+
+    private fun speechLanguageCode(sourceLang: String): String = Locale
+        .forLanguageTag(sourceLang.replace('_', '-')).language
+
+    internal fun speechSettings(settings: Settings, draft: OnboardingDraft): Settings {
+        val engine = when (draft.speechChoice) {
+            OnboardingSpeechChoice.SKIP -> return settings
+            OnboardingSpeechChoice.ON_DEVICE -> recommendedSpeechEngine(draft.sourceLang)
+            OnboardingSpeechChoice.ONLINE -> AsrEngineKind.PARAFORMER_CLOUD
+        }
+        val cloud = draft.speechCloud ?: settings
+        val provider = cloud.asrCloudProvider
+        val connections = cloud.asrCloudConnections
+        val supported = AsrLanguagePolicy.options(engine, cloud.asrCloudModel, provider, connections)
+        val sourceLanguage = speechLanguageCode(draft.sourceLang)
+        val language = supported.firstOrNull { it.code == sourceLanguage }
+            ?: AsrLanguage.AUTO
+        val next = settings.copy(
+            asrEngine = engine,
+            asrAudioSource = draft.speechAudioSource,
+            asrLanguage = language,
+            asrWhisperVariant = if (engine == AsrEngineKind.WHISPER) AsrWhisperVariant.TINY else settings.asrWhisperVariant,
+        )
+        return if (!engine.isCloud || draft.speechCloud == null) next else next.copy(
+            asrCloudProvider = provider,
+            asrCloudModel = cloud.asrCloudModel,
+            asrCloudConnections = connections,
+            asrDashScopeApiKey = cloud.asrDashScopeApiKey,
+            tencentSecretId = cloud.tencentSecretId,
+            tencentSecretKey = cloud.tencentSecretKey,
+            deepSeekToolsApiKey = cloud.deepSeekToolsApiKey,
+        )
+    }
+
     fun stepsFor(
         draft: OnboardingDraft,
         localLlmSupported: Boolean = true,
@@ -208,12 +295,15 @@ object OnboardingPolicy {
                 offlineTranslatorEngine(draft, localLlmSupported)
             ) {
                 TranslatorEngine.LOCAL_SAKURA,
-                TranslatorEngine.LOCAL_HY_MT2 -> Unit // Included with the model page above.
+                TranslatorEngine.LOCAL_GGUF -> Unit // Included with the model page above.
                 else -> add(OnboardingStep.OFFLINE_LANGUAGE_DOWNLOAD)
             }
             OnboardingTranslationMethod.CLOUD_LLM -> add(OnboardingStep.CLOUD_CONFIG)
         }
         add(OnboardingStep.TTS)
+        add(OnboardingStep.SPEECH_RECOGNITION)
+        if (draft.speechChoice != OnboardingSpeechChoice.SKIP) add(OnboardingStep.SPEECH_CONFIG)
+        add(OnboardingStep.MENU_STYLE)
         add(OnboardingStep.SUMMARY)
     }
 
@@ -256,10 +346,15 @@ object OnboardingPolicy {
         draft.usage == OnboardingUsage.MANGA &&
             isSakuraPairSupported(draft.sourceLang, draft.targetLang)
 
-    fun usesHyMt2MangaTranslation(draft: OnboardingDraft): Boolean =
+    fun usesHyMt3MangaTranslation(draft: OnboardingDraft): Boolean =
         draft.usage == OnboardingUsage.MANGA &&
             draft.translationMethod == OnboardingTranslationMethod.OFFLINE &&
             !usesSakuraMangaTranslation(draft)
+
+    fun offersPerformanceTest(draft: OnboardingDraft, localLlmSupported: Boolean): Boolean =
+        draft.translationMethod == OnboardingTranslationMethod.OFFLINE &&
+            offlineTranslatorEngine(draft, localLlmSupported) in
+            setOf(TranslatorEngine.LOCAL_SAKURA, TranslatorEngine.LOCAL_GGUF)
 
     fun offlineTranslatorEngine(
         draft: OnboardingDraft,
@@ -268,7 +363,7 @@ object OnboardingPolicy {
         draft.usage != OnboardingUsage.MANGA || !localLlmSupported ->
             TranslatorEngine.GOOGLE_ML_KIT
         usesSakuraMangaTranslation(draft) -> TranslatorEngine.LOCAL_SAKURA
-        else -> TranslatorEngine.LOCAL_HY_MT2
+        else -> TranslatorEngine.LOCAL_GGUF
     }
 
     fun canUseOfflineTranslation(
@@ -342,7 +437,7 @@ object OnboardingPolicy {
         localLlmSupported: Boolean = true,
     ): Boolean =
         shouldRecommendPaddleOcr(draft) ||
-            (localLlmSupported && usesHyMt2MangaTranslation(draft))
+            (localLlmSupported && usesHyMt3MangaTranslation(draft))
 
     fun recommendedPaddleModelVersion(draft: OnboardingDraft): PaddleModelVersion? =
         when {
@@ -471,7 +566,7 @@ object OnboardingPolicy {
                     TranslatorEngine.LOCAL_SAKURA,
                     TranslatorEngine.LOCAL_HY_MT2,
                 TranslatorEngine.LOCAL_INDEX_TRANSLATE,
-                TranslatorEngine.LOCAL_QWEN3,
+                TranslatorEngine.LOCAL_GGUF,
                 )
             ) {
                 OnboardingTranslationMethod.OFFLINE
@@ -488,6 +583,18 @@ object OnboardingPolicy {
                 OnboardingTtsChoice.entries.firstOrNull {
                     it.provider == settings.ttsProvider
                 } ?: OnboardingTtsChoice.SYSTEM
+            },
+            speechChoice = if (settings.asrEngine.isCloud) {
+                OnboardingSpeechChoice.ONLINE
+            } else {
+                OnboardingSpeechChoice.ON_DEVICE
+            },
+            speechAudioSource = settings.asrAudioSource,
+            speechCloud = settings,
+            menuStyle = if (settings.quickPanelEnabled) {
+                OnboardingMenuStyle.QUICK_PANEL
+            } else {
+                OnboardingMenuStyle.ARC_MENU
             },
         )
     }
@@ -514,7 +621,16 @@ object OnboardingPolicy {
                 settings.overlayPlacement,
             )
         }
-        var next = settings.copy(
+        val translatorEngine = when (draft.translationMethod) {
+            OnboardingTranslationMethod.OFFLINE -> offlineTranslatorEngine(draft, localLlmSupported)
+            OnboardingTranslationMethod.CLOUD_LLM ->
+                if (draft.cloudProvider.protocol == CloudApiProtocol.ANTHROPIC) {
+                    TranslatorEngine.ANTHROPIC
+                } else {
+                    TranslatorEngine.OPENAI
+                }
+        }
+        var next = speechSettings(settings, draft).copy(
             openAiProvider = com.gameocr.app.data.OpenAiProvider.CUSTOM,
             sourceLang = draft.sourceLang,
             targetLang = draft.targetLang,
@@ -525,21 +641,19 @@ object OnboardingPolicy {
                 OnboardingTranslationMethod.CLOUD_LLM -> TranslationContextMode.PAGE_CONTEXT
                 OnboardingTranslationMethod.OFFLINE -> TranslationContextMode.FAST_PER_SEGMENT
             },
-            translatorEngine = when (draft.translationMethod) {
-                OnboardingTranslationMethod.OFFLINE ->
-                    offlineTranslatorEngine(draft, localLlmSupported)
-                OnboardingTranslationMethod.CLOUD_LLM ->
-                    if (draft.cloudProvider.protocol == CloudApiProtocol.ANTHROPIC) {
-                        TranslatorEngine.ANTHROPIC
-                    } else {
-                        TranslatorEngine.OPENAI
-                    }
+            translatorEngine = translatorEngine,
+            localModelId = if (translatorEngine == TranslatorEngine.LOCAL_GGUF) {
+                LocalModelCatalog.builtInId(mangaTranslationModel)
+            } else {
+                settings.localModelId
             },
             ocrEngine = recommendedOcrEngine(draft),
             paddleModelVersion = recommendedPaddleModelVersion(draft)
                 ?: settings.paddleModelVersion,
             ttsEnabled = draft.ttsChoice != OnboardingTtsChoice.DISABLED,
             ttsProvider = draft.ttsChoice.provider ?: settings.ttsProvider,
+            quickPanelEnabled = draft.menuStyle?.let { it == OnboardingMenuStyle.QUICK_PANEL }
+                ?: settings.quickPanelEnabled,
         )
         if (draft.translationMethod == OnboardingTranslationMethod.CLOUD_LLM) {
             next = if (draft.cloudProvider.protocol == CloudApiProtocol.ANTHROPIC) {

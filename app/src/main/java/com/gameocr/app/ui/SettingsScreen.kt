@@ -127,6 +127,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
@@ -212,6 +213,7 @@ import com.gameocr.app.data.RemoteImageDetail
 import com.gameocr.app.data.RemoteReasoningEffort
 import com.gameocr.app.data.RemoteThinkingParameterFormat
 import com.gameocr.app.data.Settings
+import com.gameocr.app.data.translationPrompt
 import com.gameocr.app.data.officialDetectionThresholds
 import com.gameocr.app.data.normalizedFloatingButtonAlpha
 import com.gameocr.app.data.SettingsBundlePreview
@@ -385,6 +387,36 @@ internal fun openExternalBrowser(context: Context, url: String) {
     }
 }
 
+// Capture one state holder in the settings lambdas to stay within the DEX register limit.
+@Stable
+private class MimoTtsSettingsDraft {
+    var model by mutableStateOf(MimoTtsModel.PRESET)
+    var baseUrl by mutableStateOf(DEFAULT_MIMO_TTS_BASE_URL)
+    var apiKey by mutableStateOf("")
+    var voice by mutableStateOf("mimo_default")
+    var instruction by mutableStateOf("")
+    var voiceDesignPrompt by mutableStateOf("")
+    var voiceCloneInstruction by mutableStateOf("")
+    var voiceSampleUri by mutableStateOf(MIMO_BUILTIN_VOICE_REFERENCE_1)
+    var presetStyleGenerating by mutableStateOf(false)
+    var presetStyleMessage by mutableStateOf<String?>(null)
+    var cloneStyleGenerating by mutableStateOf(false)
+    var cloneStyleMessage by mutableStateOf<String?>(null)
+    var voiceDesignGenerating by mutableStateOf(false)
+    var voiceDesignMessage by mutableStateOf<String?>(null)
+}
+
+// Keep these initializers out of SettingsScreen's large Compose method. In the
+// debug DEX its boxed zero for dockInset reused the ViewModel argument register.
+private class FloatingButtonDraft {
+    val size = mutableStateOf(56f)
+    val alpha = mutableStateOf(Settings().floatingButtonAlpha)
+    val snapEdge = mutableStateOf(true)
+    val compatibility = mutableStateOf(false)
+    val autoDock = mutableStateOf(false)
+    val dockInset = mutableStateOf(0f)
+}
+
 @OptIn(
     ExperimentalMaterial3Api::class,
     ExperimentalLayoutApi::class,
@@ -395,6 +427,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     onBack: () -> Unit,
     onOpenGlossary: () -> Unit,
+    onOpenTextProcessing: () -> Unit,
     onOpenDictionaryLibrary: () -> Unit,
     listState: LazyListState,
     /** Section to scroll to once on entry, e.g. from the home presets card. */
@@ -608,7 +641,6 @@ fun SettingsScreen(
     var ocrScreenshotSavingEnabled by remember { mutableStateOf(false) }
     var disableTranslationCache by remember { mutableStateOf(false) }
     var hideOcrNoTextHint by remember { mutableStateOf(false) }
-    var batchCumulativeCompletionTimeEnabled by remember { mutableStateOf(false) }
     var shareEntireScreen by remember { mutableStateOf(false) }
     var ocrRedBoxModeEnabled by remember { mutableStateOf(false) }
     var ocrRedBoxShowSourceText by remember { mutableStateOf(true) }
@@ -651,28 +683,14 @@ fun SettingsScreen(
     var ttsMiniMaxEmotion by remember { mutableStateOf("") }
     var ttsMiniMaxSpeed by remember { mutableStateOf(1.0f) }
     var ttsMiniMaxPitch by remember { mutableStateOf(0) }
-    var ttsMimoModel by remember { mutableStateOf(MimoTtsModel.PRESET) }
-    var ttsMimoBaseUrl by remember { mutableStateOf(DEFAULT_MIMO_TTS_BASE_URL) }
-    var ttsMimoApiKey by remember { mutableStateOf("") }
-    var ttsMimoVoice by remember { mutableStateOf("mimo_default") }
-    var ttsMimoInstruction by remember { mutableStateOf("") }
-    var ttsMimoVoiceDesignPrompt by remember { mutableStateOf("") }
-    var ttsMimoVoiceCloneInstruction by remember { mutableStateOf("") }
-    var ttsMimoVoiceSampleUri by remember { mutableStateOf(MIMO_BUILTIN_VOICE_REFERENCE_1) }
-    var ttsMimoPresetStyleGenerating by remember { mutableStateOf(false) }
-    var ttsMimoPresetStyleMessage by remember { mutableStateOf<String?>(null) }
-    var ttsMimoCloneStyleGenerating by remember { mutableStateOf(false) }
-    var ttsMimoCloneStyleMessage by remember { mutableStateOf<String?>(null) }
-    var ttsMimoVoiceDesignGenerating by remember { mutableStateOf(false) }
-    var ttsMimoVoiceDesignMessage by remember { mutableStateOf<String?>(null) }
+    val mimoDraft = remember { MimoTtsSettingsDraft() }
+    var ttsDeepSeekVoice by remember { mutableStateOf(com.gameocr.app.data.DeepSeekTtsVoice.STELLA) }
     var renderMode by remember { mutableStateOf(RenderMode.BLOCKS) }
-    var translationBlockInteractionMode by remember {
-        mutableStateOf(TranslationBlockInteractionMode.COPY_BUTTON)
-    }
     var floatingWindowContentMode by remember {
         mutableStateOf(com.gameocr.app.data.FloatingWindowContentMode.SRC_AND_DST)
     }
     var floatingWindowLocked by remember { mutableStateOf(false) }
+    var floatingWindowAutoCloseSeconds by remember { mutableIntStateOf(0) }
     var customBorderStyle by remember {
         mutableStateOf(com.gameocr.app.data.BorderStyle.SOLID)
     }
@@ -720,6 +738,8 @@ fun SettingsScreen(
     var paddleAiStudioToken by remember { mutableStateOf("") }
     var tencentId by remember { mutableStateOf("") }
     var tencentKey by remember { mutableStateOf("") }
+    // One app-level key shared by DeepSeek speech recognition and TTS.
+    var deepSeekToolsKey by remember { mutableStateOf("") }
     // Region 同时被 OCR (ocr.tencentcloudapi.com) 和 TMT (tmt.tencentcloudapi.com) 使用；
     // OCR 端点不分 region（X-TC-Region 仅占位），TMT 端点对 region 敏感（默认 ap-guangzhou 通用）。
     var tencentRegion by remember { mutableStateOf("ap-guangzhou") }
@@ -740,12 +760,13 @@ fun SettingsScreen(
     var preInvert by remember { mutableStateOf(false) }
     var preBinarize by remember { mutableStateOf(false) }
     var a11yVolume by remember { mutableStateOf(false) }
-    var floatingSize by remember { mutableStateOf(56f) }
-    var floatingAlpha by remember { mutableStateOf(Settings().floatingButtonAlpha) }
-    var floatingSnapEdge by remember { mutableStateOf(true) }
-    var floatingCompatibilityEnabled by remember { mutableStateOf(false) }
-    var floatingAutoDock by remember { mutableStateOf(false) }
-    var floatingDockInset by remember { mutableStateOf(0f) }
+    val floatingDraft = remember { FloatingButtonDraft() }
+    var floatingSize by floatingDraft.size
+    var floatingAlpha by floatingDraft.alpha
+    var floatingSnapEdge by floatingDraft.snapEdge
+    var floatingCompatibilityEnabled by floatingDraft.compatibility
+    var floatingAutoDock by floatingDraft.autoDock
+    var floatingDockInset by floatingDraft.dockInset
     // 弧菜单按钮顺序：拖动后即时通过 vm 的 saveArcMenuOrder 单字段落盘，**不**走主 save 的
     // dirty 流程（用户期望立刻生效，无需点保存）。
     var menuOrder by remember { mutableStateOf<List<MenuItemId>>(emptyList()) }
@@ -864,6 +885,18 @@ fun SettingsScreen(
     // 旧版手写两份 List<Any?>，每加 Settings 字段都要在两个 list 同步加，反复犯"忘改一边"的 bug。
     // 现在用 data class equals 自动覆盖所有字段——加字段只改 buildSnapshot() 一处。
     var initialSettings by remember { mutableStateOf<Settings?>(null) }
+
+    fun saveTranslationBlockGesture(save: suspend () -> Settings) {
+        launchSettingsWrite {
+            val saved = save()
+            initialSettings = initialSettings?.copy(
+                bubbleZoomEnabled = saved.bubbleZoomEnabled,
+                translationBlockInteractionMode = saved.translationBlockInteractionMode,
+            )
+        }
+    }
+    fun availableTranslationPresets(customPresets: List<TranslationPreset> = translationPresets) =
+        TranslationPresetCatalog.all(customPresets, initialSettings?.builtInMangaPresetDeleted == true)
     fun autoSaveFloatingButtonSettings() {
         if (initialSettings == null) return
         val save = viewModel.saveFloatingButtonSettings(
@@ -936,7 +969,7 @@ fun SettingsScreen(
         presetOrientationModelReady = state.ready
     }
     suspend fun refreshPresetModelReadiness(customPresets: List<TranslationPreset> = translationPresets) {
-        val presets = TranslationPresetCatalog.all(customPresets)
+        val presets = availableTranslationPresets(customPresets)
         val llmKinds = presets.mapNotNull { localLlmModelKindFor(it.translatorEngine) }.toSet()
         val paddleVersions = presets
             .filter { it.ocrEngine == OcrEngineKind.PADDLE_ONNX || it.ocrEngine == OcrEngineKind.MANGA_OCR_JA }
@@ -1092,6 +1125,9 @@ fun SettingsScreen(
     }
 
     fun applyPresetSettingsToUi(s: Settings) {
+        // Speech controls read the baseline; discard any draft belonging to the prior preset.
+        initialSettings = s
+        asrCredentialDraft = null
         baseUrl = s.baseUrl
         apiKey = s.apiKey
         model = s.model
@@ -1151,7 +1187,6 @@ fun SettingsScreen(
         ocrScreenshotSavingEnabled = s.ocrScreenshotSavingEnabled
         disableTranslationCache = s.disableTranslationCache
         hideOcrNoTextHint = s.hideOcrNoTextHint
-        batchCumulativeCompletionTimeEnabled = s.batchCumulativeCompletionTimeEnabled
         shareEntireScreen = s.shareEntireScreen
         ocrRedBoxModeEnabled = s.ocrRedBoxModeEnabled
         ocrRedBoxShowSourceText = s.ocrRedBoxShowSourceText
@@ -1159,9 +1194,9 @@ fun SettingsScreen(
         streaming = s.streamingTranslate
         retryFailedTranslation = s.retryFailedTranslation
         renderMode = s.renderMode
-        translationBlockInteractionMode = s.translationBlockInteractionMode
         floatingWindowContentMode = s.floatingWindowContentMode
         floatingWindowLocked = s.floatingWindowLocked
+        floatingWindowAutoCloseSeconds = s.floatingWindowAutoCloseSeconds
         placement = s.overlayPlacement
         overlayStyleMode = s.overlayStyleMode
         overlayTheme = s.overlayTheme
@@ -1185,6 +1220,7 @@ fun SettingsScreen(
         umiOcrBaseUrl = s.umiOcrBaseUrl
         lunaOcrBaseUrl = s.lunaOcrBaseUrl
         paddleAiStudioToken = s.paddleAiStudioToken
+        deepSeekToolsKey = s.deepSeekToolsApiKey
         tencentId = s.tencentSecretId
         tencentKey = s.tencentSecretKey
         tencentRegion = s.tencentRegion
@@ -1463,7 +1499,7 @@ fun SettingsScreen(
         asrDashScopeApiKey = asrCredentialDraft?.dashScopeApiKey ?: initialSettings?.asrDashScopeApiKey.orEmpty(),
         asrHints = asrCredentialDraft?.applyTo(initialSettings ?: Settings())?.asrHints
             ?: initialSettings?.asrHints ?: com.gameocr.app.data.AsrHintSettings(),
-        localModelId = localModelId.takeIf { translatorEngine == TranslatorEngine.LOCAL_QWEN3 },
+        localModelId = localModelId.takeIf { translatorEngine == TranslatorEngine.LOCAL_GGUF },
         captureRegionBorderEnabled = selectionDraft.captureRegionBorderEnabled,
         captureRegionHideOnCapture = selectionDraft.captureRegionHideOnCapture,
         captureRegionAdjustmentEnabled = selectionDraft.captureRegionAdjustmentEnabled,
@@ -1496,7 +1532,6 @@ fun SettingsScreen(
         ocrScreenshotSavingEnabled = ocrScreenshotSavingEnabled,
         disableTranslationCache = disableTranslationCache,
         hideOcrNoTextHint = hideOcrNoTextHint,
-        batchCumulativeCompletionTimeEnabled = batchCumulativeCompletionTimeEnabled,
         shareEntireScreen = shareEntireScreen,
         ocrRedBoxModeEnabled = ocrRedBoxModeEnabled,
         ocrRedBoxShowSourceText = ocrRedBoxShowSourceText,
@@ -1532,16 +1567,16 @@ fun SettingsScreen(
         ttsMiniMaxEmotion = ttsMiniMaxEmotion,
         ttsMiniMaxSpeed = ttsMiniMaxSpeed,
         ttsMiniMaxPitch = ttsMiniMaxPitch,
-        ttsMimoModel = ttsMimoModel,
-        ttsMimoBaseUrl = ttsMimoBaseUrl,
-        ttsMimoApiKey = ttsMimoApiKey,
-        ttsMimoVoice = ttsMimoVoice,
-        ttsMimoInstruction = ttsMimoInstruction,
-        ttsMimoVoiceDesignPrompt = ttsMimoVoiceDesignPrompt,
-        ttsMimoVoiceCloneInstruction = ttsMimoVoiceCloneInstruction,
-        ttsMimoVoiceSampleUri = ttsMimoVoiceSampleUri,
+        ttsMimoModel = mimoDraft.model,
+        ttsMimoBaseUrl = mimoDraft.baseUrl,
+        ttsMimoApiKey = mimoDraft.apiKey,
+        ttsMimoVoice = mimoDraft.voice,
+        ttsMimoInstruction = mimoDraft.instruction,
+        ttsMimoVoiceDesignPrompt = mimoDraft.voiceDesignPrompt,
+        ttsMimoVoiceCloneInstruction = mimoDraft.voiceCloneInstruction,
+        ttsMimoVoiceSampleUri = mimoDraft.voiceSampleUri,
+        ttsDeepSeekVoice = ttsDeepSeekVoice,
         renderMode = renderMode,
-        translationBlockInteractionMode = translationBlockInteractionMode,
         overlayPlacement = placement,
         overlayStyleMode = overlayStyleMode,
         overlayTheme = overlayTheme,
@@ -1559,6 +1594,7 @@ fun SettingsScreen(
         umiOcrBaseUrl = umiOcrBaseUrl,
         lunaOcrBaseUrl = lunaOcrBaseUrl,
         paddleAiStudioToken = paddleAiStudioToken,
+        deepSeekToolsApiKey = deepSeekToolsKey,
         tencentSecretId = tencentId,
         tencentSecretKey = tencentKey,
         tencentRegion = tencentRegion,
@@ -1591,6 +1627,7 @@ fun SettingsScreen(
         floatingButtonAccessibilityOverlay = floatingCompatibilityEnabled,
         floatingButtonAutoDock = floatingAutoDock,
         floatingButtonDockInsetDp = floatingDockInset.toInt(),
+        floatingWindowAutoCloseSeconds = floatingWindowAutoCloseSeconds,
         overlayAllowWrap = allowWrap,
         overlayAvoidCollision = avoidCollision,
         apiTimeoutSeconds = apiTimeoutSec.toInt(),
@@ -1636,15 +1673,16 @@ fun SettingsScreen(
         TranslationPresetCatalog.hashForSettings(buildTranslationPresetSnapshot())
 
     fun currentMatchingTranslationPresetId(settingsHash: String = currentTranslationPresetHash()): String {
-        val presets = TranslationPresetCatalog.all(translationPresets)
+        val presets = availableTranslationPresets()
+        val legacySettingsHash = TranslationPresetCatalog.hashForSettings(buildTranslationPresetSnapshot(), includeAsr = false)
         val credentialSnapshot = com.gameocr.app.data.PresetCredentialPolicy.capture("", buildTranslationPresetSnapshot())
         if (credentialMatchSnapshot != credentialSnapshot) return ""
         val activeMatch = presets.firstOrNull {
             it.id == activeTranslationPresetId && it.id in credentialMatchedPresetIds &&
-                TranslationPresetCatalog.matchesHash(it, settingsHash)
+                TranslationPresetCatalog.matchesHash(it, settingsHash, legacySettingsHash)
         }
         return activeMatch?.id
-            ?: presets.firstOrNull { it.id in credentialMatchedPresetIds && TranslationPresetCatalog.matchesHash(it, settingsHash) }?.id
+            ?: presets.firstOrNull { it.id in credentialMatchedPresetIds && TranslationPresetCatalog.matchesHash(it, settingsHash, legacySettingsHash) }?.id
             ?: ""
     }
 
@@ -1767,7 +1805,6 @@ fun SettingsScreen(
             ocrScreenshotSavingEnabled = ocrScreenshotSavingEnabled,
             disableTranslationCache = disableTranslationCache,
             hideOcrNoTextHint = hideOcrNoTextHint,
-            batchCumulativeCompletionTimeEnabled = batchCumulativeCompletionTimeEnabled,
             shareEntireScreen = shareEntireScreen,
             ocrRedBoxModeEnabled = ocrRedBoxModeEnabled,
             ocrRedBoxShowSourceText = ocrRedBoxShowSourceText,
@@ -1799,16 +1836,16 @@ fun SettingsScreen(
             ttsMiniMaxEmotion = ttsMiniMaxEmotion,
             ttsMiniMaxSpeed = ttsMiniMaxSpeed,
             ttsMiniMaxPitch = ttsMiniMaxPitch,
-            ttsMimoModel = ttsMimoModel,
-            ttsMimoBaseUrl = ttsMimoBaseUrl,
-            ttsMimoApiKey = ttsMimoApiKey,
-            ttsMimoVoice = ttsMimoVoice,
-            ttsMimoInstruction = ttsMimoInstruction,
-            ttsMimoVoiceDesignPrompt = ttsMimoVoiceDesignPrompt,
-            ttsMimoVoiceCloneInstruction = ttsMimoVoiceCloneInstruction,
-            ttsMimoVoiceSampleUri = ttsMimoVoiceSampleUri,
+            ttsMimoModel = mimoDraft.model,
+            ttsMimoBaseUrl = mimoDraft.baseUrl,
+            ttsMimoApiKey = mimoDraft.apiKey,
+            ttsMimoVoice = mimoDraft.voice,
+            ttsMimoInstruction = mimoDraft.instruction,
+            ttsMimoVoiceDesignPrompt = mimoDraft.voiceDesignPrompt,
+            ttsMimoVoiceCloneInstruction = mimoDraft.voiceCloneInstruction,
+            ttsMimoVoiceSampleUri = mimoDraft.voiceSampleUri,
+            ttsDeepSeekVoice = ttsDeepSeekVoice,
             renderMode = renderMode,
-            translationBlockInteractionMode = translationBlockInteractionMode,
             placement = placement,
             overlayStyleMode = overlayStyleMode,
             overlayTheme = overlayTheme,
@@ -1821,6 +1858,7 @@ fun SettingsScreen(
             umiOcrBaseUrl = umiOcrBaseUrl,
             lunaOcrBaseUrl = lunaOcrBaseUrl,
             paddleAiStudioToken = paddleAiStudioToken,
+            deepSeekToolsApiKey = deepSeekToolsKey,
             tencentId = tencentId, tencentKey = tencentKey, tencentRegion = tencentRegion,
             tencentEndpoint = tencentEndpoint,
             tencentLanguage = tencentLanguage,
@@ -1832,6 +1870,7 @@ fun SettingsScreen(
             floatingButtonAccessibilityOverlay = floatingCompatibilityEnabled,
             floatingButtonAutoDock = floatingAutoDock,
             floatingButtonDockInsetDp = floatingDockInset.toInt(),
+            floatingWindowAutoCloseSeconds = floatingWindowAutoCloseSeconds,
             allowWrap = allowWrap,
             avoidCollision = avoidCollision,
             apiTimeoutSeconds = apiTimeoutSec.toInt(),
@@ -1874,6 +1913,12 @@ fun SettingsScreen(
             helpText = stringResource(R.string.settings_translation_preset_desc)
         ) {
             val presetSnapshot = buildTranslationPresetSnapshot()
+            val currentLocalModelName = presetSnapshot.localModelId
+                ?.takeIf { presetSnapshot.translatorEngine == TranslatorEngine.LOCAL_GGUF }
+                ?.let { id ->
+                    selectedLocalModel?.takeIf { it.id == id }?.name
+                        ?: quickLocalModels.firstOrNull { it.id == id }?.name
+                }
             val presetHash = TranslationPresetCatalog.hashForSettings(presetSnapshot)
             val matchingPresetId = currentMatchingTranslationPresetId(presetHash)
             val unsavedPresetName = stringResource(R.string.settings_translation_preset_unsaved_name)
@@ -1888,9 +1933,11 @@ fun SettingsScreen(
                 null
             }
             TranslationPresetSection(
-                customPresets = translationPresets,
+                currentAsr = com.gameocr.app.data.AsrPresetSettings.fromSettings(buildTranslationPresetSnapshot()),
+                presets = availableTranslationPresets(),
                 activeId = matchingPresetId,
                 unsavedPreset = unsavedPreset,
+                currentLocalModelName = currentLocalModelName,
                 message = presetMessage,
                 localLlmDeviceCapable = localLlmDeviceCapable,
                 llmModelReady = { kind -> presetLlmModelReady[kind] == true },
@@ -1977,6 +2024,9 @@ fun SettingsScreen(
                     launchSettingsWrite {
                         viewModel.deleteTranslationPreset(preset.id)
                         translationPresets = translationPresets.filterNot { it.id == preset.id }
+                        if (preset.id == TranslationPresetCatalog.BUILTIN_MANGA_JA_ZH) {
+                            initialSettings = initialSettings?.copy(builtInMangaPresetDeleted = true)
+                        }
                         if (activeTranslationPresetId == preset.id) activeTranslationPresetId = ""
                     }
                 }
@@ -2679,10 +2729,7 @@ fun SettingsScreen(
             .preferredPaddleModelVersion(sourceLang)
         if (sourceChanged && preferredPaddle != null && ocrEngine != OcrEngineKind.ML_KIT_AUTO &&
             !(ocrEngine == OcrEngineKind.PADDLE_ONNX && paddleModelVersion == preferredPaddle)) {
-            ocrLangIssue = OcrLangIssue.FixOcr(
-                sourceLang,
-                com.gameocr.app.ocr.OcrLanguageCapability.recommendFor(sourceLang, buildSnapshot())!!,
-            )
+            ocrLangIssue = viewModel.recommendOcr(buildSnapshot())?.let { OcrLangIssue.FixOcr(sourceLang, it) }
             return@LaunchedEffect
         }
         if (supported) {
@@ -2735,14 +2782,7 @@ fun SettingsScreen(
                 "[reverse-fallback] no inferred source, fallback to forward recommendation"
             )
         }
-        val rec = com.gameocr.app.ocr.OcrLanguageCapability.recommendFor(
-            sourceCode = sourceLang,
-            currentEngine = ocrEngine,
-            currentBaiduEndpoint = baiduEndpoint,
-            currentTencentEndpoint = tencentEndpoint,
-            hasBaiduKey = baiduKey.isNotBlank() && baiduSecret.isNotBlank(),
-            hasTencentKey = tencentId.isNotBlank() && tencentKey.isNotBlank()
-        )
+        val rec = viewModel.recommendOcr(buildSnapshot())
         timber.log.Timber.tag("OcrLangLink").i("[recommend] rec=%s", rec)
         ocrLangIssue = rec?.let { OcrLangIssue.FixOcr(sourceLang, it) }
         timber.log.Timber.tag("OcrLangLink").i(
@@ -2872,13 +2912,12 @@ fun SettingsScreen(
     }
 
     LaunchedEffect(Unit) {
-        val s = try { viewModel.loadForScreen(context) }
+        val s = try { viewModel.loadForScreen() }
         catch (_: com.gameocr.app.data.SettingsSecretStorageException) {
             snackbarHostState.showSnackbar(context.getString(R.string.settings_storage_save_failed))
             return@LaunchedEffect
         }
         // suspend 操作必须在 Snapshot 块外做完
-        val migratedPrompt = s.promptTemplate
         val paddleStatusPlaceholder = context.getString(R.string.settings_paddle_status_checking)
         val mangaOcrStatusPlaceholder = context.getString(R.string.settings_manga_ocr_status_checking)
         val orientationModelStatusPlaceholder = context.getString(R.string.settings_orientation_model_status_checking)
@@ -2897,7 +2936,7 @@ fun SettingsScreen(
             anthropicBaseUrl = s.anthropicBaseUrl
             anthropicApiKey = s.anthropicApiKey
             anthropicModel = s.anthropicModel
-            prompt = migratedPrompt
+            prompt = s.promptTemplate
             openAiRequestOptions = s.openAiRequestOptions
             targetLang = s.targetLang
             sourceLang = s.sourceLang
@@ -2947,7 +2986,6 @@ fun SettingsScreen(
             ocrScreenshotSavingEnabled = s.ocrScreenshotSavingEnabled
             disableTranslationCache = s.disableTranslationCache
             hideOcrNoTextHint = s.hideOcrNoTextHint
-            batchCumulativeCompletionTimeEnabled = s.batchCumulativeCompletionTimeEnabled
             shareEntireScreen = s.shareEntireScreen
             ocrRedBoxModeEnabled = s.ocrRedBoxModeEnabled
             ocrRedBoxShowSourceText = s.ocrRedBoxShowSourceText
@@ -2979,20 +3017,21 @@ fun SettingsScreen(
             ttsMiniMaxEmotion = s.ttsMiniMaxEmotion
             ttsMiniMaxSpeed = s.ttsMiniMaxSpeed
             ttsMiniMaxPitch = s.ttsMiniMaxPitch
-            ttsMimoModel = s.ttsMimoModel
-            ttsMimoBaseUrl = s.ttsMimoBaseUrl
-            ttsMimoApiKey = s.ttsMimoApiKey
-            ttsMimoVoice = s.ttsMimoVoice
-            ttsMimoInstruction = s.ttsMimoInstruction
-            ttsMimoVoiceDesignPrompt = s.ttsMimoVoiceDesignPrompt
-            ttsMimoVoiceCloneInstruction = s.ttsMimoVoiceCloneInstruction
-            ttsMimoVoiceSampleUri = s.ttsMimoVoiceSampleUri.ifBlank {
+            mimoDraft.model = s.ttsMimoModel
+            mimoDraft.baseUrl = s.ttsMimoBaseUrl
+            mimoDraft.apiKey = s.ttsMimoApiKey
+            mimoDraft.voice = s.ttsMimoVoice
+            mimoDraft.instruction = s.ttsMimoInstruction
+            mimoDraft.voiceDesignPrompt = s.ttsMimoVoiceDesignPrompt
+            mimoDraft.voiceCloneInstruction = s.ttsMimoVoiceCloneInstruction
+            mimoDraft.voiceSampleUri = s.ttsMimoVoiceSampleUri.ifBlank {
                 MIMO_BUILTIN_VOICE_REFERENCE_1
             }
+            ttsDeepSeekVoice = s.ttsDeepSeekVoice
             renderMode = s.renderMode
-            translationBlockInteractionMode = s.translationBlockInteractionMode
             floatingWindowContentMode = s.floatingWindowContentMode
             floatingWindowLocked = s.floatingWindowLocked
+            floatingWindowAutoCloseSeconds = s.floatingWindowAutoCloseSeconds
             customBorderStyle = s.customBorderStyle
             placement = s.overlayPlacement
             overlayStyleMode = s.overlayStyleMode
@@ -3016,6 +3055,7 @@ fun SettingsScreen(
             umiOcrBaseUrl = s.umiOcrBaseUrl
             lunaOcrBaseUrl = s.lunaOcrBaseUrl
             paddleAiStudioToken = s.paddleAiStudioToken
+            deepSeekToolsKey = s.deepSeekToolsApiKey
             tencentId = s.tencentSecretId
             tencentKey = s.tencentSecretKey
             tencentRegion = s.tencentRegion
@@ -3172,10 +3212,10 @@ fun SettingsScreen(
             0,
         )
     }
-    val modelReadinessRequest = remember(translatorEngine, paddleModelVersion, translationPresets) {
-        settingsModelReadinessRequest(
-            translatorEngine, paddleModelVersion, TranslationPresetCatalog.all(translationPresets),
-        )
+    val modelReadinessRequest = remember(
+        translatorEngine, paddleModelVersion, translationPresets, initialSettings?.builtInMangaPresetDeleted,
+    ) {
+        settingsModelReadinessRequest(translatorEngine, paddleModelVersion, availableTranslationPresets())
     }
     LaunchedEffect(
         settingsLoaded, translatorEngine, paddleModelVersion, modelReadinessRequest,
@@ -3481,7 +3521,7 @@ fun SettingsScreen(
             selectedLocalModel = null
             selectedLocalModel = viewModel.selectedLocalModel(buildSnapshot())
             // The draft must not save an import that was deleted in the model manager.
-            if (translatorEngine == TranslatorEngine.LOCAL_QWEN3 && localModelId != null &&
+            if (translatorEngine == TranslatorEngine.LOCAL_GGUF && localModelId != null &&
                 selectedLocalModel == null) localModelId = null
             quickLocalModels = viewModel.quickLocalModels(buildSnapshot())
         } catch (cancelled: CancellationException) {
@@ -3723,9 +3763,13 @@ fun SettingsScreen(
 
     }
     val quickPanelEnabled = initialSettings?.quickPanelEnabled == true
-    LaunchedEffect(floatingSettingsPage, quickPanelEnabled) {
+    var savingQuickPanelModes by remember { mutableStateOf(false) }
+    val floatingSettingsLoaded = initialSettings != null
+    LaunchedEffect(floatingSettingsPage, quickPanelEnabled, floatingSettingsLoaded) {
         val page = floatingSettingsPage
-        if (page != null && !canOpenFloatingSettingsPage(page, quickPanelEnabled)) closeFloatingSettings()
+        if (floatingSettingsLoaded && page != null && !canOpenFloatingSettingsPage(page, quickPanelEnabled)) {
+            closeFloatingSettings()
+        }
     }
     LaunchedEffect(floatingSettingsPage, pendingFloatingSearchTarget) {
         val target = pendingFloatingSearchTarget ?: return@LaunchedEffect
@@ -3745,6 +3789,29 @@ fun SettingsScreen(
             when (page) {
                 FloatingSettingsPage.DOCKING -> floatingDockContent()
                 FloatingSettingsPage.MENU -> if (!quickPanelEnabled) floatingMenuContent()
+                FloatingSettingsPage.QUICK_PANEL -> if (quickPanelEnabled) {
+                    SettingsSearchTarget(searchTargetRegistry, R.string.settings_quick_panel_title) {
+                        QuickPanelOrderPreview(
+                            currentSkill = currentSkill,
+                            slots = com.gameocr.app.data.QuickPanelModes.normalize(initialSettings?.quickPanelModeSlots),
+                            enabled = !savingQuickPanelModes,
+                            onSlotsChange = { next ->
+                                if (!savingQuickPanelModes) {
+                                    savingQuickPanelModes = true
+                                    val save = viewModel.saveQuickPanelModeSlots(next)
+                                    launchSettingsWrite {
+                                        try {
+                                            val saved = save.await()
+                                            initialSettings = initialSettings?.copy(quickPanelModeSlots = saved)
+                                        } finally {
+                                            savingQuickPanelModes = false
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
                 FloatingSettingsPage.WAKE, FloatingSettingsPage.BINDINGS -> {
                     SettingsSearchTarget(searchTargetRegistry, R.string.gesture_mode, page.titleRes) {
                         GestureSettingsSection(
@@ -4748,6 +4815,7 @@ fun SettingsScreen(
                             }
                     },
                     onOpenGlossary = onOpenGlossary,
+                    onOpenTextProcessing = onOpenTextProcessing,
                     onOpenDictionaryLibrary = onOpenDictionaryLibrary,
                     retryFailedTranslation = retryFailedTranslation,
                     onRetryFailedTranslationChange = { retryFailedTranslation = it },
@@ -4759,7 +4827,7 @@ fun SettingsScreen(
                     SettingsSearchTarget(searchTargetRegistry, *SEARCH_TARGET_PROMPTS) {
                         OpenAiPromptSettings(
                             searchTargetRegistry = searchTargetRegistry,
-                            prompt = prompt,
+                            storedPrompt = prompt,
                             onPromptChange = { prompt = it },
                             advancedExpanded = promptAdvancedExpanded,
                             onAdvancedExpandedChange = { promptAdvancedExpanded = it },
@@ -4907,37 +4975,37 @@ fun SettingsScreen(
                             onMiniMaxSpeedChange = { ttsMiniMaxSpeed = it },
                             miniMaxPitch = ttsMiniMaxPitch,
                             onMiniMaxPitchChange = { ttsMiniMaxPitch = it },
-                            mimoModel = ttsMimoModel,
-                            onMimoModelChange = { ttsMimoModel = it },
-                            mimoBaseUrl = ttsMimoBaseUrl,
-                            onMimoBaseUrlChange = { ttsMimoBaseUrl = it },
-                            mimoApiKey = ttsMimoApiKey,
-                            onMimoApiKeyChange = { ttsMimoApiKey = it },
-                            mimoVoice = ttsMimoVoice,
-                            onMimoVoiceChange = { ttsMimoVoice = it },
-                            mimoInstruction = ttsMimoInstruction,
+                            mimoModel = mimoDraft.model,
+                            onMimoModelChange = { mimoDraft.model = it },
+                            mimoBaseUrl = mimoDraft.baseUrl,
+                            onMimoBaseUrlChange = { mimoDraft.baseUrl = it },
+                            mimoApiKey = mimoDraft.apiKey,
+                            onMimoApiKeyChange = { mimoDraft.apiKey = it },
+                            mimoVoice = mimoDraft.voice,
+                            onMimoVoiceChange = { mimoDraft.voice = it },
+                            mimoInstruction = mimoDraft.instruction,
                             onMimoInstructionChange = {
-                                ttsMimoInstruction = it
-                                ttsMimoPresetStyleMessage = null
+                                mimoDraft.instruction = it
+                                mimoDraft.presetStyleMessage = null
                             },
-                            mimoVoiceDesignPrompt = ttsMimoVoiceDesignPrompt,
+                            mimoVoiceDesignPrompt = mimoDraft.voiceDesignPrompt,
                             onMimoVoiceDesignPromptChange = {
-                                ttsMimoVoiceDesignPrompt = it
-                                ttsMimoVoiceDesignMessage = null
+                                mimoDraft.voiceDesignPrompt = it
+                                mimoDraft.voiceDesignMessage = null
                             },
-                            mimoVoiceCloneInstruction = ttsMimoVoiceCloneInstruction,
+                            mimoVoiceCloneInstruction = mimoDraft.voiceCloneInstruction,
                             onMimoVoiceCloneInstructionChange = {
-                                ttsMimoVoiceCloneInstruction = it
-                                ttsMimoCloneStyleMessage = null
+                                mimoDraft.voiceCloneInstruction = it
+                                mimoDraft.cloneStyleMessage = null
                             },
-                            mimoStyleGenerating = when (ttsMimoModel) {
-                                MimoTtsModel.PRESET -> ttsMimoPresetStyleGenerating
-                                MimoTtsModel.VOICE_CLONE -> ttsMimoCloneStyleGenerating
+                            mimoStyleGenerating = when (mimoDraft.model) {
+                                MimoTtsModel.PRESET -> mimoDraft.presetStyleGenerating
+                                MimoTtsModel.VOICE_CLONE -> mimoDraft.cloneStyleGenerating
                                 MimoTtsModel.VOICE_DESIGN -> false
                             },
-                            mimoStyleMessage = when (ttsMimoModel) {
-                                MimoTtsModel.PRESET -> ttsMimoPresetStyleMessage
-                                MimoTtsModel.VOICE_CLONE -> ttsMimoCloneStyleMessage
+                            mimoStyleMessage = when (mimoDraft.model) {
+                                MimoTtsModel.PRESET -> mimoDraft.presetStyleMessage
+                                MimoTtsModel.VOICE_CLONE -> mimoDraft.cloneStyleMessage
                                 MimoTtsModel.VOICE_DESIGN -> null
                             },
                             onPolishMimoStyle = { model, draft ->
@@ -4947,8 +5015,8 @@ fun SettingsScreen(
                                             R.string.settings_tts_mimo_style_instruction_required
                                         )
                                         when (model) {
-                                            MimoTtsModel.PRESET -> ttsMimoPresetStyleMessage = message
-                                            MimoTtsModel.VOICE_CLONE -> ttsMimoCloneStyleMessage = message
+                                            MimoTtsModel.PRESET -> mimoDraft.presetStyleMessage = message
+                                            MimoTtsModel.VOICE_CLONE -> mimoDraft.cloneStyleMessage = message
                                             MimoTtsModel.VOICE_DESIGN -> Unit
                                         }
                                     } else {
@@ -4957,12 +5025,12 @@ fun SettingsScreen(
                                             context.resources.configuration.locales[0].toLanguageTag()
                                         when (model) {
                                             MimoTtsModel.PRESET -> {
-                                                ttsMimoPresetStyleGenerating = true
-                                                ttsMimoPresetStyleMessage = null
+                                                mimoDraft.presetStyleGenerating = true
+                                                mimoDraft.presetStyleMessage = null
                                             }
                                             MimoTtsModel.VOICE_CLONE -> {
-                                                ttsMimoCloneStyleGenerating = true
-                                                ttsMimoCloneStyleMessage = null
+                                                mimoDraft.cloneStyleGenerating = true
+                                                mimoDraft.cloneStyleMessage = null
                                             }
                                             MimoTtsModel.VOICE_DESIGN -> Unit
                                         }
@@ -4974,9 +5042,9 @@ fun SettingsScreen(
                                                     outputLanguageTag = outputLanguageTag,
                                                 )
                                                 when (model) {
-                                                    MimoTtsModel.PRESET -> ttsMimoInstruction = polished
+                                                    MimoTtsModel.PRESET -> mimoDraft.instruction = polished
                                                     MimoTtsModel.VOICE_CLONE -> {
-                                                        ttsMimoVoiceCloneInstruction = polished
+                                                        mimoDraft.voiceCloneInstruction = polished
                                                     }
                                                     MimoTtsModel.VOICE_DESIGN -> Unit
                                                 }
@@ -4989,20 +5057,20 @@ fun SettingsScreen(
                                                 )
                                                 when (model) {
                                                     MimoTtsModel.PRESET -> {
-                                                        ttsMimoPresetStyleMessage = message
+                                                        mimoDraft.presetStyleMessage = message
                                                     }
                                                     MimoTtsModel.VOICE_CLONE -> {
-                                                        ttsMimoCloneStyleMessage = message
+                                                        mimoDraft.cloneStyleMessage = message
                                                     }
                                                     MimoTtsModel.VOICE_DESIGN -> Unit
                                                 }
                                             } finally {
                                                 when (model) {
                                                     MimoTtsModel.PRESET -> {
-                                                        ttsMimoPresetStyleGenerating = false
+                                                        mimoDraft.presetStyleGenerating = false
                                                     }
                                                     MimoTtsModel.VOICE_CLONE -> {
-                                                        ttsMimoCloneStyleGenerating = false
+                                                        mimoDraft.cloneStyleGenerating = false
                                                     }
                                                     MimoTtsModel.VOICE_DESIGN -> Unit
                                                 }
@@ -5011,11 +5079,11 @@ fun SettingsScreen(
                                     }
                                 }
                             },
-                            mimoVoiceDesignGenerating = ttsMimoVoiceDesignGenerating,
-                            mimoVoiceDesignMessage = ttsMimoVoiceDesignMessage,
+                            mimoVoiceDesignGenerating = mimoDraft.voiceDesignGenerating,
+                            mimoVoiceDesignMessage = mimoDraft.voiceDesignMessage,
                             onGenerateMimoVoiceDesign = { draft ->
                                 if (draft.isBlank()) {
-                                    ttsMimoVoiceDesignMessage = context.getString(
+                                    mimoDraft.voiceDesignMessage = context.getString(
                                         R.string.settings_tts_mimo_voice_description_required
                                     )
                                     return@TtsSettings
@@ -5023,11 +5091,11 @@ fun SettingsScreen(
                                 val draftSettings = buildSnapshot()
                                 val outputLanguageTag = context.resources.configuration.locales[0]
                                     .toLanguageTag()
-                                ttsMimoVoiceDesignGenerating = true
-                                ttsMimoVoiceDesignMessage = null
+                                mimoDraft.voiceDesignGenerating = true
+                                mimoDraft.voiceDesignMessage = null
                                 scope.launch {
                                     try {
-                                        ttsMimoVoiceDesignPrompt = viewModel.generateMimoVoiceDesign(
+                                        mimoDraft.voiceDesignPrompt = viewModel.generateMimoVoiceDesign(
                                             draft = draft,
                                             settings = draftSettings,
                                             outputLanguageTag = outputLanguageTag,
@@ -5035,17 +5103,22 @@ fun SettingsScreen(
                                     } catch (error: CancellationException) {
                                         throw error
                                     } catch (error: Throwable) {
-                                        ttsMimoVoiceDesignMessage = context.getString(
+                                        mimoDraft.voiceDesignMessage = context.getString(
                                             R.string.settings_tts_mimo_ai_generate_error,
                                             error.message ?: error.javaClass.simpleName,
                                         )
                                     } finally {
-                                        ttsMimoVoiceDesignGenerating = false
+                                        mimoDraft.voiceDesignGenerating = false
                                     }
                                 }
                             },
-                            mimoVoiceSampleUri = ttsMimoVoiceSampleUri,
-                            onMimoVoiceSampleUriChange = { ttsMimoVoiceSampleUri = it },
+                            mimoVoiceSampleUri = mimoDraft.voiceSampleUri,
+                            onMimoVoiceSampleUriChange = { mimoDraft.voiceSampleUri = it },
+                            deepSeekApiKey = deepSeekToolsKey,
+                            savedDeepSeekApiKey = initialSettings?.deepSeekToolsApiKey.orEmpty(),
+                            onDeepSeekApiKeyChange = { deepSeekToolsKey = it },
+                            deepSeekVoice = ttsDeepSeekVoice,
+                            onDeepSeekVoiceChange = { ttsDeepSeekVoice = it },
                         )
                     }
                 }
@@ -5354,6 +5427,9 @@ fun SettingsScreen(
                     )
                 }
 
+                if (ocrEngine == OcrEngineKind.BABERU_OCR) {
+                    BaberuOcrModelRow(viewModel, ::requestModelDownload, backgroundModelDownloadActive)
+                }
                 if (ocrEngine == OcrEngineKind.MANGA_OCR_JA) {
                     MangaOcrSection(
                         status = statusDuringBackgroundDownload(
@@ -5418,9 +5494,44 @@ fun SettingsScreen(
                     )
                 }
 
+                if (ocrEngine == OcrEngineKind.PADDLE_ONNX || ocrEngine == OcrEngineKind.MANGA_OCR_JA ||
+                    ocrEngine == OcrEngineKind.BABERU_OCR
+                ) {
+                    HorizontalDivider()
+                    Text(
+                        stringResource(R.string.settings_paddle_detection_profile),
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                    val detectionProfiles =
+                        com.gameocr.app.data.PaddleDetectionProfile.entries
+                    SettingsChoiceRow(
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        detectionProfiles.forEach { profile ->
+                            SettingsChoiceButton(
+                                selected = paddleDetectionProfile == profile,
+                                onClick = {
+                                    if (paddleDetectionProfile != profile) {
+                                        paddleDetectionProfile = profile
+                                        launchSettingsWrite {
+                                            viewModel.savePaddleDetectionProfile(profile)
+                                        }
+                                    }
+                                },
+                                label = { Text(stringResource(profile.labelRes)) },
+                            )
+                        }
+                    }
+                    Text(
+                        stringResource(paddleDetectionProfile.descRes),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
                 // DBNet post-process tuning is only relevant for PaddleOCR / MangaOCR.
                 if (ocrEngine == OcrEngineKind.PADDLE_ONNX || ocrEngine == OcrEngineKind.MANGA_OCR_JA) {
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                     val isMangaOcrDbnet = ocrEngine == OcrEngineKind.MANGA_OCR_JA
                     val officialDetection = com.gameocr.app.data.MangaOcrModelPolicy
                         .effectiveDetectorVersion(ocrEngine, paddleModelVersion)
@@ -5470,37 +5581,6 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    HorizontalDivider()
-                    Text(
-                        stringResource(R.string.settings_paddle_detection_profile),
-                        style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                    val detectionProfiles =
-                        com.gameocr.app.data.PaddleDetectionProfile.entries
-                    SettingsChoiceRow(
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        detectionProfiles.forEachIndexed { index, profile ->
-                            SettingsChoiceButton(
-                                selected = paddleDetectionProfile == profile,
-                                onClick = {
-                                    if (paddleDetectionProfile != profile) {
-                                        paddleDetectionProfile = profile
-                                        launchSettingsWrite {
-                                            viewModel.savePaddleDetectionProfile(profile)
-                                        }
-                                    }
-                                },
-                                label = { Text(stringResource(profile.labelRes)) },
-                            )
-                        }
-                    }
-                    Text(
-                        stringResource(paddleDetectionProfile.descRes),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -5662,17 +5742,21 @@ fun SettingsScreen(
                     viewModel = viewModel,
                     snackbarHostState = snackbarHostState,
                     requestModelDownload = ::requestModelDownload,
+                    savedDeepSeekToolsApiKey = initialSettings?.deepSeekToolsApiKey.orEmpty(),
                     onCredentialsEdited = { transform ->
                         initialSettings?.let {
                             val next = transform(buildSnapshot())
                             tencentId = next.tencentSecretId
                             tencentKey = next.tencentSecretKey
+                            deepSeekToolsKey = next.deepSeekToolsApiKey
                             asrCredentialDraft = com.gameocr.app.data.AsrCredentialDraft.from(next)
                         }
                     },
                     onSaved = { next ->
                         // Update only speech fields in the baseline, preserving unrelated unsaved drafts.
                         initialSettings = initialSettings?.copy(
+                            asrAudioSource = next.asrAudioSource,
+                            asrTranscriptionOnly = next.asrTranscriptionOnly,
                             asrEngine = next.asrEngine,
                             asrWhisperVariant = next.asrWhisperVariant,
                             asrCloudModel = next.asrCloudModel,
@@ -5720,22 +5804,33 @@ fun SettingsScreen(
                 )
 
                 SettingsSearchTarget(searchTargetRegistry, *SEARCH_TARGET_OVERLAY_MODE) {
-                    Text(
-                        stringResource(R.string.settings_render_mode_label),
-                        style = MaterialTheme.typography.labelLarge,
+                    OverlaySubsectionLabel(stringResource(R.string.settings_render_mode_label))
+                    OverlayDisplayModeCards(
+                        renderMode = renderMode,
+                        onSelect = { mode -> if (renderMode != mode) renderMode = mode },
                     )
-                    val renderModeOptions = listOf(
-                        RenderMode.BLOCKS to R.string.settings_render_blocks_chip,
-                        RenderMode.FLOATING_WINDOW to R.string.settings_render_floating_window_chip,
-                    )
-                    SettingsChoiceRow(modifier = Modifier.fillMaxWidth()) {
-                        renderModeOptions.forEachIndexed { index, (mode, labelRes) ->
-                            SettingsChoiceButton(
-                                selected = renderMode == mode,
-                                onClick = { if (renderMode != mode) renderMode = mode },
-                                label = { Text(stringResource(labelRes)) },
-                            )
+                    SettingsSearchTarget(searchTargetRegistry, R.string.settings_skip_free_text_title) {
+                        SkipFreeTextTranslationSwitch(viewModel)
+                    }
+                    if (renderMode == RenderMode.BLOCKS) {
+                        // Auto-saved straight into the baseline: no extra screen-level state, which
+                        // would push the settings lambdas past the dex argument-register limit.
+                        TranslationSwitchButtonRow(
+                            checked = initialSettings?.translationSwitchButtonEnabled ?: false,
+                        ) { enabled ->
+                            launchSettingsWrite {
+                                viewModel.saveTranslationSwitchButtonEnabled(enabled)
+                                initialSettings = initialSettings?.copy(translationSwitchButtonEnabled = enabled)
+                            }
                         }
+                        SwitchRow(
+                            label = stringResource(R.string.settings_bubble_zoom),
+                            checked = initialSettings?.bubbleZoomEnabled ?: false,
+                            helpText = stringResource(R.string.settings_bubble_zoom_desc),
+                            onChange = { enabled ->
+                                saveTranslationBlockGesture { viewModel.saveBubbleZoomEnabled(enabled) }
+                            },
+                        )
                     }
                     if (renderMode == RenderMode.FLOATING_WINDOW) {
                         Text(
@@ -5771,24 +5866,15 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 val layoutControlsEnabled =
                     manualOverlayLayoutControlsEnabled(overlayStyleMode, renderMode)
-                InlineSwitchLabel(
-                    label = stringResource(R.string.settings_overlay_style_adaptive),
+                AdaptiveScreenToggle(
                     checked = overlayStyleMode == OverlayStyleMode.ADAPTIVE,
                     enabled = renderMode == RenderMode.BLOCKS,
-                    helpText = stringResource(R.string.settings_overlay_style_adaptive_desc),
                 ) { enabled ->
                     overlayStyleMode = if (enabled) {
                         OverlayStyleMode.ADAPTIVE
                     } else {
                         OverlayStyleMode.FIXED
                     }
-                }
-                if (!layoutControlsEnabled) {
-                    Text(
-                        stringResource(R.string.settings_overlay_adaptive_layout_locked),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
                 }
 
                 if (renderMode == RenderMode.FLOATING_WINDOW) {
@@ -5806,120 +5892,60 @@ fun SettingsScreen(
                     }) {
                         Text(stringResource(R.string.settings_floating_window_reset_geometry))
                     }
+                    FloatingWindowAutoCloseSlider(floatingWindowAutoCloseSeconds) {
+                        floatingWindowAutoCloseSeconds = it
+                    }
                 }
 
                 if (renderMode == RenderMode.BLOCKS) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    val adaptiveLocksLayout = !layoutControlsEnabled
+                    OverlaySubsectionDivider()
+                    TranslationBlockCopyOptions(
+                        selected = initialSettings?.translationBlockInteractionMode
+                            ?: TranslationBlockInteractionMode.COPY_BUTTON,
+                        onSelect = { mode ->
+                            saveTranslationBlockGesture { viewModel.saveTranslationBlockInteraction(mode) }
+                        },
+                    )
+
+                    OverlaySubsectionDivider()
+                    OverlaySubsectionLabel(
+                        stringResource(R.string.settings_overlay_layout_label),
+                        lockedByAdaptive = adaptiveLocksLayout,
+                    )
+                    if (adaptiveLocksLayout) {
                         Text(
-                            stringResource(R.string.settings_translation_block_interaction_label),
+                            stringResource(R.string.settings_overlay_adaptive_layout_locked),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        OverlayPlacementCards(selected = placement, onSelect = { option -> placement = option })
+                        Text(
+                            stringResource(R.string.settings_offset_x_format, offsetX.toInt()),
                             style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.weight(1f),
                         )
-                        SettingHelpTooltip(
-                            text = stringResource(
-                                R.string.settings_translation_block_interaction_vertical_help
-                            ),
-                            modifier = Modifier.padding(start = 4.dp),
+                        Slider(value = offsetX, onValueChange = { offsetX = it }, valueRange = -200f..200f)
+                        Text(
+                            stringResource(R.string.settings_offset_y_format, offsetY.toInt()),
+                            style = MaterialTheme.typography.labelLarge,
                         )
+                        Slider(value = offsetY, onValueChange = { offsetY = it }, valueRange = -100f..100f)
                     }
-                    val translationBlockCopyOptions = listOf(
-                        TranslationBlockInteractionMode.COPY_BUTTON to
-                            R.string.settings_translation_block_interaction_copy_button,
-                        TranslationBlockInteractionMode.OPEN_COPY_PANEL to
-                            R.string.settings_translation_block_interaction_open_panel,
-                    )
-                    SettingsChoiceRow(modifier = Modifier.fillMaxWidth()) {
-                        translationBlockCopyOptions.forEachIndexed { index, (mode, labelRes) ->
-                            SettingsChoiceButton(
-                                selected = translationBlockInteractionMode == mode,
-                                onClick = {
-                                    if (translationBlockInteractionMode != mode) {
-                                        translationBlockInteractionMode = mode
-                                    }
-                                },
-                                label = { Text(stringResource(labelRes)) },
-                            )
-                        }
-                    }
-                    Text(
-                        stringResource(
-                            if (translationBlockInteractionMode == TranslationBlockInteractionMode.COPY_BUTTON) {
-                                R.string.settings_translation_block_interaction_copy_button_hint
-                            } else {
-                                R.string.settings_translation_block_interaction_open_panel_hint
-                            },
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-
-                    val effectivePlacement =
-                        if (layoutControlsEnabled) placement else OverlayPlacement.OVERLAP
-                    val effectiveOffsetX = if (layoutControlsEnabled) offsetX else 0f
-                    val effectiveOffsetY = if (layoutControlsEnabled) offsetY else 0f
-                    Text(
-                        stringResource(R.string.settings_placement_label),
-                        style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.alpha(if (layoutControlsEnabled) 1f else 0.4f),
-                    )
-                    val placementOptions = listOf(
-                        OverlayPlacement.BELOW to R.string.settings_placement_below_chip,
-                        OverlayPlacement.OVERLAP to R.string.settings_placement_overlap_chip,
-                        OverlayPlacement.ABOVE to R.string.settings_placement_above_chip,
-                    )
-                    SettingsChoiceRow(Modifier.fillMaxWidth()) {
-                        placementOptions.forEach { (option, labelRes) ->
-                            SettingsChoiceButton(
-                                selected = effectivePlacement == option,
-                                enabled = layoutControlsEnabled,
-                                onClick = { placement = option },
-                                label = { Text(stringResource(labelRes)) },
-                            )
-                        }
-                    }
-
-                    Text(
-                        stringResource(R.string.settings_offset_x_format, effectiveOffsetX.toInt()),
-                        style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.alpha(if (layoutControlsEnabled) 1f else 0.4f),
-                    )
-                    Slider(
-                        value = effectiveOffsetX,
-                        onValueChange = { offsetX = it },
-                        valueRange = -200f..200f,
-                        enabled = layoutControlsEnabled,
-                    )
-
-                    Text(
-                        stringResource(R.string.settings_offset_y_format, effectiveOffsetY.toInt()),
-                        style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.alpha(if (layoutControlsEnabled) 1f else 0.4f),
-                    )
-                    Slider(
-                        value = effectiveOffsetY,
-                        onValueChange = { offsetY = it },
-                        valueRange = -100f..100f,
-                        enabled = layoutControlsEnabled,
-                    )
-
+                }
+                if (layoutControlsEnabled) {
                     SwitchRow(
-                        stringResource(R.string.settings_allow_wrap),
-                        checked = if (layoutControlsEnabled) allowWrap else true,
-                        enabled = layoutControlsEnabled,
+                        label = stringResource(R.string.settings_allow_wrap),
+                        checked = allowWrap,
                     ) { allowWrap = it }
                     SwitchRow(
-                        stringResource(R.string.settings_avoid_collision),
-                        checked = if (layoutControlsEnabled) avoidCollision else false,
-                        enabled = layoutControlsEnabled,
+                        label = stringResource(R.string.settings_avoid_collision),
+                        checked = avoidCollision,
                     ) { avoidCollision = it }
                     Text(
                         stringResource(R.string.settings_avoid_collision_hint),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.alpha(if (layoutControlsEnabled) 1f else 0.4f),
                     )
                 }
 
@@ -6172,6 +6198,7 @@ fun SettingsScreen(
                 )
                 OutlinedButton(
                     enabled = !accessibilityServiceEnabled,
+                    shape = RoundedCornerShape(12.dp),
                     onClick = {
                         scope.launch {
                             if (!viewModel.enableAccessibilityViaShizuku()) {
@@ -6380,6 +6407,7 @@ fun SettingsScreen(
                 )
                 OutlinedButton(
                     enabled = !accessibilityServiceEnabled,
+                    shape = RoundedCornerShape(12.dp),
                     onClick = {
                         scope.launch {
                             if (!viewModel.enableAccessibilityViaShizuku()) {
@@ -6480,15 +6508,6 @@ fun SettingsScreen(
                             checked = performanceOverlayEnabled,
                             helpText = stringResource(R.string.settings_performance_overlay_hint),
                         ) { performanceOverlayEnabled = it }
-                        SwitchRow(
-                            label = stringResource(
-                                R.string.settings_batch_cumulative_completion_time_label
-                            ),
-                            checked = batchCumulativeCompletionTimeEnabled,
-                            helpText = stringResource(
-                                R.string.settings_batch_cumulative_completion_time_hint
-                            ),
-                        ) { batchCumulativeCompletionTimeEnabled = it }
                         SwitchRow(
                             label = stringResource(R.string.settings_disable_translation_cache_label),
                             checked = disableTranslationCache,
@@ -6750,8 +6769,9 @@ fun SettingsScreen(
                     settingsSearchEntryId(R.string.settings_search_item_loop_region) to loopTextRegionMode.name,
                     settingsSearchEntryId(R.string.settings_search_item_llm_mirror) to llmMirrorChoice.name,
                 )
-                val matches = remember(searchQuery, searchCurrentValues) {
+                val matches = remember(searchQuery, searchCurrentValues, quickPanelEnabled) {
                     SETTING_ITEMS.mapNotNull { entry ->
+                        if (!isMenuSettingsSearchTargetVisible(entry.targetId, quickPanelEnabled)) return@mapNotNull null
                         entry.score(context, searchQuery, searchCurrentValues[entry.entryId])
                             ?.let { score -> entry to score }
                     }.sortedWith(
@@ -6789,7 +6809,9 @@ fun SettingsScreen(
                                         containerColor = MaterialTheme.colorScheme.surface
                                     ),
                                     modifier = Modifier.clickable {
-                                        if (entry.targetId == R.string.settings_openai_request_options_title) {
+                                        if (entry.targetId == R.string.settings_openai_request_options_title ||
+                                            entry.targetId == R.string.settings_search_item_thinking_mode
+                                        ) {
                                             promptAdvancedExpanded = true
                                         }
                                         if (entry.targetId in ASR_ADVANCED_SEARCH_TARGETS) asrAdvancedExpanded = true
@@ -6872,6 +6894,7 @@ private fun ttsProviderLabelRes(provider: TtsProvider): Int = when (provider) {
     TtsProvider.VOLCENGINE -> R.string.settings_tts_provider_volc
     TtsProvider.MINIMAX -> R.string.settings_tts_provider_minimax
     TtsProvider.MIMO -> R.string.settings_tts_provider_mimo
+    TtsProvider.DEEPSEEK -> R.string.deepseek_provider_name
 }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -6967,6 +6990,11 @@ private fun TtsSettings(
     onGenerateMimoVoiceDesign: (String) -> Unit,
     mimoVoiceSampleUri: String,
     onMimoVoiceSampleUriChange: (String) -> Unit,
+    deepSeekApiKey: String,
+    savedDeepSeekApiKey: String,
+    onDeepSeekApiKeyChange: (String) -> Unit,
+    deepSeekVoice: com.gameocr.app.data.DeepSeekTtsVoice,
+    onDeepSeekVoiceChange: (com.gameocr.app.data.DeepSeekTtsVoice) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SwitchRow(
@@ -6989,10 +7017,6 @@ private fun TtsSettings(
             }
             onMimoVoiceSampleUriChange(uri.toString())
         }
-        Text(
-            stringResource(R.string.settings_tts_provider_label),
-            style = MaterialTheme.typography.labelLarge,
-        )
         TtsProviderGroup.entries.forEach { group ->
             Text(
                 stringResource(ttsProviderGroupLabelRes(group)),
@@ -7023,6 +7047,7 @@ private fun TtsSettings(
                     TtsProvider.VOLCENGINE -> R.string.settings_tts_volcengine_hint
                     TtsProvider.MINIMAX -> R.string.settings_tts_minimax_hint
                     TtsProvider.MIMO -> R.string.settings_tts_mimo_hint
+                    TtsProvider.DEEPSEEK -> R.string.settings_tts_deepseek_hint
                     else -> R.string.settings_tts_http_hint
                 }
             ),
@@ -7162,6 +7187,22 @@ private fun TtsSettings(
                     onValueChange = { onVolcenginePitchChange(it.roundToInt()) },
                     valueRange = -12f..12f,
                     steps = 23,
+                )
+            }
+            // DeepSeek TTS has no speech rate or pitch parameters, so no controls are shown.
+            TtsProvider.DEEPSEEK -> {
+                DeepSeekToolsKeyField(deepSeekApiKey, savedDeepSeekApiKey, onDeepSeekApiKeyChange)
+                SettingsOptionDropdown(
+                    label = stringResource(R.string.settings_tts_voice),
+                    value = deepSeekVoice,
+                    options = com.gameocr.app.data.DeepSeekTtsVoice.entries,
+                    optionLabel = { option ->
+                        stringResource(when (option) {
+                            com.gameocr.app.data.DeepSeekTtsVoice.STELLA -> R.string.settings_tts_deepseek_voice_stella
+                            com.gameocr.app.data.DeepSeekTtsVoice.TIDE -> R.string.settings_tts_deepseek_voice_tide
+                        })
+                    },
+                    onValueChange = onDeepSeekVoiceChange,
                 )
             }
             TtsProvider.MINIMAX -> {
@@ -8144,6 +8185,7 @@ private fun TranslationAssistanceSettings(
     usageAccessGranted: Boolean,
     onOpenUsageAccess: () -> Unit,
     onOpenGlossary: () -> Unit,
+    onOpenTextProcessing: () -> Unit,
     onOpenDictionaryLibrary: () -> Unit,
     retryFailedTranslation: Boolean,
     onRetryFailedTranslationChange: (Boolean) -> Unit,
@@ -8226,90 +8268,16 @@ private fun TranslationAssistanceSettings(
                 }
             }
         }
-        SettingsSearchTarget(searchTargetRegistry, R.string.settings_search_item_thinking_mode) {
-        SwitchRow(
-            label = stringResource(R.string.settings_thinking_mode),
-            checked = requestOptions.thinkingModeEnabled,
-            helpText = stringResource(R.string.settings_thinking_mode_hint),
-            onChange = { enabled ->
-                onRequestOptionsChange(requestOptions.copy(thinkingModeEnabled = enabled))
-            },
-        )
-        }
-        if (requestOptions.thinkingModeEnabled) {
-            SettingsSearchTarget(searchTargetRegistry, R.string.settings_search_item_reasoning_effort) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val selectedEffortLabel =
-                        stringResource(reasoningEffortLabelRes(requestOptions.reasoningEffort))
-                    val selectedEffortValue = when (requestOptions.reasoningEffort) {
-                        RemoteReasoningEffort.CUSTOM ->
-                            requestOptions.customReasoningEffort.trim().ifBlank { null }
-                        else -> requestOptions.reasoningEffort.wireValue
-                    }
-                    Text(
-                        text = selectedEffortValue?.let { wireValue ->
-                            stringResource(
-                                R.string.settings_reasoning_effort_value_with_wire,
-                                selectedEffortLabel,
-                                wireValue,
-                            )
-                        } ?: stringResource(
-                            R.string.settings_reasoning_effort_value,
-                            selectedEffortLabel,
-                        ),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                    Slider(
-                        value = reasoningEffortStep(requestOptions.reasoningEffort),
-                        onValueChange = { step ->
-                            val effort = reasoningEffortAtStep(step)
-                            if (effort != requestOptions.reasoningEffort) {
-                                onRequestOptionsChange(requestOptions.copy(reasoningEffort = effort))
-                            }
-                        },
-                        valueRange = 0f..RemoteReasoningEffort.entries.lastIndex.toFloat(),
-                        steps = reasoningEffortSliderSteps,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics { stateDescription = selectedEffortLabel },
-                    )
-                    Text(
-                        text = stringResource(R.string.settings_reasoning_effort_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (requestOptions.reasoningEffort == RemoteReasoningEffort.CUSTOM) {
-                        OutlinedTextField(
-                            value = requestOptions.customReasoningEffort,
-                            onValueChange = { raw ->
-                                val sanitized = raw.filter { character ->
-                                    character.isLetterOrDigit() || character in "._-"
-                                }.take(64)
-                                onRequestOptionsChange(
-                                    requestOptions.copy(customReasoningEffort = sanitized)
-                                )
-                            },
-                            label = {
-                                Text(stringResource(R.string.settings_reasoning_effort_custom))
-                            },
-                            placeholder = {
-                                Text(stringResource(R.string.settings_reasoning_effort_custom_hint))
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                        )
-                    }
-                }
-            }
-        }
     }
-    SettingsSearchTarget(searchTargetRegistry, R.string.settings_search_item_failed_translation_retry) {
-    SwitchRow(
-        label = stringResource(R.string.settings_retry_failed_translation_label),
-        checked = retryFailedTranslation,
-        helpText = stringResource(R.string.settings_retry_failed_translation_hint),
-        onChange = onRetryFailedTranslationChange,
-    )
+    if (!isLocalLlmEngine(translatorEngine)) {
+        SettingsSearchTarget(searchTargetRegistry, R.string.settings_search_item_failed_translation_retry) {
+            SwitchRow(
+                label = stringResource(R.string.settings_retry_failed_translation_label),
+                checked = retryFailedTranslation,
+                helpText = stringResource(R.string.settings_retry_failed_translation_hint),
+                onChange = onRetryFailedTranslationChange,
+            )
+        }
     }
     if (supportsTranslationPromptContext(translatorEngine)) {
         SettingsSearchTarget(searchTargetRegistry, R.string.settings_glossary_enabled) {
@@ -8371,6 +8339,9 @@ private fun TranslationAssistanceSettings(
             onClick = onOpenGlossary,
         )
         }
+        SettingsSearchTarget(searchTargetRegistry, R.string.settings_text_processing) {
+        TextProcessingSettingsLink(onClick = onOpenTextProcessing)
+        }
         SettingsSearchTarget(searchTargetRegistry, R.string.settings_manage_dictionary_library) {
         SettingsLinkCell(
             label = stringResource(R.string.settings_manage_dictionary_library),
@@ -8388,6 +8359,9 @@ private fun TranslationAssistanceSettings(
             label = stringResource(R.string.settings_manage_glossary),
             onClick = onOpenGlossary,
         )
+        }
+        SettingsSearchTarget(searchTargetRegistry, R.string.settings_text_processing) {
+        TextProcessingSettingsLink(onClick = onOpenTextProcessing)
         }
         SettingsSearchTarget(searchTargetRegistry, R.string.settings_manage_dictionary_library) {
         SettingsLinkCell(
@@ -9088,13 +9062,13 @@ private val SEARCH_TARGET_TRANSLATION_ASSISTANCE = intArrayOf(
     R.string.settings_translation_mode,
     R.string.settings_search_item_streaming,
     R.string.settings_search_item_send_screen_image,
-    R.string.settings_search_item_thinking_mode,
     R.string.settings_search_item_failed_translation_retry,
     R.string.settings_glossary_enabled,
     R.string.settings_foreground_app_detection,
     R.string.settings_send_app_name,
     R.string.settings_grant_usage_access,
     R.string.settings_manage_glossary,
+    R.string.settings_text_processing,
     R.string.settings_manage_dictionary_library,
 )
 private val SEARCH_TARGET_TTS = intArrayOf(
@@ -9104,6 +9078,8 @@ private val SEARCH_TARGET_TTS = intArrayOf(
     R.string.settings_search_item_tts_http,
 )
 private val SEARCH_TARGET_ASR = intArrayOf(
+    R.string.settings_asr_audio_source,
+    R.string.settings_asr_transcription_only,
     R.string.settings_asr_hint_mode,
     R.string.settings_asr_vocabulary_id,
     R.string.settings_asr_hint_prompt,
@@ -9126,6 +9102,7 @@ private val ASR_ADVANCED_SEARCH_TARGETS = setOf(R.string.settings_asr_hint_promp
     R.string.settings_asr_pause_duration, R.string.settings_asr_max_segment_duration, R.string.settings_asr_max_records)
 private val SEARCH_TARGET_PROMPTS = intArrayOf(
     R.string.settings_search_item_prompt,
+    R.string.settings_search_item_thinking_mode,
     R.string.settings_openai_request_options_title,
 )
 private val SEARCH_TARGET_OCR_ENGINE = intArrayOf(
@@ -9187,6 +9164,7 @@ private val SEARCH_TARGET_OVERLAY_TEXT = intArrayOf(
 private val SEARCH_TARGET_OVERLAY_WINDOW = intArrayOf(
     R.string.settings_search_item_floating_window_locked,
     R.string.settings_search_item_floating_window_reset,
+    R.string.settings_floating_window_auto_close_seconds,
 )
 internal val OVERLAY_RENDERING_SEARCH_TARGET_RES_IDS: Set<Int> = listOf(
     SEARCH_TARGET_OVERLAY_THEME,
@@ -9210,6 +9188,7 @@ private val SEARCH_TARGET_FLOATING = intArrayOf(
 private val SEARCH_TARGET_ARC_MENU = intArrayOf(
     R.string.settings_search_item_arc_menu_order,
     R.string.settings_quick_panel_enabled,
+    R.string.settings_quick_panel_title,
 )
 private val SEARCH_TARGET_GESTURES = intArrayOf(
     R.string.gesture_global_enabled,
@@ -9234,7 +9213,6 @@ private val SEARCH_TARGET_TRIGGER = intArrayOf(
 )
 private val SEARCH_TARGET_DEVELOPER = intArrayOf(
     R.string.settings_hide_ocr_no_text_hint_label,
-    R.string.settings_batch_cumulative_completion_time_label,
     R.string.settings_share_entire_screen,
     R.string.settings_search_item_developer_ocr,
     R.string.settings_performance_overlay_label,
@@ -9449,6 +9427,10 @@ private val SETTING_ITEMS: List<SearchEntry> = listOfNotNull(
         listOf("ASR", "Paraformer", "Qwen", "FunASR", "云端模型", "在线模型")),
     SearchEntry(SectionKeys.ASR, R.string.settings_asr_title, R.string.settings_asr_protocol,
         listOf("Realtime", "WebSocket", "HTTP", "ASR", "protocol", "接口协议", "音频文件转写", "实时语音识别")),
+    SearchEntry(SectionKeys.ASR, R.string.settings_asr_title, R.string.settings_asr_audio_source,
+        listOf("ASR", "microphone", "system audio", "麦克风", "系统内录", "音频来源")),
+    SearchEntry(SectionKeys.ASR, R.string.settings_asr_title, R.string.settings_asr_transcription_only,
+        listOf("ASR", "transcription only", "仅音频转文字", "不翻译")),
     SearchEntry(SectionKeys.ASR, R.string.settings_asr_title, R.string.settings_asr_language,
         listOf("ASR", "speech language", "识别语言", "语音语言")),
     SearchEntry(SectionKeys.ASR, R.string.settings_asr_title, R.string.settings_asr_max_records,
@@ -9459,8 +9441,6 @@ private val SETTING_ITEMS: List<SearchEntry> = listOfNotNull(
         listOf("ASR", "segment duration", "audio length", "分段", "最长时长", "音频时长", "切段")),
     SearchEntry(SectionKeys.DEVELOPER, R.string.settings_section_developer, R.string.settings_hide_ocr_no_text_hint_label,
         listOf("OCR", "low confidence", "error hint", "低置信度", "无有效文字", "红色提示", "隐藏提示")),
-    SearchEntry(SectionKeys.DEVELOPER, R.string.settings_section_developer, R.string.settings_batch_cumulative_completion_time_label,
-        listOf("batch", "cumulative time", "批次", "累计", "完成时间", "日志耗时")),
     SearchEntry(SectionKeys.DEVELOPER, R.string.settings_section_developer, R.string.settings_share_entire_screen,
         listOf("share entire screen", "共享整个屏幕", "屏幕共享")),
     SearchEntry(SectionKeys.TRIGGER, R.string.settings_section_trigger, R.string.settings_loop_capture_vibration,
@@ -9559,6 +9539,7 @@ private val SETTING_ITEMS: List<SearchEntry> = listOfNotNull(
     SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_foreground_app_detection, listOf("app detection", "foreground app", "accessibility", "usage access", "应用识别", "前台应用")),
     SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_grant_usage_access, listOf("usage permission", "usage access", "permission", "使用情况权限", "使用情况访问", "授权")),
     SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_manage_glossary, listOf("translation library", "glossary", "terminology", "translation memory", "翻译库", "术语库", "翻译记忆", "专业名词")),
+    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_text_processing, listOf("pre-processing", "post-processing", "string replacement", "regex", "lua", "script", "翻译前后处理", "预处理", "后处理", "替换", "正则", "脚本")),
     SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_manage_dictionary_library, listOf("dictionary library", "offline dictionary", "word definition", "词典库", "离线词典", "单词释义")),
     SearchEntry(
         SectionKeys.OCR,
@@ -9654,6 +9635,7 @@ private val SETTING_ITEMS: List<SearchEntry> = listOfNotNull(
             R.string.settings_render_floating_window_chip,
         ),
     ),
+    SearchEntry(SectionKeys.OVERLAY, R.string.settings_section_overlay, R.string.settings_skip_free_text_title, listOf("free text", "outside bubbles", "sound effect", "自由文本", "气泡外", "框外文字", "拟声词", "保持原样", "不翻译")),
     SearchEntry(SectionKeys.OVERLAY, R.string.settings_section_overlay, R.string.settings_search_item_translation_block_interaction, SETTINGS_SEARCH_TRANSLATION_BLOCK_INTERACTION_KEYWORDS),
     SearchEntry(
         SectionKeys.OVERLAY,
@@ -9688,6 +9670,7 @@ private val SETTING_ITEMS: List<SearchEntry> = listOfNotNull(
     SearchEntry(SectionKeys.OVERLAY, R.string.settings_overlay_rendering_title, R.string.settings_search_item_alpha, listOf("alpha", "opacity", "透明度")),
     SearchEntry(SectionKeys.OVERLAY, R.string.settings_section_overlay, R.string.settings_search_item_floating_window_content, listOf("floating window", "悬浮窗", "原文+译文", "仅译文", "src dst", "content mode")),
     SearchEntry(SectionKeys.OVERLAY, R.string.settings_section_overlay, R.string.settings_search_item_floating_window_locked, listOf("lock", "锁定", "悬浮窗")),
+    SearchEntry(SectionKeys.OVERLAY, R.string.settings_section_overlay, R.string.settings_floating_window_auto_close_seconds, listOf("auto close", "idle timeout", "自动关闭", "空闲", "悬浮窗")),
     SearchEntry(SectionKeys.OVERLAY, R.string.settings_section_overlay, R.string.settings_search_item_floating_window_reset, listOf("reset", "重置", "还原", "默认", "default", "floating window", "悬浮窗", "geometry", "几何", "位置", "尺寸", "size")),
     SearchEntry(SectionKeys.OVERLAY, R.string.settings_section_overlay, R.string.settings_search_item_allow_wrap, listOf("wrap", "换行", "single line", "多行")),
     SearchEntry(SectionKeys.OVERLAY, R.string.settings_section_overlay, R.string.settings_search_item_avoid_collision, listOf("collision", "碰撞", "避撞", "重叠")),
@@ -9706,6 +9689,7 @@ private val SETTING_ITEMS: List<SearchEntry> = listOfNotNull(
 
     // —— 弧菜单按钮顺序 ——
     SearchEntry(SectionKeys.FLOATING, R.string.settings_quick_panel_title, R.string.settings_quick_panel_enabled, listOf("quick panel", "快捷面板", "模式切换", "快捷操作", "menu", "菜单")),
+    SearchEntry(SectionKeys.FLOATING, R.string.settings_section_floating, R.string.settings_quick_panel_title, listOf("quick panel", "快捷面板", "模式切换", "排序", "拖动")),
     SearchEntry(SectionKeys.FLOATING, R.string.settings_section_arc_menu, R.string.settings_search_item_arc_menu_order, listOf("arc menu", "弧菜单", "弧形", "顺序", "order", "reorder", "排序", "拖动", "menu", "按钮", "page", "page size", "分页", "每页", "翻页", "loop", "region", "home", "skill", "技能", "划词", "language", "语言", "源语言", "目标语言")),
     SearchEntry(SectionKeys.GESTURES, R.string.gesture_motion_title, R.string.gesture_global_enabled, listOf("global gestures", "全局手势", "手势", "体感", "全局")),
     SearchEntry(SectionKeys.GESTURES, R.string.gesture_motion_title, R.string.gesture_mode, listOf("gesture", "手势", "体感", "主球", "绑定", "唤起", "侧滑", "旋转", "拧动", "倾斜", "灵敏度", "twist", "tilt", "sensitivity", "S", "O")),
@@ -9775,9 +9759,11 @@ internal fun settingsSearchEntryCount(): Int = SETTING_ITEMS.size
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 private fun TranslationPresetSection(
-    customPresets: List<TranslationPreset>,
+    currentAsr: com.gameocr.app.data.AsrPresetSettings,
+    presets: List<TranslationPreset>,
     activeId: String,
     unsavedPreset: TranslationPreset?,
+    currentLocalModelName: String?,
     message: String?,
     localLlmDeviceCapable: Boolean,
     llmModelReady: (LlmModelKind) -> Boolean,
@@ -9795,7 +9781,6 @@ private fun TranslationPresetSection(
 ) {
     var pendingDeletePreset by remember { mutableStateOf<TranslationPreset?>(null) }
     var pendingSavePreset by remember { mutableStateOf<TranslationPreset?>(null) }
-    var pendingSavePresetName by remember { mutableStateOf("") }
     var presetsExpanded by remember { mutableStateOf(false) }
 
     message?.let {
@@ -9821,15 +9806,15 @@ private fun TranslationPresetSection(
     }
     HorizontalDivider()
     TranslationPresetUnsavedSlot(
+        currentAsr = currentAsr,
         preset = unsavedPreset,
+        localModelName = currentLocalModelName,
         onSave = { preset ->
             pendingSavePreset = preset
-            pendingSavePresetName = ""
         }
     )
     HorizontalDivider()
-    val allPresets = TranslationPresetCatalog.all(customPresets)
-        .filterNot { unsavedPreset != null && it.id == TranslationPresetCatalog.UNSAVED_DRAFT_ID }
+    val allPresets = presets.filterNot { unsavedPreset != null && it.id == TranslationPresetCatalog.UNSAVED_DRAFT_ID }
     val existingPresetNames = allPresets.map { translationPresetDisplayName(it) }
     translationPresetVisibleItems(allPresets, presetsExpanded).forEach { preset ->
         val modelIssues = translationPresetModelIssues(
@@ -9841,8 +9826,10 @@ private fun TranslationPresetSection(
             orientationModelReady = orientationModelReady
         )
         TranslationPresetRow(
+            currentAsr = currentAsr,
             preset = preset,
             selected = preset.id == activeId,
+            localModelName = currentLocalModelName.takeIf { preset.id == activeId },
             modelIssues = modelIssues,
             downloadState = translationPresetModelDownloadState(
                 presetId = preset.id,
@@ -9908,57 +9895,57 @@ private fun TranslationPresetSection(
         )
     }
     pendingSavePreset?.let { preset ->
-        val duplicateName = translationPresetNameExists(pendingSavePresetName, existingPresetNames)
-        val saveNameValid = normalizedTranslationPresetName(pendingSavePresetName) != null && !duplicateName
-        CatalystAlertDialog(
-            onDismissRequest = {
-                pendingSavePreset = null
-                pendingSavePresetName = ""
-            },
-            title = { Text(stringResource(R.string.settings_translation_preset_save_dialog_title)) },
-            text = {
-                OutlinedTextField(
-                    value = pendingSavePresetName,
-                    onValueChange = { pendingSavePresetName = it },
-                    label = { Text(stringResource(R.string.settings_translation_preset_name)) },
-                    placeholder = { Text(stringResource(R.string.settings_translation_preset_name_placeholder)) },
-                    isError = duplicateName,
-                    supportingText = if (duplicateName) {
-                        { Text(stringResource(R.string.settings_translation_preset_name_duplicate)) }
-                    } else {
-                        null
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = saveNameValid,
-                    onClick = {
-                        val presetToSave = namedTranslationPresetOrNull(
-                            preset = preset,
-                            nameInput = pendingSavePresetName,
-                            id = newCustomPresetId(),
-                        ) ?: return@TextButton
-                        pendingSavePreset = null
-                        pendingSavePresetName = ""
-                        onSaveUnsaved(presetToSave)
-                    }
-                ) {
-                    Text(stringResource(R.string.settings_translation_preset_save))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    pendingSavePreset = null
-                    pendingSavePresetName = ""
-                }) {
-                    Text(stringResource(R.string.settings_model_delete_confirm_no))
-                }
-            }
-        )
+        PresetNameDialog(existingPresetNames, onDismiss = { pendingSavePreset = null }) { name ->
+            val named = namedTranslationPresetOrNull(preset, name, newCustomPresetId())
+                ?: return@PresetNameDialog
+            pendingSavePreset = null
+            onSaveUnsaved(named)
+        }
     }
+}
+
+@Composable
+internal fun PresetNameDialog(
+    existingPresetNames: List<String>,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var pendingSavePresetName by remember { mutableStateOf("") }
+    val duplicateName = translationPresetNameExists(pendingSavePresetName, existingPresetNames)
+    val saveNameValid = normalizedTranslationPresetName(pendingSavePresetName) != null && !duplicateName
+    CatalystAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.settings_translation_preset_save_dialog_title)) },
+        text = {
+            OutlinedTextField(
+                value = pendingSavePresetName,
+                onValueChange = { pendingSavePresetName = it },
+                label = { Text(stringResource(R.string.settings_translation_preset_name)) },
+                placeholder = { Text(stringResource(R.string.settings_translation_preset_name_placeholder)) },
+                isError = duplicateName,
+                supportingText = if (duplicateName) {
+                    { Text(stringResource(R.string.settings_translation_preset_name_duplicate)) }
+                } else {
+                    null
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            TextButton(
+                enabled = saveNameValid,
+                onClick = { onConfirm(pendingSavePresetName.trim()) }
+            ) {
+                Text(stringResource(R.string.settings_translation_preset_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.settings_model_delete_confirm_no))
+            }
+        }
+    )
 }
 
 @Composable
@@ -10070,6 +10057,7 @@ private fun modelDownloadSpecDisplayName(
         ModelDownloadType.LLM -> LlmModelKind.valueOf(spec.variant).displayName
         ModelDownloadType.PADDLE ->
             context.getString(PaddleModelVersion.valueOf(spec.variant).displayNameRes)
+        ModelDownloadType.BABERU_OCR -> context.getString(R.string.settings_baberu_ocr_name)
         ModelDownloadType.MANGA_OCR ->
             context.getString(R.string.settings_manga_ocr_model_name)
         ModelDownloadType.ORIENTATION ->
@@ -10100,20 +10088,24 @@ private fun modelDownloadByteSummary(
 
 @Composable
 private fun TranslationPresetUnsavedSlot(
+    currentAsr: com.gameocr.app.data.AsrPresetSettings,
     preset: TranslationPreset?,
+    localModelName: String?,
     onSave: (TranslationPreset) -> Unit
 ) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(160.dp),
+            .heightIn(min = 180.dp),
         contentAlignment = Alignment.Center
     ) {
         if (preset != null) {
             UnsavedTranslationPresetRow(
+                currentAsr = currentAsr,
                 preset = preset,
+                localModelName = localModelName,
                 onSave = { onSave(preset) },
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxWidth()
             )
         } else {
             Text(
@@ -10131,7 +10123,9 @@ private fun TranslationPresetUnsavedSlot(
 
 @Composable
 private fun UnsavedTranslationPresetRow(
+    currentAsr: com.gameocr.app.data.AsrPresetSettings,
     preset: TranslationPreset,
+    localModelName: String?,
     onSave: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -10148,7 +10142,7 @@ private fun UnsavedTranslationPresetRow(
             color = MaterialTheme.colorScheme.primary
         )
         Text(
-            translationPresetSummary(preset),
+            translationPresetSummary(preset, currentAsr, localModelName),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -10161,8 +10155,10 @@ private fun UnsavedTranslationPresetRow(
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 private fun TranslationPresetRow(
+    currentAsr: com.gameocr.app.data.AsrPresetSettings,
     preset: TranslationPreset,
     selected: Boolean,
+    localModelName: String?,
     modelIssues: List<TranslationPresetModelIssue>,
     downloadState: TranslationPresetModelDownloadState,
     onApply: () -> Unit,
@@ -10195,7 +10191,7 @@ private fun TranslationPresetRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    translationPresetSummary(preset),
+                    translationPresetSummary(preset, currentAsr, localModelName),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -10238,10 +10234,8 @@ private fun TranslationPresetRow(
                     )
                 }
             }
-            if (!TranslationPresetCatalog.isBuiltIn(preset.id)) {
-                TextButton(onClick = onDelete) {
-                    Text(stringResource(R.string.settings_translation_preset_delete))
-                }
+            TextButton(onClick = onDelete) {
+                Text(stringResource(R.string.settings_translation_preset_delete))
             }
         }
         if (translationPresetOtherDownloadHintVisible(modelIssues, downloadState)) {
@@ -10315,20 +10309,25 @@ private fun translationPresetDownloadModelLabel(
 }
 
 @Composable
-internal fun translationPresetSummary(preset: TranslationPreset): String {
+internal fun translationPresetSummary(
+    preset: TranslationPreset,
+    currentAsr: com.gameocr.app.data.AsrPresetSettings,
+    localModelName: String? = null,
+): String {
     val context = LocalContext.current
     return stringResource(
         R.string.preset_quick_summary_format,
         ocrEngineLabel(preset.ocrEngine),
-        presetLlmLabel(preset),
+        presetLlmLabel(preset, localModelName),
         Languages.nameOf(context, preset.sourceLang),
         Languages.nameOf(context, preset.targetLang),
         stringResource(ttsPresetSummaryLabelRes(preset.ttsEnabled, preset.ttsProvider)),
+        com.gameocr.app.asr.asrPresetSummaryLabel(context, preset.asr ?: currentAsr),
     )
 }
 
 @Composable
-private fun presetLlmLabel(preset: TranslationPreset): String = when (preset.translatorEngine) {
+private fun presetLlmLabel(preset: TranslationPreset, localModelName: String?): String = when (preset.translatorEngine) {
     TranslatorEngine.OPENAI -> if (preset.openAiProvider == OpenAiProvider.BILIBILI) {
         stringResource(R.string.settings_engine_bilibili_index)
     } else {
@@ -10340,7 +10339,7 @@ private fun presetLlmLabel(preset: TranslationPreset): String = when (preset.tra
     TranslatorEngine.LOCAL_SAKURA -> stringResource(R.string.settings_engine_local_sakura)
     TranslatorEngine.LOCAL_HY_MT2 -> stringResource(R.string.settings_engine_local_hymt2)
     TranslatorEngine.LOCAL_INDEX_TRANSLATE -> stringResource(R.string.settings_engine_local_index_translate)
-    TranslatorEngine.LOCAL_QWEN3 -> stringResource(R.string.settings_engine_local_qwen3)
+    TranslatorEngine.LOCAL_GGUF -> localModelName ?: stringResource(R.string.settings_engine_local_qwen3)
     TranslatorEngine.GOOGLE_ML_KIT -> stringResource(
         MlKitQuickSourceLanguage.fromLanguageTag(preset.sourceLang)?.labelRes
             ?: R.string.settings_translator_group_on_device
@@ -10369,7 +10368,7 @@ private fun translatorEngineLabel(engine: TranslatorEngine): String = stringReso
         TranslatorEngine.LOCAL_SAKURA -> R.string.settings_engine_local_sakura
         TranslatorEngine.LOCAL_HY_MT2 -> R.string.settings_engine_local_hymt2
         TranslatorEngine.LOCAL_INDEX_TRANSLATE -> R.string.settings_engine_local_index_translate
-        TranslatorEngine.LOCAL_QWEN3 -> R.string.settings_engine_local_qwen3
+        TranslatorEngine.LOCAL_GGUF -> R.string.settings_engine_local_qwen3
     }
 )
 
@@ -10693,6 +10692,18 @@ private fun ThemeModeSelector() {
 }
 
 @Composable
+private fun SkipFreeTextTranslationSwitch(viewModel: SettingsViewModel) {
+    val skip by viewModel.skipFreeTextTranslation.collectAsState(initial = null)
+    val checked = skip ?: return
+    SwitchRow(
+        label = stringResource(R.string.settings_skip_free_text_title),
+        checked = checked,
+        helpText = stringResource(R.string.settings_skip_free_text_desc),
+        onChange = viewModel::saveSkipFreeTextTranslation,
+    )
+}
+
+@Composable
 internal fun SwitchRow(
     label: String,
     checked: Boolean,
@@ -10721,7 +10732,8 @@ internal fun SettingsSwitch(
     checked: Boolean,
     enabled: Boolean = true,
     filledTrack: Boolean = false,
-    onChange: (Boolean) -> Unit,
+    /** Null when a surrounding toggleable row owns the click. */
+    onChange: ((Boolean) -> Unit)?,
 ) {
     Switch(
         checked = checked,
@@ -10737,43 +10749,6 @@ internal fun SettingsSwitch(
             uncheckedBorderColor = if (filledTrack) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.outline,
         ),
     )
-}
-
-@Composable
-private fun InlineSwitchLabel(
-    label: String,
-    checked: Boolean,
-    enabled: Boolean,
-    helpText: String? = null,
-    onChange: (Boolean) -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Switch(
-            checked = checked,
-            onCheckedChange = onChange,
-            enabled = enabled,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                checkedTrackColor = MaterialTheme.colorScheme.primary,
-                checkedBorderColor = MaterialTheme.colorScheme.primary,
-                uncheckedThumbColor = MaterialTheme.colorScheme.outline,
-                uncheckedTrackColor = MaterialTheme.colorScheme.surface,
-                uncheckedBorderColor = MaterialTheme.colorScheme.outline,
-            ),
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier
-                .padding(start = 8.dp)
-                .weight(1f)
-                .alpha(if (enabled) 1f else 0.4f),
-        )
-        helpText?.let { SettingHelpTooltip(text = it) }
-    }
 }
 
 @Composable
@@ -10859,7 +10834,7 @@ internal fun <T> EngineChip(
 @Composable
 private fun OpenAiPromptSettings(
     searchTargetRegistry: SettingsSearchTargetRegistry,
-    prompt: String,
+    storedPrompt: String,
     onPromptChange: (String) -> Unit,
     advancedExpanded: Boolean,
     onAdvancedExpandedChange: (Boolean) -> Unit,
@@ -10899,6 +10874,10 @@ private fun OpenAiPromptSettings(
     }
     if (!advancedExpanded) return
 
+    val defaultPrompt = stringResource(R.string.default_prompt)
+    val prompt = remember(context, storedPrompt, defaultPrompt) {
+        context.translationPrompt(storedPrompt, defaultPrompt)
+    }
     OutlinedTextField(
         value = prompt,
         onValueChange = onPromptChange,
@@ -10957,7 +10936,6 @@ private fun OpenAiPromptSettings(
         }
     }
 
-    val defaultPrompt = stringResource(R.string.default_prompt)
     TextButton(onClick = { showResetMainPromptDialog = true }) {
         Text(stringResource(R.string.settings_prompt_reset))
     }
@@ -10968,7 +10946,7 @@ private fun OpenAiPromptSettings(
             text = { Text(stringResource(R.string.settings_reset_confirm_message)) },
             confirmButton = {
                 TextButton(onClick = {
-                    onPromptChange(defaultPrompt)
+                    onPromptChange(Settings.DEFAULT_PROMPT)
                     showResetMainPromptDialog = false
                 }) { Text(stringResource(R.string.settings_reset_confirm_yes)) }
             },
@@ -10994,32 +10972,10 @@ private fun OpenAiPromptSettings(
         minLines = 2,
         maxLines = 6,
     )
-    SwitchRow(
-        label = stringResource(R.string.settings_llm_encode_text_base64),
-        checked = requestOptions.encodeUserTextBase64,
-        helpText = stringResource(R.string.settings_llm_encode_text_base64_hint),
-    ) { enabled ->
-        onRequestOptionsChange(
-            requestOptions.copy(
-                encodeUserTextBase64 = enabled,
-                encodeUserTextUnicode = if (enabled) false else requestOptions.encodeUserTextUnicode,
-            )
-        )
-    }
-    SwitchRow(
-        label = stringResource(R.string.settings_llm_encode_text_unicode),
-        checked = requestOptions.encodeUserTextUnicode,
-        helpText = stringResource(R.string.settings_llm_encode_text_unicode_hint),
-    ) { enabled ->
-        onRequestOptionsChange(
-            requestOptions.copy(
-                encodeUserTextUnicode = enabled,
-                encodeUserTextBase64 = if (enabled) false else requestOptions.encodeUserTextBase64,
-            )
-        )
-    }
     OutlinedTextField(
-        value = requestOptions.systemPromptSuffix,
+        value = requestOptions.resolveSystemPromptSuffix(
+            stringResource(R.string.settings_openai_system_suffix_default),
+        ),
         onValueChange = { onRequestOptionsChange(requestOptions.copy(systemPromptSuffix = it)) },
         label = { Text(stringResource(R.string.settings_openai_system_suffix)) },
         supportingText = { Text(stringResource(R.string.settings_openai_system_suffix_hint)) },
@@ -11027,6 +10983,16 @@ private fun OpenAiPromptSettings(
         minLines = 2,
         maxLines = 8,
     )
+    SettingsSearchTarget(searchTargetRegistry, R.string.settings_search_item_thinking_mode) {
+        SwitchRow(
+            label = stringResource(R.string.settings_thinking_mode),
+            checked = requestOptions.thinkingModeEnabled,
+            helpText = stringResource(R.string.settings_thinking_mode_hint),
+            onChange = { enabled ->
+                onRequestOptionsChange(requestOptions.copy(thinkingModeEnabled = enabled))
+            },
+        )
+    }
     SettingsSearchTarget(searchTargetRegistry, R.string.settings_search_item_thinking_parameter_format) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             SettingsOptionDropdown(
@@ -11039,11 +11005,6 @@ private fun OpenAiPromptSettings(
                 onValueChange = { format ->
                     onRequestOptionsChange(requestOptions.copy(thinkingParameterFormat = format))
                 },
-            )
-            Text(
-                text = stringResource(R.string.settings_thinking_parameter_format_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (requestOptions.thinkingParameterFormat ==
                 RemoteThinkingParameterFormat.CUSTOM_JSON
@@ -11078,6 +11039,72 @@ private fun OpenAiPromptSettings(
                     minLines = 2,
                     maxLines = 6,
                 )
+            }
+        }
+    }
+    if (requestOptions.thinkingModeEnabled) {
+        SettingsSearchTarget(searchTargetRegistry, R.string.settings_search_item_reasoning_effort) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val selectedEffortLabel =
+                    stringResource(reasoningEffortLabelRes(requestOptions.reasoningEffort))
+                val selectedEffortValue = when (requestOptions.reasoningEffort) {
+                    RemoteReasoningEffort.CUSTOM ->
+                        requestOptions.customReasoningEffort.trim().ifBlank { null }
+                    else -> requestOptions.reasoningEffort.wireValue
+                }
+                Text(
+                    text = selectedEffortValue?.let { wireValue ->
+                        stringResource(
+                            R.string.settings_reasoning_effort_value_with_wire,
+                            selectedEffortLabel,
+                            wireValue,
+                        )
+                    } ?: stringResource(
+                        R.string.settings_reasoning_effort_value,
+                        selectedEffortLabel,
+                    ),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Slider(
+                    value = reasoningEffortStep(requestOptions.reasoningEffort),
+                    onValueChange = { step ->
+                        val effort = reasoningEffortAtStep(step)
+                        if (effort != requestOptions.reasoningEffort) {
+                            onRequestOptionsChange(requestOptions.copy(reasoningEffort = effort))
+                        }
+                    },
+                    valueRange = 0f..RemoteReasoningEffort.entries.lastIndex.toFloat(),
+                    steps = reasoningEffortSliderSteps,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { stateDescription = selectedEffortLabel },
+                )
+                Text(
+                    text = stringResource(R.string.settings_reasoning_effort_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (requestOptions.reasoningEffort == RemoteReasoningEffort.CUSTOM) {
+                    OutlinedTextField(
+                        value = requestOptions.customReasoningEffort,
+                        onValueChange = { raw ->
+                            val sanitized = raw.filter { character ->
+                                character.isLetterOrDigit() || character in "._-"
+                            }.take(64)
+                            onRequestOptionsChange(
+                                requestOptions.copy(customReasoningEffort = sanitized)
+                            )
+                        },
+                        label = {
+                            Text(stringResource(R.string.settings_reasoning_effort_custom))
+                        },
+                        placeholder = {
+                            Text(stringResource(R.string.settings_reasoning_effort_custom_hint))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                    )
+                }
             }
         }
     }
@@ -11234,7 +11261,7 @@ internal fun translatorEngineLabelRes(
     TranslatorEngine.LOCAL_SAKURA -> R.string.settings_engine_local_sakura
     TranslatorEngine.LOCAL_HY_MT2 -> R.string.settings_engine_local_hymt2
     TranslatorEngine.LOCAL_INDEX_TRANSLATE -> R.string.settings_engine_local_index_translate
-    TranslatorEngine.LOCAL_QWEN3 -> R.string.settings_engine_local_qwen3
+    TranslatorEngine.LOCAL_GGUF -> R.string.settings_engine_local_qwen3
 }
 
 /**
@@ -11344,7 +11371,7 @@ internal fun isLocalLlmEngine(engine: TranslatorEngine): Boolean = when (engine)
     TranslatorEngine.LOCAL_SAKURA,
     TranslatorEngine.LOCAL_HY_MT2,
     TranslatorEngine.LOCAL_INDEX_TRANSLATE,
-    TranslatorEngine.LOCAL_QWEN3 -> true
+    TranslatorEngine.LOCAL_GGUF -> true
     else -> false
 }
 
@@ -11352,7 +11379,7 @@ internal fun localLlmModelKindFor(engine: TranslatorEngine): LlmModelKind? = whe
     TranslatorEngine.LOCAL_SAKURA -> LlmModelKind.SAKURA_1_5B_Q4
     TranslatorEngine.LOCAL_HY_MT2 -> LlmModelKind.HY_MT2_1_8B_Q4_K_M
     TranslatorEngine.LOCAL_INDEX_TRANSLATE -> LlmModelKind.INDEX_TRANSLATE_2B_Q4_K_M
-    TranslatorEngine.LOCAL_QWEN3 -> LlmModelKind.QWEN3_0_6B_Q8_0
+    TranslatorEngine.LOCAL_GGUF -> LlmModelKind.QWEN3_0_6B_Q8_0
     else -> null
 }
 
@@ -11428,7 +11455,8 @@ internal fun translationPresetModelIssues(
         OcrEngineKind.YOUDAO,
         OcrEngineKind.PADDLE_AI_STUDIO,
         OcrEngineKind.UMI_OCR,
-        OcrEngineKind.LUNA_OCR -> Unit
+        OcrEngineKind.LUNA_OCR,
+        OcrEngineKind.BABERU_OCR -> Unit
     }
     // Preserve the optional model readiness implementation without surfacing a hidden package as
     // a required preset download. Geometry-based orientation fallback remains available.
@@ -11554,7 +11582,8 @@ internal fun isCloudOcrEngineForUpscaleWarning(engine: OcrEngineKind): Boolean =
     OcrEngineKind.UMI_OCR,
     OcrEngineKind.LUNA_OCR,
     OcrEngineKind.PADDLE_ONNX,
-    OcrEngineKind.MANGA_OCR_JA -> false
+    OcrEngineKind.MANGA_OCR_JA,
+    OcrEngineKind.BABERU_OCR -> false
 }
 
 internal fun cloudOcrUpscaleWarningVisible(
@@ -11924,7 +11953,6 @@ private fun PaddleSection(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // 模型版本下拉选择
         var versionExpanded by remember { mutableStateOf(false) }
-        var showSupportedLanguages by remember(modelVersion) { mutableStateOf(false) }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
@@ -11978,33 +12006,10 @@ private fun PaddleSection(
                 }
             }
         }
-        TextButton(onClick = { showSupportedLanguages = true }) {
-            Text(
-                stringResource(
-                    R.string.settings_paddle_supported_languages_button,
-                    modelVersion.languageCount,
-                )
-            )
-        }
-        if (showSupportedLanguages) {
-            CatalystAlertDialog(
-                onDismissRequest = { showSupportedLanguages = false },
-                title = {
-                    Text(
-                        stringResource(
-                            R.string.settings_paddle_supported_languages_title,
-                            stringResource(modelVersion.displayNameRes),
-                        )
-                    )
-                },
-                text = { Text(stringResource(modelVersion.supportedLanguagesRes)) },
-                confirmButton = {
-                    TextButton(onClick = { showSupportedLanguages = false }) {
-                        Text(stringResource(R.string.common_close))
-                    }
-                },
-            )
-        }
+        OcrSupportedLanguagesButton(
+            modelName = stringResource(modelVersion.displayNameRes),
+            languages = OcrLanguageList(modelVersion.languageCount, modelVersion.supportedLanguagesRes),
+        )
         // 状态行
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -12069,9 +12074,36 @@ private fun PaddleSection(
     }
 }
 
-/** manga-ocr 端侧 OCR Section。与 [PaddleSection] 一一对应；唯一差异在文案与状态格式（MB vs KB）。 */
+internal data class OcrLanguageList(
+    val count: Int,
+    @androidx.annotation.StringRes val namesRes: Int,
+)
+
 @Composable
-private fun MangaOcrSection(
+private fun OcrSupportedLanguagesButton(
+    modelName: String,
+    languages: OcrLanguageList,
+) {
+    var showDialog by remember(modelName) { mutableStateOf(false) }
+    TextButton(onClick = { showDialog = true }) {
+        Text(stringResource(R.string.settings_paddle_supported_languages_button, languages.count))
+    }
+    if (showDialog) {
+        CatalystAlertDialog(
+            onDismissRequest = { showDialog = false },
+            title = { Text(stringResource(R.string.settings_paddle_supported_languages_title, modelName)) },
+            text = { Text(stringResource(languages.namesRes)) },
+            confirmButton = {
+                TextButton(onClick = { showDialog = false }) {
+                    Text(stringResource(R.string.common_close))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+internal fun MangaOcrSection(
     status: String,
     downloading: Boolean,
     modelReady: Boolean,
@@ -12079,7 +12111,9 @@ private fun MangaOcrSection(
     upgradeAvailable: Boolean,
     onDownload: () -> Unit,
     onImport: (List<android.net.Uri>) -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    modelName: String = stringResource(R.string.settings_manga_ocr_model_name),
+    supportedLanguages: OcrLanguageList? = null,
 ) {
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.GetMultipleContents()
@@ -12088,7 +12122,10 @@ private fun MangaOcrSection(
     val actionsModelReady = modelReady && !upgradeAvailable
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ModelVersionRow(stringResource(R.string.settings_manga_ocr_model_name))
+        ModelVersionRow(modelName)
+        if (supportedLanguages != null) {
+            OcrSupportedLanguagesButton(modelName, supportedLanguages)
+        }
         // 模型描述已合并到 OCR 引擎选择那段 settings_ocr_intro 的 bullet 列表里；此处不再重复显示。
 
         Row(
@@ -12131,6 +12168,7 @@ private fun MangaOcrSection(
 
         var showDeleteConfirm by remember { mutableStateOf(false) }
         OutlinedButton(
+            enabled = !downloading,
             onClick = { showDeleteConfirm = true },
             modifier = Modifier.fillMaxWidth()
         ) { Text(stringResource(R.string.settings_manga_ocr_btn_delete)) }
@@ -12394,58 +12432,27 @@ internal fun modelDownloadNetworkWarningMessageRes(
 }
 
 @Composable
-private fun menuItemLabel(id: MenuItemId, currentSkill: FloatingSkill): String = when (id) {
-        MenuItemId.LOOP,
-        MenuItemId.FULL_SCREEN_SKILL,
-        MenuItemId.INPUT_TRANSLATE_SKILL,
-        MenuItemId.GESTURE_SKILL,
-        MenuItemId.SPEECH_SKILL -> {
-            val targetSkill = checkNotNull(MenuItemRegistry.targetSkill(id, currentSkill))
-            if (targetSkill == FloatingSkill.LOOP) {
-                stringResource(R.string.settings_arc_menu_item_loop)
-            } else {
-                val targetSkillName = stringResource(
-                    when (targetSkill) {
-                        FloatingSkill.FULL_SCREEN -> R.string.menu_full_screen_skill
-                        FloatingSkill.WORD_SELECT -> R.string.menu_word_select
-                        FloatingSkill.LOOP -> error("Handled above")
-                        FloatingSkill.INPUT_TRANSLATE -> R.string.menu_input_translate
-                        FloatingSkill.GESTURE -> R.string.gesture_mode
-                        FloatingSkill.SPEECH -> R.string.menu_speech_recognition
-                    }
-                )
-                stringResource(R.string.settings_arc_menu_item_skill_format, targetSkillName)
-            }
+private fun menuItemLabel(id: MenuItemId, currentSkill: FloatingSkill): String {
+    val targetSkill = MenuItemRegistry.targetSkill(id, currentSkill)
+    return if (targetSkill != null) {
+        if (targetSkill == FloatingSkill.LOOP) {
+            stringResource(R.string.settings_arc_menu_item_loop)
+        } else {
+            val targetSkillName = stringResource(MenuItemRegistry.presentation(id, currentSkill).labelRes)
+            stringResource(R.string.settings_arc_menu_item_skill_format, targetSkillName)
         }
+    } else when (id) {
         MenuItemId.REGION -> stringResource(R.string.settings_arc_menu_item_region)
         MenuItemId.LANGUAGE_PAIR -> stringResource(R.string.settings_arc_menu_item_language_pair)
         MenuItemId.PRESET_SWITCH -> stringResource(R.string.settings_arc_menu_item_preset)
         MenuItemId.SETTINGS -> stringResource(R.string.settings_arc_menu_item_settings)
         MenuItemId.HOME -> stringResource(R.string.settings_arc_menu_item_home)
-    // 技能槽：跟弧菜单实际显示一致，文案 = 「切换主球操作 — <切换目标>」。
-    // 未来加新 FloatingSkill 值时只需扩展 menuItemIconRes / 这里的 when，无需改文案模板。
+        else -> error("Mode slot $id must have a target skill")
+    }
 }
 
-private fun menuItemIconRes(id: MenuItemId, currentSkill: FloatingSkill): Int = when (id) {
-    MenuItemId.LOOP,
-    MenuItemId.FULL_SCREEN_SKILL,
-    MenuItemId.INPUT_TRANSLATE_SKILL,
-    MenuItemId.GESTURE_SKILL,
-    MenuItemId.SPEECH_SKILL -> when (checkNotNull(MenuItemRegistry.targetSkill(id, currentSkill))) {
-        FloatingSkill.FULL_SCREEN -> R.drawable.ic_menu_full_screen
-        FloatingSkill.WORD_SELECT -> R.drawable.ic_menu_word_select
-        FloatingSkill.LOOP -> R.drawable.ic_menu_loop
-        FloatingSkill.INPUT_TRANSLATE -> R.drawable.ic_menu_input_translate
-        FloatingSkill.GESTURE -> R.drawable.ic_gesture_ball
-        FloatingSkill.SPEECH -> R.drawable.ic_menu_speech
-    }
-        MenuItemId.REGION -> R.drawable.ic_menu_region
-        MenuItemId.LANGUAGE_PAIR -> R.drawable.ic_menu_language_pair
-        MenuItemId.PRESET_SWITCH -> R.drawable.ic_menu_preset
-        MenuItemId.SETTINGS -> R.drawable.ic_menu_settings
-        MenuItemId.HOME -> R.drawable.ic_menu_home
-    // 技能槽预览要跟实际弧形菜单一致：图标表示“点击后切到的技能”。
-}
+private fun menuItemIconRes(id: MenuItemId, currentSkill: FloatingSkill): Int =
+    MenuItemRegistry.presentation(id, currentSkill).iconRes
 
 /**
  * 端侧 LLM 翻译 Section。结构与 [PaddleSection] / [MangaOcrSection] 1:1 对应：
@@ -12568,6 +12575,7 @@ private fun modelNetworkTargetLabel(target: ModelDownloadNetworkTarget): Int = w
     ModelDownloadNetworkTarget.LOCAL_LLM -> R.string.settings_model_network_target_llm
     ModelDownloadNetworkTarget.PADDLE_OCR -> R.string.settings_model_network_target_paddle
     ModelDownloadNetworkTarget.MANGA_OCR -> R.string.settings_model_network_target_manga
+    ModelDownloadNetworkTarget.BABERU_OCR -> R.string.settings_baberu_ocr_name
     ModelDownloadNetworkTarget.ORIENTATION -> R.string.settings_model_network_target_orientation
     ModelDownloadNetworkTarget.ASR -> R.string.settings_asr_title
 }

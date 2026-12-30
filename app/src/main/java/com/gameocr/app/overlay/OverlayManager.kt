@@ -15,6 +15,8 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.text.SpannableStringBuilder
 import android.text.Spannable
 import android.text.Spanned
@@ -43,6 +45,10 @@ import com.gameocr.app.data.SettingsRepository
 import com.gameocr.app.data.effectiveOverlayRenderSettings
 import com.gameocr.app.data.adaptiveOverlayActive
 import com.gameocr.app.data.TranslationBlockInteractionMode
+import com.gameocr.app.ocr.OcrPerfTrace
+import com.gameocr.app.ocr.measure
+import com.gameocr.app.ocr.BubbleClusterer.IntRect
+import com.gameocr.app.ocr.inferSourceLayoutOrientation
 import com.gameocr.app.ocr.TextBlock
 import com.gameocr.app.ocr.TextOrientation
 import com.gameocr.app.ocr.ShapeAwareBubblePatch
@@ -81,13 +87,19 @@ class OverlayManager(
     private val context: Context,
     private val settingsRepository: SettingsRepository,
     private val ioScope: CoroutineScope,
-    private val onTranslationBlockDetailRequested: (source: String, translation: String) -> Unit = { _, _ -> },
+    /** [anchorOnScreen] is the tapped block in screen pixels; the panel opens beside it when present. */
+    private val onTranslationBlockDetailRequested: (
+        source: String,
+        translation: String,
+        anchorOnScreen: Rect?,
+    ) -> Unit = { _, _, _ -> },
     private val onTranslationCorrectionRequested: (TranslationCorrectionRequest) -> Unit = {},
     private val onFloatingWindowDismissed: () -> Unit = {},
     private val onFloatingWordLookupRequested: suspend (String) -> FloatingWordLookupOutcome = { word ->
         FloatingWordLookupOutcome(word, null, null, null)
     },
     private val onFloatingWordDetailsRequested: (FloatingWordLookupOutcome) -> Unit = {},
+    private val coordinateDiagnosticReporter: (() -> (String) -> Unit)? = null,
     @Volatile var textSizeSp: Int = 14,
     @Volatile var alpha: Float = 0.85f,
     @Volatile var regionOffset: android.graphics.Point = android.graphics.Point(0, 0),
@@ -110,6 +122,8 @@ class OverlayManager(
         FloatingWindowContentMode.SRC_AND_DST,
     @Volatile var translationBlockInteractionMode: TranslationBlockInteractionMode =
         TranslationBlockInteractionMode.COPY_BUTTON,
+    /** Shows the translation / original / close pill on block results. CaptureService syncs it. */
+    @Volatile var translationSwitchButtonEnabled: Boolean = false,
     @Volatile var translationBlockSelectionSpeechAction: TtsPlaybackAction? = null,
     @Volatile var floatingWordSpeechAction: TtsPlaybackAction? = null,
     /** CUSTOM 主题的边框样式（仅 CUSTOM 主题生效）。CaptureService 同步。 */
@@ -220,6 +234,10 @@ class OverlayManager(
     private var latestPerformanceSnapshot = RuntimePerformanceSnapshot()
     // 译文 View 缓存：横排走 TextView，竖排走 VerticalTextView。updateBlockText 会按实际类型分支 setText
     private val blockViews = mutableMapOf<Int, View>()
+    private var translationSwitchView: TranslationSwitchButtonView? = null
+    /** Views hidden while the original is shown, with the visibility to restore. */
+    private val originalModeHiddenViews = mutableMapOf<View, Int>()
+    private var originalModeRootBackground: Drawable? = null
     private val blockContents = mutableMapOf<Int, TranslationBlockContent>()
     private val blockStreamingUpdateCounts = mutableMapOf<Int, Int>()
     private val blockFrameUpdateCoalescers =
@@ -468,8 +486,20 @@ class OverlayManager(
     )
 
     /** 悬浮窗口（[com.gameocr.app.data.RenderMode.FLOATING_WINDOW]）外壳。lazy 创建。 */
+    private val floatingWindowIdleTimer by lazy {
+        val handler = Handler(Looper.getMainLooper())
+        FloatingWindowIdleTimer(
+            schedule = { action, delayMs -> handler.postDelayed(action, delayMs) },
+            cancel = handler::removeCallbacks,
+            onTimeout = ::closeIdleFloatingWindow,
+        )
+    }
     private val floatingWindow: DraggableOverlayWindow by lazy {
-        DraggableOverlayWindow(context, settingsRepository, ioScope)
+        DraggableOverlayWindow(
+            context, settingsRepository, ioScope,
+            onTouchActive = { floatingWindowIdleTimer.setTouching(it) },
+            onUserInteraction = { floatingWindowIdleTimer.onActivity() },
+        )
     }
     /** 悬浮窗口唯一的连续文本宿主；流式更新会整体重建其 Spannable 内容。 */
     private var floatingContentView: StyledTranslationTextView? = null
@@ -481,8 +511,10 @@ class OverlayManager(
     private var lastFloatingPairs: MutableList<Pair<String, String>>? = null
     /** 上一次是流式还是整批显示。重建 content 时保留原渲染阶段。 */
     private var lastFloatingStreaming: Boolean = false
+    private var floatingWindowAutoHidden = false
     /** Record ids in display order while speech owns the floating window; null otherwise. */
     private var floatingSpeechRecordIds: List<Long>? = null
+    private var floatingSpeechSourceOnly = false
     private var floatingWordLookupJob: Job? = null
     private var floatingWordRequestId: Long = 0L
     private var floatingWordHighlight: FloatingWordHighlight? = null
@@ -756,6 +788,7 @@ class OverlayManager(
      */
     fun showFullScreen(pairs: List<Pair<String, String>>) {
         floatingSpeechRecordIds = null
+        floatingSpeechSourceOnly = false
         clearBlockResults()
         if (pairs.isEmpty()) {
             clearFloatingWindow()
@@ -771,14 +804,7 @@ class OverlayManager(
         }
         lastFloatingPairs = pairs.toMutableList()
         lastFloatingStreaming = false
-        floatingWindow.applySettings()
-        val content = buildFloatingContent(pairs, streaming = false)
-        if (floatingWindow.isShown()) {
-            floatingWindow.setContent(content)
-        } else {
-            floatingWindow.show(content, onDismiss = ::handleFloatingWindowUserDismiss)
-        }
-        if (floatingWindow.isShown()) raisePerformanceOverlayAboveTranslation()
+        showFloatingTranslationContent(pairs, streaming = false)
     }
 
     /**
@@ -787,6 +813,7 @@ class OverlayManager(
      */
     fun prepareFloatingWindow(sources: List<String>) {
         floatingSpeechRecordIds = null
+        floatingSpeechSourceOnly = false
         clearBlockResults()
         if (sources.isEmpty()) {
             clearFloatingWindow()
@@ -802,14 +829,21 @@ class OverlayManager(
         val placeholder = sources.map { it to "…" }
         lastFloatingPairs = placeholder.toMutableList()
         lastFloatingStreaming = true
+        showFloatingTranslationContent(placeholder, streaming = true)
+    }
+
+    private fun showFloatingTranslationContent(pairs: List<Pair<String, String>>, streaming: Boolean) {
+        floatingWindowAutoHidden = false
         floatingWindow.applySettings()
-        val content = buildFloatingContent(placeholder, streaming = true)
+        val content = buildFloatingContent(pairs, streaming)
         if (floatingWindow.isShown()) {
             floatingWindow.setContent(content)
         } else {
             floatingWindow.show(content, onDismiss = ::handleFloatingWindowUserDismiss)
         }
-        if (floatingWindow.isShown()) raisePerformanceOverlayAboveTranslation()
+        val shown = floatingWindow.isShown()
+        floatingWindowIdleTimer.setVisible(shown)
+        if (shown) raisePerformanceOverlayAboveTranslation()
     }
 
     /** 流式：更新第 [index] 段译文。需先调过 [prepareFloatingWindow]。 */
@@ -817,13 +851,23 @@ class OverlayManager(
         index: Int,
         text: String,
         phase: AdaptiveTextLayoutPhase = AdaptiveTextLayoutPhase.FINAL,
+        isTranslation: Boolean = true,
     ) {
-        lastFloatingPairs?.let { list ->
-            if (index in list.indices) {
-                val (src, _) = list[index]
-                list[index] = src to text
+        val pairs = lastFloatingPairs ?: return
+        val previous = pairs.getOrNull(index) ?: return
+        pairs[index] = previous.first to text
+        val hasTranslation = isTranslation && text.isNotBlank()
+        if (floatingWindowAutoHidden) {
+            if (!hasTranslation) {
+                if (phase == AdaptiveTextLayoutPhase.FINAL) {
+                    floatingPendingIndexes.remove(index)
+                    if (floatingPendingIndexes.isEmpty()) clearFloatingWindow()
+                }
+                return
             }
+            showFloatingTranslationContent(pairs, streaming = lastFloatingStreaming)
         }
+        if (hasTranslation) floatingWindowIdleTimer.onActivity()
         if (phase == AdaptiveTextLayoutPhase.STREAMING) {
             floatingStreamingUpdateCounts[index] = (floatingStreamingUpdateCounts[index] ?: 0) + 1
             val target = floatingContentView ?: return
@@ -885,6 +929,7 @@ class OverlayManager(
         syncLockedState: Boolean,
     ) {
         floatingWindow.applyFromSettings(settings, syncLockedState)
+        floatingWindowIdleTimer.setTimeoutSeconds(settings.floatingWindowAutoCloseSeconds)
         // 配色 / 字号 / 内容模式变了 → 重建内容，让用户在 Settings 改完立即看到效果。
         // 不在显示中或者从没渲染过则不动。
         val pairs = lastFloatingPairs ?: return
@@ -901,6 +946,11 @@ class OverlayManager(
      * the same height, including when a record above it receives its translation.
      */
     internal fun showSpeechRecords(records: List<com.gameocr.app.asr.SpeechDisplayRecord>) {
+        if (records.isNotEmpty()) {
+            floatingWindowIdleTimer.setVisible(false)
+            floatingWindowAutoHidden = false
+        }
+        val sourceOnly = records.isNotEmpty() && records.all { it.transcriptionOnly }
         val pairs = records.map { it.source to it.translation }
         val ids = records.map { it.id }
         val target = floatingContentView
@@ -915,6 +965,7 @@ class OverlayManager(
             val anchor = captureSpeechAnchor(scroll, target, previousIds, previousPairs)
             lastFloatingPairs = pairs.toMutableList()
             floatingSpeechRecordIds = ids
+            floatingSpeechSourceOnly = sourceOnly
             target.adaptiveTextLayoutPhase = AdaptiveTextLayoutPhase.FINAL
             target.text = buildFloatingWindowText(pairs)
             floatingWindow.refreshSelectableTextViews()
@@ -928,6 +979,7 @@ class OverlayManager(
         lastFloatingPairs = pairs.toMutableList()
         lastFloatingStreaming = false
         floatingSpeechRecordIds = ids
+        floatingSpeechSourceOnly = sourceOnly
         floatingWindow.applySettings()
         val content = buildFloatingContent(pairs, streaming = false)
         if (floatingWindow.isShown()) {
@@ -954,7 +1006,7 @@ class OverlayManager(
         val layout = text.layout ?: return null
         if (ids.isEmpty()) return null
         val yInText = (scroll.scrollY - text.top - text.totalPaddingTop).coerceAtLeast(0)
-        val starts = floatingWindowPairStartOffsets(pairs, floatingWindowContentMode)
+        val starts = floatingWindowPairStartOffsets(pairs, floatingWindowContentMode, floatingSpeechSourceOnly)
         val charOffset = layout.getLineStart(layout.getLineForVertical(yInText))
         val index = SpeechScrollPolicy.recordIndexAt(starts, charOffset).coerceIn(ids.indices)
         val recordTop = layout.getLineTop(layout.getLineForOffset(starts[index].coerceAtLeast(0)))
@@ -972,7 +1024,7 @@ class OverlayManager(
         androidx.core.view.OneShotPreDrawListener.add(text) {
             val layout = text.layout ?: return@add
             val (index, offset) = SpeechScrollPolicy.resolveAnchor(ids, anchor.recordId, anchor.offsetPx) ?: return@add
-            val start = floatingWindowPairStartOffsets(pairs, floatingWindowContentMode)[index].coerceAtLeast(0)
+            val start = floatingWindowPairStartOffsets(pairs, floatingWindowContentMode, floatingSpeechSourceOnly)[index].coerceAtLeast(0)
             val top = layout.getLineTop(layout.getLineForOffset(start))
             scroll.scrollTo(0, text.top + text.totalPaddingTop + top + offset)
         }
@@ -999,6 +1051,7 @@ class OverlayManager(
                 "screen=${dm.widthPixels}x${dm.heightPixels} activeBlocks=${blockViews.size}"
         )
         floatingWindow.onConfigurationChanged()
+        translationSwitchView?.refreshTheme()
         keepPerformanceOverlayOnScreen()
     }
 
@@ -1036,6 +1089,7 @@ class OverlayManager(
                 hasSelectableFloatingWindowContent(
                     lastFloatingPairs ?: pairs,
                     floatingWindowContentMode,
+                    sourceOnly = floatingSpeechSourceOnly,
                 )
             },
             speechLabel = context.getString(R.string.word_card_speak_selection),
@@ -1048,6 +1102,7 @@ class OverlayManager(
                 val index = floatingWindowTranslationIndexForSelection(
                     pairs = currentPairs,
                     mode = floatingWindowContentMode,
+                    sourceOnly = floatingSpeechSourceOnly,
                     selectionStart = contentView.selectionStart,
                     selectionEnd = contentView.selectionEnd,
                 )
@@ -1265,6 +1320,7 @@ class OverlayManager(
             textSizeSp = floatingAppearance.textSizeSp.toFloat(),
             foregroundColor = themeFgColor(floatingAppearance.theme),
             mutedColor = themeFgMutedColor(floatingAppearance.theme),
+            sourceOnly = floatingSpeechSourceOnly,
         )
     }
 
@@ -1277,7 +1333,7 @@ class OverlayManager(
         customBorderWidthDp = this@OverlayManager.customBorderWidthDp
     }
 
-    fun showBlocks(
+    internal fun showBlocks(
         blocks: List<Pair<TextBlock, String>>,
         orientation: TextOrientation = TextOrientation.HORIZONTAL_LTR,
         diagnosticId: Long? = null,
@@ -1285,9 +1341,13 @@ class OverlayManager(
         followBlockOrientations: Boolean = false,
         pixelMaskPatchPipelineEnabled: Boolean = false,
         recognizedSourcePending: Boolean = false,
+        bubbleZoomFrame: BubbleZoomFrame? = null,
+        perfTrace: OcrPerfTrace? = null,
     ) {
-        clearBlockResults()
-        if (bitmapTargetSize == null) clearFloatingWindow()
+        perfTrace.measure("display.waiting.clearPrevious") {
+            clearBlockResults()
+            if (bitmapTargetSize == null) clearFloatingWindow()
+        }
         if (blocks.isEmpty()) return
         blocksDiagnosticId = diagnosticId
         if (ocrDebugRedBoxActive) {
@@ -1296,14 +1356,21 @@ class OverlayManager(
         }
         val diagPrefix = diagnosticId.toDiagPrefix()
 
-        val root = FrameLayout(context).apply {
+        val root = if (bubbleZoomFrame != null && bitmapTargetSize == null) {
+            BubbleZoomLayout(context, bubbleZoomFrame)
+        } else {
+            FrameLayout(context)
+        }
+        root.apply {
             this.alpha = if (overlayStyleMode == OverlayStyleMode.ADAPTIVE) 1f else this@OverlayManager.alpha
         }
         val dm = context.resources.displayMetrics
         val physicalSize = physicalDisplaySize(context)
         val screenW = bitmapTargetSize?.width ?: physicalSize.width
         val screenH = bitmapTargetSize?.height ?: physicalSize.height
-        val interactionPlan = translationBlockInteractionPlan(translationBlockInteractionMode)
+        val interactionPlan = translationBlockInteractionPlan(
+            translationBlockInteractionMode,
+        )
         val defaultIsVertical = orientation == TextOrientation.VERTICAL_RTL ||
             orientation == TextOrientation.VERTICAL_LTR
         val defaultLeftToRight = orientation == TextOrientation.VERTICAL_LTR
@@ -1344,6 +1411,7 @@ class OverlayManager(
         val sourceEraseLayers = mutableListOf<Drawable>()
 
         blocks.forEachIndexed { idx, (block, dst) ->
+            val blockStartedNs = if (perfTrace == null) 0L else OcrPerfTrace.now()
             val b: Rect = block.boundingBox
             val presentationRotation = ((block.presentationRotationDegrees % 360) + 360) % 360
             val presentationQuarterTurn = presentationRotation == 90 || presentationRotation == 270
@@ -1416,16 +1484,25 @@ class OverlayManager(
             val origH = (b.bottom - b.top).coerceAtLeast(0)
             val logicalW = if (presentationQuarterTurn) origH else origW
             val logicalH = if (presentationQuarterTurn) origW else origH
-            // Read source geometry without changing it. A narrow horizontal glyph's width must
-            // not be mistaken for its height; vertical columns use their cross-axis thickness.
+            val sourceOrientation = block.layoutOrientation?.takeUnless { it == TextOrientation.UNKNOWN }
+                ?: inferSourceLayoutOrientation(
+                    sourceBoxes = block.sourceBoxes.map { source ->
+                        if (presentationQuarterTurn) IntRect(0, 0, source.height(), source.width())
+                        else IntRect(0, 0, source.width(), source.height())
+                    },
+                    blockBounds = IntRect(0, 0, logicalW, logicalH),
+                    ambiguousFallback = TextOrientation.HORIZONTAL_LTR,
+                )
+            val sourceIsVertical = sourceOrientation == TextOrientation.VERTICAL_RTL ||
+                sourceOrientation == TextOrientation.VERTICAL_LTR
             val sourceGlyphHeightPx = translationSourceGlyphHeight(
                 block.sourceBoxes.map { source ->
-                    if (isVertical != presentationQuarterTurn) source.width() else source.height()
+                    if (sourceIsVertical != presentationQuarterTurn) source.width() else source.height()
                 },
-                if (isVertical) logicalW else logicalH,
-                sourceGlyphCount = if (constrainAdaptiveBounds && isVertical)
+                if (sourceIsVertical) logicalW else logicalH,
+                sourceGlyphCount = if (constrainAdaptiveBounds && sourceIsVertical)
                     block.text.codePoints().filter { !Character.isWhitespace(it) }.count().toInt() else 0,
-                sourceLineLengthsPx = if (constrainAdaptiveBounds && isVertical) block.sourceBoxes.map {
+                sourceLineLengthsPx = if (constrainAdaptiveBounds && sourceIsVertical) block.sourceBoxes.map {
                     if (presentationQuarterTurn) it.width() else it.height()
                 }.ifEmpty { listOf(logicalH) } else emptyList(),
                 maximumHeightPx = if (constrainAdaptiveBounds)
@@ -1619,6 +1696,7 @@ class OverlayManager(
             } else {
                 val horizontalRightToLeft = blockOrientation == TextOrientation.HORIZONTAL_RTL
                 StyledTranslationTextView(context).apply horizontalView@ {
+                    perfTrace?.let { setLayoutPerfTrace(it, idx) }
                     this.horizontalRightToLeft = horizontalRightToLeft
                     reflowOcrParagraph = adaptiveStyle != null && wrapBlockText &&
                         reflowsHorizontalOcrParagraph(block.text, block.sourceBoxes.size)
@@ -1805,6 +1883,9 @@ class OverlayManager(
             )
             root.addView(view, lp)
             blockViews[idx] = view
+            if (root is BubbleZoomLayout) {
+                root.registerTextBlock(view, Rect(b).apply { offset(regionOffset.x, regionOffset.y) })
+            }
             if (bitmapTargetSize == null) configureTranslationBlockView(idx, view, interactionPlan)
             if (bitmapTargetSize == null) view.post {
                 val location = IntArray(2)
@@ -1814,6 +1895,7 @@ class OverlayManager(
                         "screenPos=(${location[0]},${location[1]}) measured=${view.width}x${view.height}"
                 )
             }
+            perfTrace?.record("display.waiting.block[$idx]", blockStartedNs)
         }
         if (sourceEraseLayers.isNotEmpty()) root.background = LayerDrawable(sourceEraseLayers.toTypedArray())
         if (bitmapTargetSize != null) {
@@ -1821,6 +1903,7 @@ class OverlayManager(
             return
         }
         root.setOnClickListener { clear() }
+        if (translationSwitchButtonEnabled) attachTranslationSwitch(root, screenW, screenH)
 
         val params = newLayoutParams(focusable = interactionPlan.windowFocusable)
         val cutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -1833,14 +1916,17 @@ class OverlayManager(
             "${diagPrefix}overlay window add host=$host screen=${screenW}x$screenH type=${params.type} " +
                 "flags=0x${params.flags.toString(16)} cutoutMode=$cutoutMode"
         )
-        val addResult = if (interactionPlan.useDecorViewActionModeHost) {
-            showBlocksInActionModeDialog(root, params)
-        } else {
-            runCatching { wm.addView(root, params) }
+        val addResult = perfTrace.measure("display.waiting.attachWindow") {
+            if (interactionPlan.useDecorViewActionModeHost) {
+                showBlocksInActionModeDialog(root, params)
+            } else {
+                runCatching { wm.addView(root, params) }
+            }
         }
         addResult
             .onSuccess { VerticalDiagnosticLog.i("${diagPrefix}overlay window added host=$host") }
             .onFailure { VerticalDiagnosticLog.w(it, "${diagPrefix}overlay window add failed host=$host") }
+        reportBlockWindowGeometry(root, params, diagnosticId, "translation/$host", addResult)
         blocksView = root
         if (addResult.isSuccess) raisePerformanceOverlayAboveTranslation()
     }
@@ -1943,14 +2029,38 @@ class OverlayManager(
         }
         root.setOnClickListener { clear() }
         val params = newLayoutParams()
-        runCatching { wm.addView(root, params) }
+        val addResult = runCatching { wm.addView(root, params) }
             .onSuccess { raisePerformanceOverlayAboveTranslation() }
             .onFailure { Timber.w(it, "Failed to show OCR debug boxes") }
+        reportBlockWindowGeometry(root, params, diagnosticId, "ocr-red-box", addResult)
         blocksView = root
         VerticalDiagnosticLog.i(
             "${diagnosticId.toDiagPrefix()}overlay OCR debug boxes count=${blocks.size} " +
                 "source=$ocrDebugShowSourceText translation=$ocrDebugShowTranslation"
         )
+    }
+
+    private fun reportBlockWindowGeometry(
+        root: FrameLayout,
+        params: WindowManager.LayoutParams,
+        diagnosticId: Long?,
+        host: String,
+        addResult: Result<Unit>,
+    ) {
+        val report = coordinateDiagnosticReporter?.invoke() ?: return
+        val prefix = "CoordinateDiag ${diagnosticId.toDiagPrefix()}overlay host=$host"
+        val request = "requested=${params.width}x${params.height} position=(${params.x},${params.y}) " +
+            "type=${params.type} flags=0x${params.flags.toString(16)} gravity=${params.gravity} " +
+            "regionOrigin=(${regionOffset.x},${regionOffset.y}) textOffset=($offsetX,$offsetY)"
+        if (addResult.isFailure) {
+            report("$prefix $request addFailed=${addResult.exceptionOrNull()?.javaClass?.simpleName}")
+            return
+        }
+        androidx.core.view.OneShotPreDrawListener.add(root) {
+            val geometry = runCatching { describeOverlayWindowGeometry(root) }
+                .getOrElse { "geometryUnavailable=${it.javaClass.simpleName}" }
+            report("$prefix $request $geometry")
+        }
     }
 
     private fun debugBoxLabel(state: OcrDebugBlockState, translation: String): String =
@@ -2036,15 +2146,39 @@ class OverlayManager(
             view.setOnLongClickListener(null)
         }
         updateTranslationBlockActionState(index)
-        if (plan.openCopyPanelOnBlockTap) {
-            view.setOnClickListener {
-                val content = blockContents[index] ?: return@setOnClickListener
-                if (!isTranslationBlockTextActionable(content.translation)) return@setOnClickListener
-                onTranslationBlockDetailRequested(content.source, content.translation)
+        configureTranslationBlockCopyGesture(view, listOf(index), nativeSelectionEnabled)
+    }
+
+    private fun configureTranslationBlockCopyGesture(view: View, indices: Collection<Int>, nativeSelectionAvailable: Boolean) {
+        when (translationBlockCopyGesture(translationBlockInteractionMode, nativeSelectionAvailable)) {
+            TranslationBlockCopyGesture.TAP_PANEL -> {
+                view.setOnLongClickListener(null)
+                view.isLongClickable = false
+                view.setOnClickListener { requestTranslationBlockDetail(indices, view) }
             }
-        } else {
-            view.setOnClickListener { clear() }
+            TranslationBlockCopyGesture.NATIVE_SELECTION -> view.setOnClickListener { clear() }
+            TranslationBlockCopyGesture.LONG_PRESS_PANEL -> {
+                view.setOnClickListener { clear() }
+                view.setOnLongClickListener {
+                    requestTranslationBlockDetail(indices, view)
+                    true
+                }
+            }
         }
+    }
+
+    /** Opens the source card for one block, or for every block a shape-aware bubble patch replaced. */
+    private fun requestTranslationBlockDetail(indices: Collection<Int>, anchor: View) {
+        val contents = indices.mapNotNull(blockContents::get)
+            .filter { isTranslationBlockTextActionable(it.translation) }
+        if (contents.isEmpty()) return
+        val location = IntArray(2)
+        anchor.getLocationOnScreen(location)
+        onTranslationBlockDetailRequested(
+            contents.joinToString("\n") { it.source },
+            contents.joinToString("\n") { it.translation },
+            Rect(location[0], location[1], location[0] + anchor.width, location[1] + anchor.height),
+        )
     }
 
     private fun updateTranslationBlockActionState(index: Int) {
@@ -2325,31 +2459,36 @@ class OverlayManager(
         patches: List<ShapeAwareBubblePatch>,
         fallbackBlockIndices: Set<Int> = emptySet(),
         diagnosticId: Long? = null,
+        perfTrace: OcrPerfTrace? = null,
     ): Int {
         val root = blocksView as? FrameLayout ?: return 0
         if (overlayStyleMode != OverlayStyleMode.ADAPTIVE) return 0
 
-        clearBubblePatches(restoreFallback = true)
+        perfTrace.measure("display.waiting.clearPatches") { clearBubblePatches(restoreFallback = true) }
         val diagPrefix = diagnosticId.toDiagPrefix()
         var displayed = 0
         val displayedPatchBlockIndices = linkedSetOf<Int>()
-        patches.forEach { patch ->
+        patches.forEachIndexed { index, patch ->
+            val node = "display.waiting.patch[$index]"
+            val patchStartedNs = if (perfTrace == null) 0L else OcrPerfTrace.now()
             val displayBounds = patch.displayBounds()
             val displayWidth = displayBounds.width.coerceAtLeast(1)
             val displayHeight = displayBounds.height.coerceAtLeast(1)
             val sourceBitmap = runCatching {
-                Bitmap.createBitmap(
-                    patch.pixels,
-                    patch.bounds.width,
-                    patch.bounds.height,
-                    Bitmap.Config.ARGB_8888,
-                )
+                perfTrace.measure("$node.createBitmap") {
+                    Bitmap.createBitmap(
+                        patch.pixels,
+                        patch.bounds.width,
+                        patch.bounds.height,
+                        Bitmap.Config.ARGB_8888,
+                    )
+                }
             }.getOrElse { error ->
                 VerticalDiagnosticLog.w(
                     error,
                     "${diagPrefix}shape patch bitmap allocation failed model=${patch.modelBubbleIndex}",
                 )
-                return@forEach
+                return@forEachIndexed
             }
             val displayBitmap = if (
                 sourceBitmap.width == displayWidth && sourceBitmap.height == displayHeight
@@ -2357,19 +2496,16 @@ class OverlayManager(
                 sourceBitmap
             } else {
                 runCatching {
-                    Bitmap.createScaledBitmap(
-                        sourceBitmap,
-                        displayWidth,
-                        displayHeight,
-                        true,
-                    )
+                    perfTrace.measure("$node.scaleBitmap") {
+                        Bitmap.createScaledBitmap(sourceBitmap, displayWidth, displayHeight, true)
+                    }
                 }.getOrElse { error ->
                     sourceBitmap.recycle()
                     VerticalDiagnosticLog.w(
                         error,
                         "${diagPrefix}shape patch scaling failed model=${patch.modelBubbleIndex}",
                     )
-                    return@forEach
+                    return@forEachIndexed
                 }.also {
                     sourceBitmap.recycle()
                 }
@@ -2377,19 +2513,29 @@ class OverlayManager(
             val view = ImageView(context).apply {
                 setImageBitmap(displayBitmap)
                 scaleType = ImageView.ScaleType.FIT_XY
-                isClickable = false
                 isFocusable = false
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                if (patch.replacesBlockViews) {
+                    // The patch hides its block views, so it inherits their configured gesture.
+                    val blockIndices = patch.blockIndices
+                    configureTranslationBlockCopyGesture(this, blockIndices, nativeSelectionAvailable = false)
+                    contentDescription = blockIndices.mapNotNull(blockContents::get)
+                        .joinToString("\n") { it.translation }
+                } else {
+                    isClickable = false
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
             }
             val layoutParams = FrameLayout.LayoutParams(displayWidth, displayHeight).apply {
                 leftMargin = displayBounds.left + regionOffset.x
                 topMargin = displayBounds.top + regionOffset.y
             }
             val added = runCatching {
-                if (patch.replacesBlockViews) {
-                    root.addView(view, layoutParams)
-                } else {
-                    root.addView(view, 0, layoutParams)
+                perfTrace.measure("$node.attachView") {
+                    if (patch.replacesBlockViews) {
+                        root.addView(view, layoutParams)
+                    } else {
+                        root.addView(view, 0, layoutParams)
+                    }
                 }
             }.onFailure { error ->
                 view.setImageDrawable(null)
@@ -2399,7 +2545,7 @@ class OverlayManager(
                     "${diagPrefix}shape patch view add failed model=${patch.modelBubbleIndex}",
                 )
             }.isSuccess
-            if (!added) return@forEach
+            if (!added) return@forEachIndexed
 
             bubblePatchViews += view
             bubblePatchBitmaps += displayBitmap
@@ -2416,6 +2562,7 @@ class OverlayManager(
                     "screen=(${layoutParams.leftMargin},${layoutParams.topMargin}) " +
                     "scale=${patch.coordinateScale} blocks=${patch.blockIndices}",
             )
+            perfTrace?.record(node, patchStartedNs)
         }
         bubblePatchHiddenBlockIndices.forEach { index ->
             blockViews[index]?.visibility = View.INVISIBLE
@@ -2433,6 +2580,11 @@ class OverlayManager(
         val missingFallbackBlockIndices = unresolvedBlockIndices - bubblePatchFallbackBlockIndices
         blockViews.forEach { (index, view) ->
             if (index !in bubblePatchHiddenBlockIndices) view.bringToFront()
+        }
+        translationSwitchView?.let { switch ->
+            // Patches can land while the original is shown; keep them hidden and the pill on top.
+            if (switch.showingOriginal) hideTranslationLayer(root, switch)
+            switch.bringToFront()
         }
         VerticalDiagnosticLog.i(
             "${diagPrefix}adaptive patch coverage translated=${fallbackBlockIndices.size} " +
@@ -2485,6 +2637,49 @@ class OverlayManager(
         updateTranslationBlockActionState(index)
     }
 
+    private fun attachTranslationSwitch(root: FrameLayout, screenW: Int, screenH: Int) {
+        val switch = TranslationSwitchButtonView(
+            context = context,
+            initialDock = TranslationSwitchDockPrefs.load(context),
+            onShowOriginalChanged = { original -> setShowingOriginal(original) },
+            onDocked = { dock -> TranslationSwitchDockPrefs.save(context, dock) },
+        )
+        switch.placeIn(screenW, screenH)
+        root.addView(switch)
+        translationSwitchView = switch
+    }
+
+    /** Flips block results between the translation and the untouched screen without re-running OCR. */
+    private fun setShowingOriginal(original: Boolean) {
+        val root = blocksView as? FrameLayout ?: return
+        val switch = translationSwitchView ?: return
+        (root as? BubbleZoomLayout)?.dismissZoom()
+        if (original) {
+            hideTranslationLayer(root, switch)
+        } else {
+            originalModeHiddenViews.forEach { (view, visibility) -> view.visibility = visibility }
+            originalModeHiddenViews.clear()
+            // Blocks covered by a shape-aware patch stay hidden behind it.
+            bubblePatchHiddenBlockIndices.forEach { index -> blockViews[index]?.visibility = View.INVISIBLE }
+            if (root.background == null) root.background = originalModeRootBackground
+            originalModeRootBackground = null
+        }
+    }
+
+    private fun hideTranslationLayer(root: FrameLayout, switch: View) {
+        for (i in 0 until root.childCount) {
+            val child = root.getChildAt(i)
+            if (child === switch || child.visibility != View.VISIBLE) continue
+            originalModeHiddenViews[child] = child.visibility
+            child.visibility = View.INVISIBLE
+        }
+        // Source-erase layers paint over the original text, so they go too.
+        if (root.background != null) {
+            originalModeRootBackground = root.background
+            root.background = null
+        }
+    }
+
     /** 贴字框必须手动关闭后循环才能继续；常驻悬浮窗口不属于阻塞结果。 */
     fun hasBlockingLoopResult(): Boolean =
         blocksView != null && blockViews.isNotEmpty()
@@ -2514,6 +2709,9 @@ class OverlayManager(
             blocksView?.let { runCatching { wm.removeView(it) } }
         }
         blocksView = null
+        translationSwitchView = null
+        originalModeHiddenViews.clear()
+        originalModeRootBackground = null
         blockViews.clear()
         blockContents.clear()
         blockPixelMaskFallbackBackgrounds.clear()
@@ -2547,14 +2745,31 @@ class OverlayManager(
 
     private fun clearFloatingWindow() {
         floatingSpeechRecordIds = null
+        floatingSpeechSourceOnly = false
+        floatingWindowAutoHidden = false
+        hideFloatingWindowView()
+        floatingPendingIndexes.clear()
+        lastFloatingPairs = null
+    }
+
+    private fun closeIdleFloatingWindow() {
+        if (floatingPendingIndexes.isEmpty()) {
+            clearFloatingWindow()
+        } else {
+            // Retain the pending batch so a later translation can reopen the window.
+            floatingWindowAutoHidden = true
+            hideFloatingWindowView()
+        }
+    }
+
+    private fun hideFloatingWindowView() {
+        floatingWindowIdleTimer.setVisible(false)
         cancelFloatingWordLookup(dismissPreview = true)
         floatingWindow.hide()
         floatingContentView = null
         floatingStreamingUpdateCounts.clear()
-        floatingPendingIndexes.clear()
         floatingFrameUpdateCoalescers.values.forEach { it.discardPending() }
         floatingFrameUpdateCoalescers.clear()
-        lastFloatingPairs = null
     }
 
     fun clear() {
@@ -2700,3 +2915,5 @@ internal fun cutoutModeLogLabel(mode: Int?): String = mode?.toString() ?: "unsup
 
 /** Within this distance of the end the reader counts as at the bottom and follows new speech. */
 private const val SPEECH_BOTTOM_SLOP_DP = 24
+
+/** Selected-button fill on the translation switch pill for every theme except Amber gold. */

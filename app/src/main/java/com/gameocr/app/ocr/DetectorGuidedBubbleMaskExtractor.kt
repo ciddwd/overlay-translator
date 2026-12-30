@@ -79,7 +79,6 @@ internal object DetectorGuidedBubbleMaskExtractor {
                 top = detection.top,
                 right = detection.right,
                 bottom = detection.bottom,
-                maskCoefficients = FloatArray(0),
             )
         }
         val assignmentStartedAtNs = System.nanoTime()

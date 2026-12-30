@@ -2,7 +2,11 @@ package com.gameocr.app.di
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.RoomDatabase
 import com.gameocr.app.BuildConfig
+import com.gameocr.app.billing.TOKEN_USAGE_DATABASE_NAME
+import com.gameocr.app.billing.TokenUsageDao
+import com.gameocr.app.billing.TokenUsageDatabase
 import com.gameocr.app.data.AndroidKeystoreSettingsSecretCipher
 import com.gameocr.app.data.SettingsSecretCipher
 import com.gameocr.app.glossary.TranslationGlossaryDao
@@ -68,7 +72,7 @@ object AppModule {
         // 明文 HTTP 仅允许私有/回环地址 + 用户显式白名单 host。详见拦截器注释。
         .addInterceptor(privateCleartextInterceptor)
         .apply {
-            if (BuildConfig.DEBUG) {
+            if (BuildConfig.DEV_BUILD) {
                 // Complete request/response logs for Debug builds only. The interceptor preserves
                 // streaming delivery and redacts credentials before writing to Logcat.
                 addInterceptor(DebugHttpWireLoggingInterceptor())
@@ -124,6 +128,25 @@ object AppModule {
     fun provideGalleryTranslationDao(
         database: GalleryTranslationDatabase,
     ): GalleryTranslationDao = database.galleryTranslationDao()
+
+    /**
+     * TRUNCATE journal keeps the whole database in one file, so Android backup (which lists the
+     * file in backup_rules / data_extraction_rules) never captures a half-written WAL.
+     */
+    @Provides
+    @Singleton
+    fun provideTokenUsageDatabase(
+        @ApplicationContext context: Context,
+    ): TokenUsageDatabase = Room.databaseBuilder(
+        context,
+        TokenUsageDatabase::class.java,
+        TOKEN_USAGE_DATABASE_NAME,
+    ).setJournalMode(RoomDatabase.JournalMode.TRUNCATE).build()
+
+    @Provides
+    fun provideTokenUsageDao(
+        database: TokenUsageDatabase,
+    ): TokenUsageDao = database.tokenUsageDao()
 }
 
 @Module

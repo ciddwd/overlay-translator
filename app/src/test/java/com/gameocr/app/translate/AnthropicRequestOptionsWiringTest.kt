@@ -64,7 +64,7 @@ class AnthropicRequestOptionsWiringTest {
             assertTrue("${engine.name}/resolved max tokens", source.contains(engine.maxTokensMarker))
             assertTrue("${engine.name}/resolved temperature", source.contains(engine.temperatureMarker))
             assertTrue("${engine.name}/resolved optional top_p", source.contains(engine.topPMarker))
-            assertFalse("${engine.name}/legacy fixed prompt", source.contains("translationPrompt("))
+            assertFalse("${engine.name}/legacy fixed prompt builder", source.contains("fun translationPrompt("))
         }
     }
 

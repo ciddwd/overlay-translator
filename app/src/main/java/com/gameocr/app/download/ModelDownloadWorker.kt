@@ -12,12 +12,14 @@ import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.gameocr.app.data.appString
 import com.gameocr.app.R
 import com.gameocr.app.asr.AsrModelId
 import com.gameocr.app.asr.AsrModelInstaller
 import com.gameocr.app.data.PaddleModelVersion
 import com.gameocr.app.llm.LlmModelInstaller
 import com.gameocr.app.llm.LlmModelKind
+import com.gameocr.app.ocr.BaberuOcrModelInstaller
 import com.gameocr.app.ocr.MangaOcrModelInstaller
 import com.gameocr.app.ocr.OrientationModelInstaller
 import com.gameocr.app.ocr.PaddleModelInstaller
@@ -34,6 +36,7 @@ class ModelDownloadWorker @AssistedInject constructor(
     private val llmInstaller: LlmModelInstaller,
     private val paddleInstaller: PaddleModelInstaller,
     private val mangaOcrInstaller: MangaOcrModelInstaller,
+    private val baberuOcrInstaller: BaberuOcrModelInstaller,
     private val orientationModelInstaller: OrientationModelInstaller,
     private val modelReadinessChecker: ModelReadinessChecker,
     private val networkTester: ModelDownloadNetworkTester,
@@ -78,7 +81,7 @@ class ModelDownloadWorker @AssistedInject constructor(
             check(specs.all { modelReadinessChecker.check(it).ready }) {
                 "Required model components did not pass the shared installation check"
             }
-            val status = applicationContext.getString(R.string.model_download_complete)
+            val status = applicationContext.appString(R.string.model_download_complete)
             publish(status, "", 1, 1, force = true, batchIndex = specs.size, batchCount = specs.size, active = false)
             Timber.i("Background model download completed id=%s specs=%d", id, specs.size)
             Result.success(terminalData(specs, status))
@@ -89,7 +92,7 @@ class ModelDownloadWorker @AssistedInject constructor(
             Timber.w(t, "Background model download failed attempt=$runAttemptCount")
             val detail = (t.message ?: t.javaClass.simpleName).take(2_000)
             val retry = ModelDownloadWorkPolicy.shouldRetry(runAttemptCount, t)
-            val status = applicationContext.getString(
+            val status = applicationContext.appString(
                 if (retry) R.string.model_download_retrying_format else R.string.model_download_failed_format,
                 detail,
             )
@@ -115,7 +118,7 @@ class ModelDownloadWorker @AssistedInject constructor(
     private suspend fun download(spec: ModelDownloadSpec, index: Int, count: Int) {
         val label = displayName(spec)
         publish(
-            applicationContext.getString(R.string.model_download_preparing_format, label, index + 1, count),
+            applicationContext.appString(R.string.model_download_preparing_format, label, index + 1, count),
             label,
             0,
             -1,
@@ -126,7 +129,7 @@ class ModelDownloadWorker @AssistedInject constructor(
         )
         val initialReadiness = modelReadinessChecker.checkArtifact(spec)
         check(initialReadiness.supported) {
-            applicationContext.getString(R.string.err_llm_device_unsupported)
+            applicationContext.appString(R.string.err_llm_device_unsupported)
         }
         if (ModelDownloadWorkPolicy.alreadyComplete(initialReadiness)) {
             Timber.i("Model download skipped because shared check is ready spec=%s", spec.encode())
@@ -134,7 +137,7 @@ class ModelDownloadWorker @AssistedInject constructor(
         }
 
         publish(
-            applicationContext.getString(R.string.model_download_starting_format, label, index + 1, count),
+            applicationContext.appString(R.string.model_download_starting_format, label, index + 1, count),
             label,
             0,
             -1,
@@ -149,28 +152,33 @@ class ModelDownloadWorker @AssistedInject constructor(
             ModelDownloadType.LLM -> {
                 val kind = LlmModelKind.valueOf(spec.variant)
                 llmInstaller.download(kind).collect { progress ->
-                    publishProgress(spec, label, index, count, progress.fileName(), progress.downloaded, progress.total, progress.done, progress.error)
+                    publishProgress(spec, index, count, progress.fileName(), progress.downloaded, progress.total, progress.done, progress.error)
                 }
             }
             ModelDownloadType.PADDLE -> {
                 val version = PaddleModelVersion.valueOf(spec.variant)
                 paddleInstaller.downloadAll(version).collect { progress ->
-                    publishProgress(spec, label, index, count, progress.file, progress.downloaded, progress.total, progress.done, progress.error)
+                    publishProgress(spec, index, count, progress.file, progress.downloaded, progress.total, progress.done, progress.error)
+                }
+            }
+            ModelDownloadType.BABERU_OCR -> {
+                baberuOcrInstaller.download().collect { progress ->
+                    publishProgress(spec, index, count, progress.file, progress.downloaded, progress.total, progress.done, error = null)
                 }
             }
             ModelDownloadType.MANGA_OCR -> {
                 mangaOcrInstaller.downloadAll().collect { progress ->
-                    publishProgress(spec, label, index, count, progress.file, progress.downloaded, progress.total, progress.done, progress.error)
+                    publishProgress(spec, index, count, progress.file, progress.downloaded, progress.total, progress.done, progress.error)
                 }
             }
             ModelDownloadType.ORIENTATION -> {
                 orientationModelInstaller.downloadAll().collect { progress ->
-                    publishProgress(spec, label, index, count, progress.file, progress.downloaded, progress.total, progress.done, progress.error)
+                    publishProgress(spec, index, count, progress.file, progress.downloaded, progress.total, progress.done, progress.error)
                 }
             }
             ModelDownloadType.ASR -> {
                 asrModelInstaller.download(AsrModelId.valueOf(spec.variant)).collect { progress ->
-                    publishProgress(spec, label, index, count, progress.file, progress.downloaded, progress.total, progress.done, progress.error, progress.verifying)
+                    publishProgress(spec, index, count, progress.file, progress.downloaded, progress.total, progress.done, progress.error, progress.verifying)
                 }
             }
         }
@@ -183,7 +191,6 @@ class ModelDownloadWorker @AssistedInject constructor(
 
     private suspend fun publishProgress(
         spec: ModelDownloadSpec,
-        label: String,
         index: Int,
         count: Int,
         file: String,
@@ -195,18 +202,20 @@ class ModelDownloadWorker @AssistedInject constructor(
     ) {
         // Same concise line everywhere this text appears: onboarding, presets and the notification.
         val status = if (error != null) {
-            applicationContext.getString(R.string.model_download_failed_format, error)
+            applicationContext.appString(R.string.model_download_failed_format, error)
         } else {
+            val currentLabel = displayName(spec)
             val name = if (count > 1) {
-                applicationContext.getString(R.string.model_download_status_batch, label, index + 1, count)
-            } else label
+                applicationContext.appString(R.string.model_download_status_batch, currentLabel, index + 1, count)
+            } else currentLabel
             val amount = ModelDownloadProgressText.percent(downloaded, total)?.let { percent ->
-                applicationContext.getString(R.string.model_download_amount_total,
+                applicationContext.appString(R.string.model_download_amount_total,
                     ModelDownloadProgressText.megabytes(downloaded), ModelDownloadProgressText.megabytes(total), percent)
-            } ?: applicationContext.getString(R.string.model_download_amount, ModelDownloadProgressText.megabytes(downloaded))
+            } ?: applicationContext.appString(R.string.model_download_amount, ModelDownloadProgressText.megabytes(downloaded))
             val speed = speedMeter.bytesPerSecond.takeIf { it > 0 }?.let {
-                "  " + applicationContext.getString(R.string.model_download_speed,
-                    android.text.format.Formatter.formatShortFileSize(applicationContext, it))
+                "  " + applicationContext.appString(R.string.model_download_speed,
+                    android.text.format.Formatter.formatShortFileSize(
+                        com.gameocr.app.data.AppLocalePrefs.wrap(applicationContext), it))
             }.orEmpty()
             "$name  $amount$speed"
         }
@@ -271,7 +280,7 @@ class ModelDownloadWorker @AssistedInject constructor(
         val cancelIntent = ModelDownloadCancelActivity.pendingIntent(applicationContext, id)
         val notification = NotificationCompat.Builder(applicationContext, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle(applicationContext.getString(R.string.model_download_notification_title))
+            .setContentTitle(applicationContext.appString(R.string.model_download_notification_title))
             .setContentText(status)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
@@ -284,7 +293,7 @@ class ModelDownloadWorker @AssistedInject constructor(
             )
             .addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
-                applicationContext.getString(R.string.model_download_cancel),
+                applicationContext.appString(R.string.model_download_cancel),
                 cancelIntent,
             )
             .build()
@@ -318,7 +327,7 @@ class ModelDownloadWorker @AssistedInject constructor(
         val manager = applicationContext.getSystemService(Service.NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel(
             NOTIFICATION_CHANNEL_ID,
-            applicationContext.getString(R.string.model_download_channel_name),
+            applicationContext.appString(R.string.model_download_channel_name),
             NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {
             setSound(null, null)
@@ -330,9 +339,10 @@ class ModelDownloadWorker @AssistedInject constructor(
 
     private fun displayName(spec: ModelDownloadSpec): String = when (spec.type) {
         ModelDownloadType.LLM -> LlmModelKind.valueOf(spec.variant).displayName
-        ModelDownloadType.PADDLE -> applicationContext.getString(PaddleModelVersion.valueOf(spec.variant).displayNameRes)
-        ModelDownloadType.MANGA_OCR -> applicationContext.getString(R.string.settings_manga_ocr_model_name)
-        ModelDownloadType.ORIENTATION -> applicationContext.getString(R.string.settings_orientation_model_name)
+        ModelDownloadType.PADDLE -> applicationContext.appString(PaddleModelVersion.valueOf(spec.variant).displayNameRes)
+        ModelDownloadType.BABERU_OCR -> applicationContext.appString(R.string.settings_baberu_ocr_name)
+        ModelDownloadType.MANGA_OCR -> applicationContext.appString(R.string.settings_manga_ocr_model_name)
+        ModelDownloadType.ORIENTATION -> applicationContext.appString(R.string.settings_orientation_model_name)
         ModelDownloadType.ASR -> AsrModelId.valueOf(spec.variant).displayName
     }
 

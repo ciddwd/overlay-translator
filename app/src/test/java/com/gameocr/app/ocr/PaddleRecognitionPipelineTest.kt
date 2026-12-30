@@ -18,6 +18,25 @@ class PaddleRecognitionPipelineTest {
         executor.shutdownNow()
     }
 
+    @Test fun maskAndRecognitionWindowsCountOnlyTheirSharedTime() {
+        data class Case(val maskStartUs: Long, val maskEndUs: Long, val expectedOverlapUs: Long)
+        val recognition = PaddleOcrStageWindow(10_000, 40_000)
+        listOf(
+            Case(0, 10, 0),
+            Case(40, 60, 0),
+            Case(0, 20, 10),
+            Case(15, 25, 10),
+            Case(30, 60, 10),
+            Case(0, 60, 30),
+            Case(20, 20, 0),
+        ).forEach { case ->
+            val mask = PaddleOcrStageWindow(case.maskStartUs * 1_000, case.maskEndUs * 1_000)
+            assertEquals(case.toString(), case.maskEndUs - case.maskStartUs, mask.durationUs)
+            assertEquals(case.toString(), case.expectedOverlapUs, mask.overlapUs(recognition))
+            assertEquals(case.toString(), case.expectedOverlapUs, recognition.overlapUs(mask))
+        }
+    }
+
     @Test fun consumesEveryBatchInOrderWithTheSameItemsAsASerialLoop() {
         val batches = listOf(listOf(3, 1), listOf(0), listOf(2, 4))
         val consumed = mutableListOf<Pair<Int, List<Int>>>()
@@ -73,6 +92,37 @@ class PaddleRecognitionPipelineTest {
         val prepared = mutableListOf<Int>()
         runPipelinedBatches(0, executor, prepared, { error("unused") }) { _, _ -> error("unused") }
         assertTrue(prepared.isEmpty())
+    }
+
+    @Test fun waitInstrumentationPreservesBatchResultsAndFailures() {
+        data class Case(val count: Int, val failedBatch: Int?, val expectedWaits: List<Int>)
+        listOf(
+            Case(0, null, emptyList()),
+            Case(2, null, listOf(0, 1)),
+            Case(3, 1, listOf(0, 1)),
+        ).forEach { case ->
+            val waits = mutableListOf<Int>()
+            val prepared = mutableListOf<Int>()
+            val consumed = mutableListOf<Int>()
+            val outcome = runCatching {
+                runPipelinedBatches(case.count, executor, prepared,
+                    prepare = { index ->
+                        check(index != case.failedBatch) { "crop failed" }
+                        listOf(index)
+                    },
+                    await = { index, wait ->
+                        waits += index
+                        wait()
+                    },
+                ) { _, items -> consumed += items }
+            }
+            val expectedItems = (0 until (case.failedBatch ?: case.count)).toList()
+            assertEquals(case.expectedWaits, waits)
+            assertEquals(expectedItems, prepared)
+            assertEquals(expectedItems, consumed)
+            assertEquals(case.failedBatch == null, outcome.isSuccess)
+            assertEquals(case.failedBatch?.let { "crop failed" }, outcome.exceptionOrNull()?.message)
+        }
     }
 
     @Test fun plannedWidthMatchesTheCropAfterVerticalRotation_tableDriven() {

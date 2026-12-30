@@ -291,6 +291,7 @@ internal object OpenAiRequestPolicy {
         networkRequestTimeoutSeconds: Int,
         textAlreadyPrepared: Boolean = false,
         conversationHistory: List<RuntimeDialogueTurn> = emptyList(),
+        defaultSystemPromptSuffix: String = OpenAiRequestOptions.DEFAULT_SYSTEM_PROMPT_SUFFIX,
     ): ResolvedOpenAiRequest {
         val normalized = options.normalized()
         val systemPrompt = resolveLanguagePlaceholders(
@@ -299,7 +300,7 @@ internal object OpenAiRequestPolicy {
             targetDisplay,
         )
         val systemSuffix = resolveLanguagePlaceholders(
-            normalized.systemPromptSuffix,
+            normalized.resolveSystemPromptSuffix(defaultSystemPromptSuffix),
             sourceDisplay,
             targetDisplay,
         )
@@ -407,6 +408,7 @@ internal object OpenAiRequestPolicy {
         .replace("{source}", sourceDisplay)
 
     internal fun encodeUserText(text: String, options: OpenAiRequestOptions): String {
+        options.runtimeSourceTransform?.let { return it(text) }
         val normalized = options.normalized()
         return when {
             normalized.encodeUserTextBase64 -> Base64.getEncoder()

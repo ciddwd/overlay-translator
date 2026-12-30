@@ -1,6 +1,10 @@
 package com.gameocr.app.translate
 
 import android.content.Context
+import com.gameocr.app.billing.TokenUsageProviders
+import com.gameocr.app.billing.TokenUsageRecorder
+import com.gameocr.app.data.appString
+import com.gameocr.app.data.translationPrompt
 import com.gameocr.app.R
 import com.gameocr.app.data.Languages
 import com.gameocr.app.data.Settings
@@ -28,6 +32,7 @@ class AnthropicTranslator @Inject constructor(
     private val json: Json,
     private val cache: TranslationCache,
     private val performanceDiagnostics: RuntimePerformanceDiagnostics,
+    private val tokenUsageRecorder: TokenUsageRecorder,
 ) : Translator {
 
     override val supportsStructuredContextBatch: Boolean = true
@@ -220,12 +225,12 @@ class AnthropicTranslator @Inject constructor(
                         throw TranslationException("HTTP ${response.code}: ${anthropicErrorDetail(raw, json)}")
                     }
                     if (stream) {
-                        readStructuredAnthropicStream(response, requestId, startedAt)
+                        readStructuredAnthropicStream(response, requestId, startedAt, settings)
                     } else {
                         val raw = response.body?.string().orEmpty()
                         val parsed = parseAnthropicResponse(raw, json)
-                            ?: throw TranslationException(appContext.getString(R.string.err_anthropic_no_text))
-                        recordInferenceMetrics(parsed.usage, startedAt)
+                            ?: throw TranslationException(appContext.appString(R.string.err_anthropic_no_text))
+                        recordInferenceMetrics(parsed.usage, startedAt, settings)
                         parsed.text
                     }
                 }
@@ -321,9 +326,10 @@ class AnthropicTranslator @Inject constructor(
         response: okhttp3.Response,
         requestId: String,
         startedAt: Long,
+        settings: Settings,
     ): String {
         val body = response.body
-            ?: throw TranslationException(appContext.getString(R.string.err_anthropic_empty_body))
+            ?: throw TranslationException(appContext.appString(R.string.err_anthropic_empty_body))
         val accumulated = StringBuilder()
         var firstTokenLogged = false
         var lineCount = 0
@@ -405,11 +411,11 @@ class AnthropicTranslator @Inject constructor(
             )
         }
         if (accumulated.isNotEmpty()) {
-            recordInferenceMetrics(usage, startedAt, firstTokenMs)
+            recordInferenceMetrics(usage, startedAt, settings, firstTokenMs)
         }
         return accumulated.toString().trim()
             .takeIf(String::isNotEmpty)
-            ?: throw TranslationException(appContext.getString(R.string.err_anthropic_no_text))
+            ?: throw TranslationException(appContext.appString(R.string.err_anthropic_no_text))
     }
 
     override suspend fun translate(source: String, settings: Settings): String? {
@@ -449,8 +455,8 @@ class AnthropicTranslator @Inject constructor(
                     throw TranslationException("HTTP ${response.code}: ${anthropicErrorDetail(raw, json)}")
                 }
                 val parsed = parseAnthropicResponse(raw, json)
-                    ?: throw TranslationException(appContext.getString(R.string.err_anthropic_no_text))
-                recordInferenceMetrics(parsed.usage, startedAt)
+                    ?: throw TranslationException(appContext.appString(R.string.err_anthropic_no_text))
+                recordInferenceMetrics(parsed.usage, startedAt, settings)
                 parsed.text
             }
         }
@@ -501,7 +507,7 @@ class AnthropicTranslator @Inject constructor(
         }
         val body = response.body ?: run {
             response.close()
-            throw TranslationException(appContext.getString(R.string.err_anthropic_empty_body))
+            throw TranslationException(appContext.appString(R.string.err_anthropic_empty_body))
         }
 
         val accumulated = StringBuilder()
@@ -545,7 +551,7 @@ class AnthropicTranslator @Inject constructor(
             response.close()
         }
         if (accumulated.isNotEmpty()) {
-            recordInferenceMetrics(usage, startedAt, firstTokenMs)
+            recordInferenceMetrics(usage, startedAt, settings, firstTokenMs)
             cache.put(cacheKey, accumulated.toString(), settings)
         }
     }.flowOn(Dispatchers.IO)
@@ -553,6 +559,7 @@ class AnthropicTranslator @Inject constructor(
     private fun recordInferenceMetrics(
         usage: AnthropicUsage?,
         startedAtMs: Long,
+        settings: Settings,
         firstTokenMs: Long? = null,
     ) {
         performanceDiagnostics.recordLlmInference(
@@ -561,23 +568,38 @@ class AnthropicTranslator @Inject constructor(
             inputTokens = usage?.inputTokens,
             outputTokens = usage?.outputTokens,
         )
+        tokenUsageRecorder.record(
+            provider = TokenUsageProviders.fromBaseUrl(settings.anthropicBaseUrl),
+            model = settings.anthropicModel,
+            usage = usage?.toTokenUsage(),
+            startedAtMs = startedAtMs,
+        )
+    }
+
+    internal suspend fun fetchModelIds(settings: Settings): List<String> = withContext(Dispatchers.IO) {
+        require(connectionValidationMessage(settings) == null)
+        val listClient = client.withApiTimeout(settings.apiTimeoutSeconds).newBuilder()
+            .followRedirects(false).followSslRedirects(false).build()
+        listClient.newCall(buildAnthropicModelsRequest(settings)).execute().use { response ->
+            if (!response.isSuccessful) throw java.io.IOException("HTTP ${response.code}")
+            parseAnthropicModelIds(response.body?.string().orEmpty(), json)
+        }
     }
 
     override suspend fun testConnection(settings: Settings): TestResult {
         connectionValidationMessage(settings)?.let { return TestResult(false, it) }
         val timedClient = client.withApiTimeout(settings.apiTimeoutSeconds)
-        val models = runCatching {
-            withContext(Dispatchers.IO) {
-                timedClient.newCall(buildAnthropicModelsRequest(settings)).execute().use { response ->
-                    if (!response.isSuccessful) return@use emptyList()
-                    parseAnthropicModelIds(response.body?.string().orEmpty(), json)
-                }
-            }
-        }.getOrDefault(emptyList())
+        val models = try {
+            fetchModelIds(settings)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptyList()
+        }
         if (models.isNotEmpty()) {
             return TestResult(
                 success = true,
-                message = appContext.getString(
+                message = appContext.appString(
                     R.string.settings_test_ok_anthropic_models_format,
                     models.size,
                 ),
@@ -585,7 +607,7 @@ class AnthropicTranslator @Inject constructor(
             )
         }
         if (settings.anthropicModel.isBlank()) {
-            return TestResult(false, appContext.getString(R.string.err_anthropic_no_model))
+            return TestResult(false, appContext.appString(R.string.err_anthropic_no_model))
         }
 
         val request = buildAnthropicMessageRequest(
@@ -614,7 +636,7 @@ class AnthropicTranslator @Inject constructor(
                     val latency = System.currentTimeMillis() - startedAt
                     TestResult(
                         true,
-                        appContext.getString(
+                        appContext.appString(
                             R.string.settings_test_ok_anthropic_message_format,
                             settings.anthropicModel,
                             latency.toInt(),
@@ -643,11 +665,13 @@ class AnthropicTranslator @Inject constructor(
 
         val targetDisplay = Languages.nameOf(appContext, settings.targetLang)
         val sourceDisplay = Languages.nameOf(appContext, settings.sourceLang)
-        val systemPrompt = if (compact) {
-            compactDictionaryPrompt(sourceDisplay, targetDisplay)
-        } else {
-            fullDictionaryPrompt(sourceDisplay, targetDisplay) + settings.runtimeTranslationContext
-        }
+        val systemPrompt = DictionaryPromptPolicy.resolve(
+            appContext,
+            settings.runtimeTranslationContext,
+            sourceDisplay,
+            targetDisplay,
+            compact,
+        )
         val request = buildAnthropicMessageRequest(
             settings = settings,
             systemPrompt = systemPrompt,
@@ -663,6 +687,7 @@ class AnthropicTranslator @Inject constructor(
         TranslationRequestAudit.log(
             requestId, "ANTHROPIC", if (compact) "dictionary_compact" else "dictionary", false, request,
         )
+        val wordStartedAt = System.currentTimeMillis()
         val raw = runCatching {
             withContext(Dispatchers.IO) {
                 client.withApiTimeout(settings.apiTimeoutSeconds).newCall(request).execute().use { response ->
@@ -671,7 +696,9 @@ class AnthropicTranslator @Inject constructor(
                         Timber.w("Anthropic translateWord HTTP %d: %s", response.code, body.take(200))
                         return@use null
                     }
-                    parseAnthropicResponseText(body, json)
+                    parseAnthropicResponse(body, json)
+                        ?.also { recordInferenceMetrics(it.usage, wordStartedAt, settings) }
+                        ?.text
                 }
             }
         }.getOrNull() ?: return null
@@ -683,15 +710,15 @@ class AnthropicTranslator @Inject constructor(
     }
 
     private fun validationMessage(settings: Settings): String? = when {
-        settings.anthropicBaseUrl.isBlank() -> appContext.getString(R.string.err_anthropic_no_base_url)
-        settings.anthropicApiKey.isBlank() -> appContext.getString(R.string.err_anthropic_no_api_key)
-        settings.anthropicModel.isBlank() -> appContext.getString(R.string.err_anthropic_no_model)
+        settings.anthropicBaseUrl.isBlank() -> appContext.appString(R.string.err_anthropic_no_base_url)
+        settings.anthropicApiKey.isBlank() -> appContext.appString(R.string.err_anthropic_no_api_key)
+        settings.anthropicModel.isBlank() -> appContext.appString(R.string.err_anthropic_no_model)
         else -> null
     }
 
     private fun connectionValidationMessage(settings: Settings): String? = when {
-        settings.anthropicBaseUrl.isBlank() -> appContext.getString(R.string.err_anthropic_no_base_url)
-        settings.anthropicApiKey.isBlank() -> appContext.getString(R.string.err_anthropic_no_api_key)
+        settings.anthropicBaseUrl.isBlank() -> appContext.appString(R.string.err_anthropic_no_base_url)
+        settings.anthropicApiKey.isBlank() -> appContext.appString(R.string.err_anthropic_no_api_key)
         else -> null
     }
 
@@ -705,11 +732,15 @@ class AnthropicTranslator @Inject constructor(
         val sourceDisplay = Languages.nameOf(appContext, settings.sourceLang)
         return OpenAiRequestPolicy.resolve(
             text = text,
-            systemPromptTemplate = settings.promptTemplate,
+            systemPromptTemplate = appContext.translationPrompt(
+                settings.promptTemplate,
+                appContext.appString(R.string.default_prompt),
+            ),
             sourceDisplay = sourceDisplay,
             targetDisplay = targetDisplay,
             runtimeContext = runtimeContext,
             options = settings.openAiRequestOptions,
+            defaultSystemPromptSuffix = appContext.appString(R.string.settings_openai_system_suffix_default),
             networkRequestTimeoutSeconds = settings.apiTimeoutSeconds,
             textAlreadyPrepared = textAlreadyPrepared,
             conversationHistory = settings.runtimeTranslationPromptContext

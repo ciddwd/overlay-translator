@@ -45,12 +45,15 @@ class InputTranslationAccessibilityWiringTest {
         ).readText()
         val blacklistCheck = captureService.indexOf("InputTranslationAppPolicy.isBlocked(")
         val focusedInputRead = captureService.indexOf(
-            "GameOcrAccessibilityService.captureFocusedInput()"
+            "GameOcrAccessibilityService.captureFocusedInput("
         )
         assertTrue(
             "blocked apps must be rejected before reading the focused editor",
             blacklistCheck >= 0 && blacklistCheck < focusedInputRead,
         )
+        val api33 = moduleFile("src/main/res/xml-v33/a11y_config.xml").readText()
+        assertTrue(api33.contains("flagInputMethodEditor"))
+        assertTrue(api33.contains("android:canTakeScreenshot=\"true\""))
     }
 
     private fun moduleFile(path: String): File = listOf(File(path), File("app", path))

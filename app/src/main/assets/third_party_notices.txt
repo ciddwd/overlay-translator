@@ -22,8 +22,9 @@ family are grouped together.
 Apache License 2.0
 ------------------
 
-- AndroidX: Activity, AppCompat, Compose, Core, DataStore, DynamicAnimation,
-  ExifInterface, Hilt integration, Lifecycle, Navigation, Room and WorkManager
+- AndroidX: Activity, AppCompat, Compose, Core, DataStore,
+  DynamicAnimation, ExifInterface, Hilt integration, Lifecycle, Navigation, Room
+  and WorkManager
   https://github.com/androidx/androidx
 - Material Components for Android 1.12.0
   https://github.com/material-components/material-components-android
@@ -83,6 +84,9 @@ MIT License
   https://github.com/yhirose/cpp-httplib
 - SPIRV-Headers — Copyright (c) 2015-2024 The Khronos Group Inc.
   https://github.com/KhronosGroup/SPIRV-Headers
+- Lua 5.4.9 (embedded for translation pre/post-processing scripts) —
+  Copyright (c) 1994-2026 Lua.org, PUC-Rio
+  https://www.lua.org/license.html
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of
 this software and associated documentation files (the "Software"), to deal in
@@ -150,6 +154,12 @@ rendering.
   https://huggingface.co/ogkalu/comic-text-and-bubble-detector
   https://github.com/ogkalu2/comic-translate
 
+- BubblePop by letmutex (Apache License 2.0).
+  Official web-demo/assets/model.onnx bundled unchanged as models/bubblepop/model_fp32.onnx.
+  SHA-256 6A3973677F55B4CAC1618714E0565AF5F41C9A2158068353ABD98E115DE4E319
+  https://github.com/letmutex/bubble-pop/blob/273bd2c2a1231225e9611ccf5ee955c4bc3f4ece/web-demo/assets/model.onnx
+  https://github.com/letmutex/bubble-pop/blob/273bd2c2a1231225e9611ccf5ee955c4bc3f4ece/LICENSE
+
 Optional model downloads
 ========================
 
@@ -187,6 +197,8 @@ to downloading, using, modifying and redistributing those weights.
 - Tencent Hy-MT2-1.8B-GGUF is licensed under Apache License 2.0.
   Copyright (C) 2026 Tencent. All rights reserved.
   https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF
+- Tencent Hy-MT3-1.8B-GGUF is licensed under Apache License 2.0.
+  https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF
 - Sakura-1.5B-Qwen2.5-v1.0 is published by the SakuraLLM project under Creative
   Commons Attribution-NonCommercial-ShareAlike 4.0 International
   (CC BY-NC-SA 4.0). The application downloads an unmodified Q5_K_S GGUF

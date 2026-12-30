@@ -213,6 +213,24 @@ internal fun adaptiveLargestFittingTextSizePx(
     )
 }
 
+/** Keep the largest multiline fallback while looking for a preferred single-line fit. */
+internal fun adaptiveHorizontalFittingTextSizePx(
+    range: TranslationGlyphSizeRange,
+    maxLines: Int,
+    preferSingleLine: Boolean,
+    fittingLineCount: (Int) -> Int?,
+): Int {
+    var multilineFallback: Int? = null
+    val result = adaptiveLargestFittingTextSizePx(range.minPx, range.targetPx) { size ->
+        val lines = fittingLineCount(size) ?: return@adaptiveLargestFittingTextSizePx false
+        if (preferSingleLine && multilineFallback == null && lines <= maxLines) {
+            multilineFallback = size
+        }
+        lines <= if (preferSingleLine) 1 else maxLines
+    }
+    return if (result.fits) result.sizePx else multilineFallback ?: result.sizePx
+}
+
 internal fun adaptiveHorizontalOverflowHeight(
     currentHeightPx: Int,
     contentHeightPx: Int,

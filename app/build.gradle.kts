@@ -135,6 +135,11 @@ android {
         targetSdk = 35
         versionCode = 21
         versionName = "0.4.8"
+        buildConfigField(
+            "boolean",
+            "COORDINATE_DIAGNOSTICS",
+            providers.gradleProperty("coordinateDiagnostics").orElse("false").get().toBooleanStrict().toString(),
+        )
 
         // Controlled local-LLM A/B switch. PP remains device-policy selected (6 on the
         // target 8-core phone); TG can be rebuilt as 4 or 6 without source changes.
@@ -182,11 +187,16 @@ android {
                 signingConfig = signingConfigs.getByName("release")
             }
             buildConfigField("boolean", "MANGA_OCR_SPECULATIVE", mangaOcrSpeculative.toString())
+            buildConfigField("boolean", "DEV_BUILD", "false")
         }
         debug {
             applicationIdSuffix = ".debug"
-            isDebuggable = true
+            // Not debuggable, so ART applies src/main/baseline-prof.txt and debug timings match
+            // what users get. Developer-only behavior (logs, perf traces, audits) is gated on
+            // BuildConfig.DEV_BUILD instead of BuildConfig.DEBUG, which follows isDebuggable.
+            isDebuggable = false
             buildConfigField("boolean", "MANGA_OCR_SPECULATIVE", mangaOcrSpeculative.toString())
+            buildConfigField("boolean", "DEV_BUILD", "true")
         }
     }
 
@@ -210,8 +220,20 @@ android {
     }
 
     sourceSets {
+        // Opt in with :app:testDebugUnitTest -PocrBenchmarks=true --tests "*BenchmarkTest"
+        if (providers.gradleProperty("ocrBenchmarks").orNull == "true") {
+            getByName("test").java.srcDir("src/benchmark/java")
+        }
         getByName("main") {
             jniLibs.srcDir(prepareOnnxRuntime.flatMap { it.outputDir.dir("jni") })
+        }
+    }
+
+    // Sandboxed Lua 5.4 runtime for user translation pre/post-processing scripts.
+    externalNativeBuild {
+        cmake {
+            path("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
         }
     }
 
@@ -280,6 +302,7 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.exifinterface)
+
 
     // 物理动画：悬浮球松手吸边用 SpringAnimation
     implementation(libs.androidx.dynamicanimation)

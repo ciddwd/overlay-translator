@@ -9,6 +9,67 @@ import org.junit.Test
 
 class GalleryImportPolicyTest {
     @Test
+    fun foldersSortByNaturalFileNameWithMissingMetadataFallbacks() {
+        val entries = listOf(
+            GalleryImportEntry("unknown"),
+            GalleryImportEntry("ten", "chapter2-page10.jpg", 1),
+            GalleryImportEntry("newer", dateMs = 20),
+            GalleryImportEntry("chapterTen", "chapter10-page1.jpg"),
+            GalleryImportEntry("two", "Chapter2-page2.jpg", 50),
+            GalleryImportEntry("older", " ", 10),
+            GalleryImportEntry("one", "chapter2-page1.jpg"),
+            GalleryImportEntry("large", "chapter2-page999999999999999999999.jpg"),
+            GalleryImportEntry("anotherUnknown"),
+        )
+        val expected = listOf(
+            "one", "two", "ten", "large", "chapterTen", "older", "newer", "anotherUnknown", "unknown",
+        )
+
+        assertEquals(expected, GalleryImportPolicy.orderFolderEntries(entries).map { it.uri })
+        assertEquals(expected, GalleryImportPolicy.orderFolderEntries(entries.reversed()).map { it.uri })
+    }
+
+    @Test
+    fun selectionSortKeepsOnlySelectedImagesAndPutsMissingMetadataLast() {
+        val entries = listOf(
+            GalleryImportEntry("ten", "10.jpg", 10),
+            GalleryImportEntry("removed", "1.jpg", 2),
+            GalleryImportEntry("two", "2.jpg", 30),
+            GalleryImportEntry("three", "3.jpg"),
+        )
+        val selected = listOf("three", "two", "ten", "unknown")
+        val cases = mapOf(
+            GalleryImportOrder.SOURCE to listOf("ten", "two", "three", "unknown"),
+            GalleryImportOrder.NAME_ASCENDING to listOf("two", "three", "ten", "unknown"),
+            GalleryImportOrder.NAME_DESCENDING to listOf("ten", "three", "two", "unknown"),
+            GalleryImportOrder.DATE_ASCENDING to listOf("ten", "two", "three", "unknown"),
+            GalleryImportOrder.DATE_DESCENDING to listOf("two", "ten", "three", "unknown"),
+            GalleryImportOrder.MANUAL to selected,
+        )
+        cases.forEach { (order, expected) ->
+            assertEquals(order.name, expected, GalleryImportPolicy.orderSelection(selected, entries, order))
+        }
+    }
+
+    @Test
+    fun manualMovesUseTheDisplayedOrderBeforeApplyingTheTaskLimit() {
+        val selected = (1..102).map { "u$it" }
+        val cases = listOf(
+            Triple("u102", "u1", listOf("u102") + selected.dropLast(1)),
+            Triple("u1", "u102", selected.drop(1) + "u1"),
+            Triple("u102", "u102", selected),
+            Triple("missing", "u1", selected),
+            Triple("u1", "missing", selected),
+        )
+        cases.forEach { (from, to, expected) ->
+            val moved = GalleryImportPolicy.moveSelection(selected, from, to)
+            assertEquals(expected, moved)
+            assertEquals(expected, GalleryImportPolicy.parts(moved, GalleryImportKind.FOLDER, GallerySplitMode.SPLIT).flatten())
+            assertEquals(expected.take(100), GalleryImportPolicy.parts(moved, GalleryImportKind.FOLDER, GallerySplitMode.FIRST_ONLY).single())
+        }
+    }
+
+    @Test
     fun partsRespectTheTaskLimitPerSource() {
         val uris = (1..148).map { "u$it" }
         data class Case(val kind: GalleryImportKind, val mode: GallerySplitMode, val input: List<String>, val sizes: List<Int>)

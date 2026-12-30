@@ -1,7 +1,10 @@
 package com.gameocr.app.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -57,12 +60,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,8 +86,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
+import androidx.core.app.ActivityCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.gameocr.app.R
 import com.gameocr.app.gallery.GalleryAlbum
 import com.gameocr.app.gallery.GalleryImageDecoder
@@ -121,6 +131,101 @@ internal fun currentGalleryPhotoAccess(context: Context): GalleryPhotoAccess =
         ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
     }
 
+internal enum class GalleryPhotoPermissionAction { OPEN_ALBUMS, RESELECT_PHOTOS, REQUEST_PERMISSION, OPEN_SETTINGS }
+
+internal fun galleryPhotoPermissionAction(
+    sdk: Int,
+    access: GalleryPhotoAccess,
+    wasRequested: (String) -> Boolean,
+    shouldShowRationale: (String) -> Boolean,
+): GalleryPhotoPermissionAction {
+    if (access == GalleryPhotoAccess.FULL) return GalleryPhotoPermissionAction.OPEN_ALBUMS
+    // A limited grant can contain no photos. Each explicit album entry must allow reselection.
+    if (access == GalleryPhotoAccess.PARTIAL) return GalleryPhotoPermissionAction.RESELECT_PHOTOS
+    val permissions = galleryPhotoPermissions(sdk)
+    return if (permissions.all(wasRequested) && permissions.none(shouldShowRationale)) {
+        GalleryPhotoPermissionAction.OPEN_SETTINGS
+    } else {
+        GalleryPhotoPermissionAction.REQUEST_PERMISSION
+    }
+}
+
+private tailrec fun galleryPermissionActivity(context: Context): Activity? = when (context) {
+    is Activity -> context
+    is ContextWrapper -> galleryPermissionActivity(context.baseContext)
+    else -> null
+}
+
+/** Shared by task creation and album access management; requests only follow a user action. */
+@Composable
+private fun rememberGalleryPhotoPermissionRequest(
+    onResult: (GalleryPhotoAccess) -> Unit,
+): () -> Unit {
+    val context = LocalContext.current
+    val activity = remember(context) { galleryPermissionActivity(context) }
+    val history = remember(context) {
+        context.getSharedPreferences("gallery_photo_access", Context.MODE_PRIVATE)
+    }
+    val permissions = remember { galleryPhotoPermissions(Build.VERSION.SDK_INT) }
+    val currentResult by rememberUpdatedState(onResult)
+    var showAccessSheet by rememberSaveable { mutableStateOf(false) }
+    fun action() = galleryPhotoPermissionAction(
+        sdk = Build.VERSION.SDK_INT,
+        access = currentGalleryPhotoAccess(context),
+        wasRequested = { history.getBoolean(it, false) },
+        shouldShowRationale = {
+            activity?.let { owner -> ActivityCompat.shouldShowRequestPermissionRationale(owner, it) } ?: true
+        },
+    )
+    fun finishRequest() {
+        val access = currentGalleryPhotoAccess(context)
+        if (access != GalleryPhotoAccess.NONE) {
+            // A later revocation or automatic reset must be allowed to request again.
+            history.edit().apply { permissions.forEach { remove(it) } }.apply()
+        }
+        // Continue with the result without requesting again; reselection needs another user tap.
+        currentResult(access)
+    }
+    val permissionRequest = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { finishRequest() }
+    val settingsRequest = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { finishRequest() }
+    fun launchPermissionRequest() {
+        history.edit().apply { permissions.forEach { putBoolean(it, true) } }.apply()
+        permissionRequest.launch(permissions)
+    }
+    if (showAccessSheet) {
+        GalleryPhotoAccessSheet(
+            openSettings = action() == GalleryPhotoPermissionAction.OPEN_SETTINGS,
+            onContinue = {
+                showAccessSheet = false
+                when (action()) {
+                    GalleryPhotoPermissionAction.OPEN_ALBUMS -> finishRequest()
+                    GalleryPhotoPermissionAction.RESELECT_PHOTOS,
+                    GalleryPhotoPermissionAction.REQUEST_PERMISSION -> launchPermissionRequest()
+                    GalleryPhotoPermissionAction.OPEN_SETTINGS -> settingsRequest.launch(
+                        Intent(
+                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", context.packageName, null),
+                        )
+                    )
+                }
+            },
+            onDismiss = { showAccessSheet = false },
+        )
+    }
+    return {
+        when (action()) {
+            GalleryPhotoPermissionAction.OPEN_ALBUMS -> finishRequest()
+            GalleryPhotoPermissionAction.RESELECT_PHOTOS -> launchPermissionRequest()
+            GalleryPhotoPermissionAction.REQUEST_PERMISSION,
+            GalleryPhotoPermissionAction.OPEN_SETTINGS -> showAccessSheet = true
+        }
+    }
+}
+
 @HiltViewModel
 class GalleryImportViewModel @Inject constructor(
     val mediaSources: GalleryMediaSources,
@@ -133,7 +238,6 @@ internal data class GallerySplitRequest(val source: GalleryImportSource)
 @Stable
 internal class GalleryImportState {
     var sourceSheet by mutableStateOf(false)
-    var accessExplainer by mutableStateOf(false)
     var readingFolder by mutableStateOf(false)
     var split by mutableStateOf<GallerySplitRequest?>(null)
     /** Set after the last photo-access request was refused; the album row then says so. */
@@ -152,7 +256,6 @@ internal fun GalleryImportHost(
     onOpenAlbums: () -> Unit,
     onMessage: (String) -> Unit,
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val viewModel: GalleryImportViewModel = hiltViewModel()
     val folderEmpty = stringResource(R.string.gallery_import_folder_empty)
@@ -180,10 +283,8 @@ internal fun GalleryImportHost(
             }
         }
     }
-    val permissionRequest = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-        val denied = currentGalleryPhotoAccess(context) == GalleryPhotoAccess.NONE
+    val requestPhotoAccess = rememberGalleryPhotoPermissionRequest { access ->
+        val denied = access == GalleryPhotoAccess.NONE
         state.albumDenied = denied
         if (denied) onMessage(accessDenied) else onOpenAlbums()
     }
@@ -197,26 +298,13 @@ internal fun GalleryImportHost(
             },
             onChooseAlbum = {
                 state.sourceSheet = false
-                if (currentGalleryPhotoAccess(context) == GalleryPhotoAccess.NONE) {
-                    state.accessExplainer = true
-                } else {
-                    onOpenAlbums()
-                }
+                requestPhotoAccess()
             },
             onChooseFolder = {
                 state.sourceSheet = false
                 folderPicker.launch(null)
             },
             onDismiss = { state.sourceSheet = false },
-        )
-    }
-    if (state.accessExplainer) {
-        GalleryPhotoAccessSheet(
-            onContinue = {
-                state.accessExplainer = false
-                permissionRequest.launch(galleryPhotoPermissions(Build.VERSION.SDK_INT))
-            },
-            onDismiss = { state.accessExplainer = false },
         )
     }
     if (state.readingFolder) {
@@ -291,7 +379,7 @@ private fun GalleryImportSourceSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun GalleryPhotoAccessSheet(onContinue: () -> Unit, onDismiss: () -> Unit) {
+private fun GalleryPhotoAccessSheet(openSettings: Boolean, onContinue: () -> Unit, onDismiss: () -> Unit) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -304,12 +392,11 @@ private fun GalleryPhotoAccessSheet(onContinue: () -> Unit, onDismiss: () -> Uni
             HomeIconTile(Icons.Outlined.PhotoAlbum)
             Text(stringResource(R.string.gallery_access_title), style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold)
-            Text(stringResource(R.string.gallery_access_message), style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(stringResource(R.string.gallery_access_alt), style = MaterialTheme.typography.bodySmall,
+            Text(stringResource(if (openSettings) R.string.gallery_access_settings_message else R.string.gallery_access_message),
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Button(modifier = Modifier.fillMaxWidth().height(52.dp), onClick = onContinue) {
-                Text(stringResource(R.string.gallery_access_continue))
+                Text(stringResource(if (openSettings) R.string.gesture_action_settings else R.string.gallery_access_continue))
             }
             TextButton(modifier = Modifier.fillMaxWidth(), onClick = onDismiss) {
                 Text(stringResource(R.string.gallery_access_not_now))
@@ -419,12 +506,23 @@ fun GalleryAlbumPickerScreen(
     var split by remember { mutableStateOf<GalleryImportSource?>(null) }
     var loadingAlbum by remember { mutableStateOf(false) }
     var albums by remember { mutableStateOf<List<GalleryAlbum>?>(null) }
-    LaunchedEffect(refresh) {
-        albums = viewModel.mediaSources.albums()
+    LaunchedEffect(refresh, access) {
+        albums = if (access == GalleryPhotoAccess.NONE) emptyList() else viewModel.mediaSources.albums()
     }
-    val manageAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        access = currentGalleryPhotoAccess(context)
+    val manageAccess = rememberGalleryPhotoPermissionRequest {
+        access = it
         refresh++
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                access = currentGalleryPhotoAccess(context)
+                refresh++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     BackHandler(onBack = onBack)
 
@@ -441,7 +539,7 @@ fun GalleryAlbumPickerScreen(
         },
     ) { inner ->
         Column(Modifier.fillMaxSize().padding(inner)) {
-            AnimatedVisibility(visible = access == GalleryPhotoAccess.PARTIAL) {
+            AnimatedVisibility(visible = access != GalleryPhotoAccess.FULL) {
                 Row(
                     modifier = Modifier
                         .padding(horizontal = 16.dp, vertical = 4.dp)
@@ -451,12 +549,12 @@ fun GalleryAlbumPickerScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        stringResource(R.string.gallery_albums_partial),
+                        stringResource(if (access == GalleryPhotoAccess.PARTIAL) R.string.gallery_albums_partial else R.string.gallery_access_denied),
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.bodySmall,
                         color = HomeStatusColors.warn(),
                     )
-                    TextButton(onClick = { manageAccess.launch(galleryPhotoPermissions(Build.VERSION.SDK_INT)) }) {
+                    TextButton(onClick = manageAccess) {
                         Text(stringResource(R.string.gallery_albums_manage), color = HomeStatusColors.warn(),
                             fontWeight = FontWeight.Bold)
                     }
@@ -646,7 +744,7 @@ internal fun GallerySourceCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    stringResource(R.string.gallery_confirm_source_picked_sub, imageCount),
+                    stringResource(R.string.gallery_confirm_count, imageCount),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -47,9 +47,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.work.WorkInfo
 import com.gameocr.app.R
+import com.gameocr.app.translate.TestResult
 import com.gameocr.app.asr.AsrImportResult
 import com.gameocr.app.asr.AsrModelId
 import com.gameocr.app.data.AsrDisplayPolicy
+import com.gameocr.app.data.AsrAudioSource
 import com.gameocr.app.data.AsrCloudModel
 import com.gameocr.app.data.AsrCloudProvider
 import com.gameocr.app.data.AsrEngineKind
@@ -129,6 +131,7 @@ internal fun AsrSettingsSection(
     onSaved: (Settings) -> Unit,
     onCredentialsEdited: ((Settings) -> Settings) -> Unit,
     advancedExpanded: Boolean,
+    savedDeepSeekToolsApiKey: String = "",
     onAdvancedExpandedChange: (Boolean) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -208,6 +211,7 @@ internal fun AsrSettingsSection(
                 AsrCloudProvider.ALIYUN to R.string.settings_asr_aliyun,
                 AsrCloudProvider.TENCENT to R.string.settings_ocr_tencent,
                 AsrCloudProvider.VOLCENGINE to R.string.settings_engine_volc,
+                AsrCloudProvider.DEEPSEEK to R.string.deepseek_provider_name,
             ).forEach { (option, label) ->
                 EngineChip(provider, option, stringResource(label), enabled = settings != null,
                     selected = engine.isCloud && provider == option) { picked ->
@@ -228,13 +232,40 @@ internal fun AsrSettingsSection(
                 save = ::save,
             )
         } else {
-            CloudEngineSection(settings = settings, viewModel = viewModel, save = ::save, onCredentialsEdited = onCredentialsEdited)
+            CloudEngineSection(
+                settings = settings,
+                onFetchOpenAiModels = viewModel::fetchAsrModels,
+                save = ::save,
+                onCredentialsEdited = onCredentialsEdited,
+                savedDeepSeekToolsApiKey = savedDeepSeekToolsApiKey,
+            )
         }
+
+        Text(stringResource(R.string.settings_asr_audio_source), style = MaterialTheme.typography.labelLarge)
+        SettingsChoiceRow(Modifier.fillMaxWidth()) {
+            AsrAudioSource.entries.forEach { option ->
+                SettingsChoiceButton(
+                    selected = (settings?.asrAudioSource ?: AsrAudioSource.SYSTEM_AUDIO) == option,
+                    enabled = settings != null,
+                    onClick = { save { it.copy(asrAudioSource = option) } },
+                    label = { Text(stringResource(if (option == AsrAudioSource.SYSTEM_AUDIO)
+                        R.string.settings_asr_system_audio else R.string.settings_asr_microphone)) },
+                )
+            }
+        }
+        SwitchRow(label = stringResource(R.string.settings_asr_transcription_only),
+            checked = settings?.let(com.gameocr.app.data.AsrTranscriptionPolicy::enabled) == true,
+            enabled = settings?.let(com.gameocr.app.data.AsrTranscriptionPolicy::supported) == true,
+            onChange = { enabled -> save { it.copy(asrTranscriptionOnly = enabled) } })
 
         val languageOptions = AsrLanguagePolicy.options(engine, cloudModel, provider, connections)
         if (languageOptions.isEmpty()) {
             Text(stringResource(R.string.settings_asr_language), style = MaterialTheme.typography.labelLarge)
             Text(stringResource(R.string.settings_asr_language_zh_en), style = MaterialTheme.typography.bodyMedium)
+        } else if (engine.isCloud && provider == AsrCloudProvider.DEEPSEEK) {
+            // No language parameter exists; show the automatic behavior instead of a one-item picker.
+            Text(stringResource(R.string.settings_asr_language), style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(R.string.settings_asr_language_auto), style = MaterialTheme.typography.bodyMedium)
         } else {
             SettingsOptionDropdown(
                 label = stringResource(R.string.settings_asr_language),
@@ -438,8 +469,13 @@ private fun OnDeviceModelSection(
 }
 
 @Composable
-private fun CloudEngineSection(settings: Settings?, viewModel: SettingsViewModel, save: ((Settings) -> Settings) -> Unit,
-    onCredentialsEdited: ((Settings) -> Settings) -> Unit) {
+internal fun CloudEngineSection(
+    settings: Settings?,
+    onFetchOpenAiModels: suspend (Settings) -> TestResult,
+    save: ((Settings) -> Settings) -> Unit,
+    onCredentialsEdited: ((Settings) -> Settings) -> Unit,
+    savedDeepSeekToolsApiKey: String,
+) {
     val provider = settings?.asrCloudProvider ?: AsrCloudProvider.ALIYUN
     if (provider != AsrCloudProvider.ALIYUN) {
         key(provider) {
@@ -469,6 +505,10 @@ private fun CloudEngineSection(settings: Settings?, viewModel: SettingsViewModel
                         onCredentialsEdited { it.copy(tencentSecretKey = value) }
                     }
                 }
+                AsrCloudProvider.DEEPSEEK -> DeepSeekToolsKeyField(
+                    value = settings?.deepSeekToolsApiKey.orEmpty(),
+                    savedValue = savedDeepSeekToolsApiKey,
+                ) { value -> onCredentialsEdited { it.copy(deepSeekToolsApiKey = value) } }
                 AsrCloudProvider.VOLCENGINE -> {
                     SettingsOptionDropdown(
                         label = stringResource(R.string.settings_asr_cloud_model),
@@ -506,14 +546,14 @@ private fun CloudEngineSection(settings: Settings?, viewModel: SettingsViewModel
                     AsrConnectionField(connection.openAiBaseUrl, stringResource(R.string.settings_base_url)) { value ->
                         onCredentialsEdited { it.copy(asrCloudConnections = it.asrCloudConnections.copy(openAiBaseUrl = value)) }
                     }
-                    AsrConnectionField(connection.openAiModel, stringResource(R.string.settings_model)) { value ->
-                        onCredentialsEdited { it.copy(asrCloudConnections = it.asrCloudConnections.copy(openAiModel = value)) }
-                    }
                     AsrConnectionField(connection.openAiApiKey, stringResource(R.string.settings_api_key), secret = true) { value ->
                         onCredentialsEdited { it.copy(asrCloudConnections = it.asrCloudConnections.copy(openAiApiKey = value)) }
                     }
+                    AsrConnectionField(connection.openAiModel, stringResource(R.string.settings_model)) { value ->
+                        onCredentialsEdited { it.copy(asrCloudConnections = it.asrCloudConnections.copy(openAiModel = value)) }
+                    }
                     if (settings != null) {
-                        OpenAiAsrModelList(settings, viewModel, onCredentialsEdited)
+                        OpenAiAsrModelList(settings, onFetchOpenAiModels, onCredentialsEdited)
                     }
                 }
                 else -> Unit
@@ -539,7 +579,7 @@ private fun CloudEngineSection(settings: Settings?, viewModel: SettingsViewModel
 @Composable
 private fun OpenAiAsrModelList(
     settings: Settings,
-    viewModel: SettingsViewModel,
+    onFetchOpenAiModels: suspend (Settings) -> TestResult,
     onCredentialsEdited: ((Settings) -> Settings) -> Unit,
 ) {
     val connection = settings.asrCloudConnections
@@ -547,7 +587,7 @@ private fun OpenAiAsrModelList(
         var fetchedModels by remember { mutableStateOf<List<String>>(emptyList()) }
         TranslatorConnectionTestPanel(
             inputKey = Unit,
-            onTest = { viewModel.fetchAsrModels(settings) },
+            onTest = { onFetchOpenAiModels(settings) },
             onModels = { fetchedModels = it },
         )
         TranslatorModelPicker(fetchedModels) { model ->

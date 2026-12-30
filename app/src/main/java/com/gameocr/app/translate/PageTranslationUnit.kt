@@ -61,7 +61,7 @@ internal data class PageTranslationPlan(
 )
 
 /** Screen frames and file pages must construct the same contextual translation request. */
-internal fun planPageTranslation(
+internal suspend fun planPageTranslation(
     blocks: List<TextBlock>,
     settings: Settings,
     presentation: RenderMode,
@@ -69,11 +69,12 @@ internal fun planPageTranslation(
     historySession: DialogueHistorySession,
 ): PageTranslationPlan {
     val routing = translator as? RoutingTranslator
+    val pinnedSettings = routing?.pinTextProcessing(settings) ?: settings
     val units = planPageTranslationUnits(blocks, presentation,
         settings.mergeAdjacentBlocks, settings.mergeStrength)
     val mode = DialogueTranslationContextPolicy.effectiveMode(settings)
     val previousFrame = PageTranslationPresentationTextPolicy.normalizeHistory(
-        presentation, historySession.historyFor(DialogueTranslationContextPolicy.contextKey(settings)))
+        presentation, historySession.historyFor(DialogueTranslationContextPolicy.contextKey(pinnedSettings)))
     val structuredContextBatch = StructuredContextBatchSelectionPolicy.shouldUse(
         mode = mode,
         unitCount = units.size,
@@ -84,7 +85,7 @@ internal fun planPageTranslation(
     return PageTranslationPlan(
         units = units,
         contextualSettings = DialogueTranslationContextPolicy.contextualize(
-            settings = settings,
+            settings = pinnedSettings,
             currentSources = units.map(PageTranslationUnit::sourceText),
             historySession = historySession,
             availableHistory = previousFrame,

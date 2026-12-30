@@ -26,16 +26,20 @@ class PresetCredentialWiringTest {
             assertFalse(name, source.contains("PresetCredentialRecord"))
             assertFalse(name, source.contains("local_preset_credentials_v1_"))
         }
+        // Besides shared preferences, only the token usage history database (Logs > Billing) is backed up.
         listOf("backup_rules.xml" to 1, "data_extraction_rules.xml" to 2).forEach { (name, count) ->
             val root = DocumentBuilderFactory.newInstance().apply {
                 setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
             }.newDocumentBuilder().parse(file("src/main/res/xml/$name"))
             val nodes = root.getElementsByTagName("include")
             val inclusions = (0 until nodes.length).map { nodes.item(it) as Element }
-            assertEquals(name, count, inclusions.size)
-            inclusions.forEach {
-                assertEquals(name, "sharedpref", it.getAttribute("domain"))
-                assertEquals(name, ".", it.getAttribute("path"))
+            val (sharedPrefs, others) = inclusions.partition { it.getAttribute("domain") == "sharedpref" }
+            assertEquals(name, count, sharedPrefs.size)
+            sharedPrefs.forEach { assertEquals(name, ".", it.getAttribute("path")) }
+            assertEquals(name, count, others.size)
+            others.forEach {
+                assertEquals(name, "database", it.getAttribute("domain"))
+                assertEquals(name, "token-usage.db", it.getAttribute("path"))
             }
             // An explicit include list excludes all other domains, including DataStore.
             assertEquals(name, 0, root.getElementsByTagName("exclude").length)

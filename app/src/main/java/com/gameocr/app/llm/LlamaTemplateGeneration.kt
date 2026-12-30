@@ -29,27 +29,46 @@ internal object LlamaTemplateGeneration {
         val successful: Boolean get() = finish == "complete" && text.isNotBlank()
     }
 
+    data class Batch(val outputs: List<Result>, val metrics: LlamaMultiSequence.Metrics?)
+
     fun metadata(): Metadata {
         val values = nativeLibrary.call { metadataNative() }
         require(values.size == 6)
         return Metadata(values[0], values[1], values[2], values[3] == "1", values[4] == "1", values[5].toInt())
     }
 
-    suspend fun generate(prompts: List<String>, maxTokens: Int, contextTokens: Int): List<Result> = coroutineScope {
+    suspend fun generate(
+        prompts: List<String>,
+        maxTokens: Int,
+        contextTokens: Int,
+        collectMetrics: Boolean = false,
+        onComplete: ((Int, Result) -> Unit)? = null,
+    ): Batch = coroutineScope {
         require(prompts.isNotEmpty() && prompts.size <= 8 && maxTokens > 0 && contextTokens > 0)
         ensureActive()
+        val metrics = if (collectMetrics) DoubleArray(LlamaMultiSequence.METRICS_FIELD_COUNT) { Double.NaN } else null
+        val context = currentCoroutineContext()
+        val completion = onComplete?.let { callback ->
+            NativeSequenceCompletion { index, text, tokens ->
+                context.ensureActive()
+                callback(index, Result(text, "complete", tokens))
+            }
+        }
         val raw = withCancellableLlamaRequest(
             { nativeLibrary.call { createRequestNative() } },
             { request -> nativeLibrary.call { cancelRequestNative(request) } },
             { request -> nativeLibrary.call { releaseRequestNative(request) } },
         ) { request ->
             // Native returns null when it rejects the request (unknown request, no context, bad input).
-            nativeLibrary.call { generateNative(request, prompts.toTypedArray(), maxTokens, contextTokens) }
+            nativeLibrary.call { generateNative(request, prompts.toTypedArray(), maxTokens, contextTokens, metrics, completion) }
                 ?: throw IllegalStateException("Native template generation rejected the request")
         }
         ensureActive()
         require(raw.size == prompts.size * 3)
-        raw.toList().chunked(3).map { Result(it[0], it[1], it[2].toInt()) }
+        Batch(
+            outputs = raw.toList().chunked(3).map { Result(it[0], it[1], it[2].toInt()) },
+            metrics = LlamaMultiSequence.parseNativeMetrics(metrics),
+        )
     }
 
     private external fun inspectFileNative(path: String): Array<String>
@@ -60,7 +79,9 @@ internal object LlamaTemplateGeneration {
     private external fun createRequestNative(): Long
     private external fun cancelRequestNative(request: Long)
     private external fun releaseRequestNative(request: Long)
-    private external fun generateNative(request: Long, prompts: Array<String>, maxTokens: Int, contextTokens: Int): Array<String>?
+    private external fun generateNative(
+        request: Long, prompts: Array<String>, maxTokens: Int, contextTokens: Int, metrics: DoubleArray?, completion: NativeSequenceCompletion?,
+    ): Array<String>?
 }
 
 internal class LlamaNativeLibraryGate(loadLibrary: () -> Unit) {

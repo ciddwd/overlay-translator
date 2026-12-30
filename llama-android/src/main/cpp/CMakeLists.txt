@@ -55,6 +55,14 @@ string(REPLACE
         "#include \"gameocr_logging.h\""
         GAMEOCR_AI_CHAT_SOURCE "${GAMEOCR_AI_CHAT_SOURCE}")
 
+set(GAMEOCR_BACKEND_LOAD_ORIGINAL "ggml_backend_load_all_from_path(path_to_backend);")
+string(FIND "${GAMEOCR_AI_CHAT_SOURCE}" "${GAMEOCR_BACKEND_LOAD_ORIGINAL}" GAMEOCR_BACKEND_LOAD_INDEX)
+if(GAMEOCR_BACKEND_LOAD_INDEX EQUAL -1)
+    message(FATAL_ERROR "GameOCR backend discovery patch no longer matches upstream")
+endif()
+string(REPLACE "${GAMEOCR_BACKEND_LOAD_ORIGINAL}" "gameocr_load_backends(path_to_backend);"
+        GAMEOCR_AI_CHAT_SOURCE "${GAMEOCR_AI_CHAT_SOURCE}")
+
 # Resources can exist while the binding is in Error (e.g. model loaded, context failed).
 # Keep cleanup idempotent and safe for every partially initialized ownership state.
 set(GAMEOCR_OWNERSHIP_ORIGINAL "static common_sampler                   * g_sampler;")
@@ -65,6 +73,7 @@ static void reset_long_term_states(const bool clear_kv_cache);
 static void reset_short_term_states();
 extern "C" llama_model * gameocr_retry_cpu_f16_model(llama_model * previous);
 extern "C" void gameocr_configure_runtime_threads(llama_context * context);
+extern "C" void gameocr_load_backends(const char * directory);
 std::vector<std::string> gameocr_native_initialization_info(const llama_context * context);
 std::vector<std::string> gameocr_native_runtime_info(llama_context * context);
 
@@ -543,6 +552,9 @@ file(WRITE "${GAMEOCR_AI_CHAT_CPP}" "${GAMEOCR_AI_CHAT_SOURCE}")
 # Android NDK 已携带 glslc 与 Shaderc 使用的 Khronos SPIR-V headers，但不像桌面版
 # Vulkan SDK 那样附带 SPIRV-HeadersConfig.cmake。显式桥接 NDK 自带依赖，使上游
 # ggml-vulkan 的 find_package 调用可复现，且不要求每台开发机另装 LunarG SDK。
+if(ANDROID)
+    include(cmake/android-opencl.cmake)
+endif()
 if(ANDROID AND GGML_VULKAN)
     set(SPIRV_HEADERS_INCLUDE_DIR
             "${ANDROID_NDK}/sources/third_party/shaderc/third_party/spirv-tools/external/spirv-headers/include")
@@ -619,6 +631,10 @@ if(ANDROID AND GGML_VULKAN)
 endif()
 
 add_subdirectory(${LLAMA_SRC} build-llama)
+if(TARGET ggml-opencl)
+    # Keep OpenCL out of ggml's startup scan. Load it when a GPU request needs it.
+    set_target_properties(ggml-opencl PROPERTIES OUTPUT_NAME gameocr-opencl)
+endif()
 
 add_library(${CMAKE_PROJECT_NAME} SHARED
         ${GAMEOCR_AI_CHAT_CPP}

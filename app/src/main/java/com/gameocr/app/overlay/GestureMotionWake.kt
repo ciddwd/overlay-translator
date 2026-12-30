@@ -47,9 +47,9 @@ internal class GestureMotionWake(
             enabled && settings.gestureTiltEnabled, settings.gestureTiltSensitivity)
         if (config != next) {
             detector = GestureMotionDetector(next.twist, next.twistLevel, next.tilt, next.tiltLevel) {
-                if (BuildConfig.DEBUG) android.util.Log.d("GestureMotionWake", it)
+                if (BuildConfig.DEV_BUILD) android.util.Log.d("GestureMotionWake", it)
             }
-            if (BuildConfig.DEBUG) android.util.Log.d("GestureMotionWake", "config=$next")
+            if (BuildConfig.DEV_BUILD) android.util.Log.d("GestureMotionWake", "config=$next")
             config = next
         }
         if (next.twist || next.tilt) {
@@ -75,7 +75,7 @@ internal class GestureMotionWake(
         } else if (!listening) {
             detector.reset()
             listening = gyro?.let { sensors.registerListener(this, it, 10_000, handler) } == true
-            if (BuildConfig.DEBUG) android.util.Log.d("GestureMotionWake", "sensor listening=$listening requestedPeriodUs=10000")
+            if (BuildConfig.DEV_BUILD) android.util.Log.d("GestureMotionWake", "sensor listening=$listening requestedPeriodUs=10000")
             if (!listening && !unavailableReported) { unavailableReported = true; onUnavailable() }
         }
     }

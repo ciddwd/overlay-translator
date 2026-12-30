@@ -5,6 +5,7 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
+import com.gameocr.app.data.appString
 import com.gameocr.app.R
 import com.gameocr.app.util.CpuThreadPolicy
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -42,7 +43,7 @@ class PaddleDocOriClassifier @Inject constructor(
     override suspend fun classifyFromBitmap(bitmap: Bitmap): OrientationResult {
         ensureReady()
         return withContext(Dispatchers.Default) {
-            val s = session ?: throw ModelNotReadyException(context.getString(R.string.err_orientation_model_not_ready))
+            val s = session ?: throw ModelNotReadyException(context.appString(R.string.err_orientation_model_not_ready))
             val e = env ?: OrtEnvironment.getEnvironment().also { env = it }
             val input = bitmapToInputTensorData(bitmap)
             val tensor = OnnxTensor.createTensor(
@@ -90,7 +91,7 @@ class PaddleDocOriClassifier @Inject constructor(
     suspend fun ensureReady() = initLock.withLock {
         if (session != null) return@withLock
         val files = installer.checkInstalled()
-            ?: throw ModelNotReadyException(context.getString(R.string.err_orientation_model_not_ready))
+            ?: throw ModelNotReadyException(context.appString(R.string.err_orientation_model_not_ready))
         val e = env ?: OrtEnvironment.getEnvironment().also { env = it }
         val availableProcessors = CpuThreadPolicy.availableProcessors()
         val threads = CpuThreadPolicy.select(availableProcessors)

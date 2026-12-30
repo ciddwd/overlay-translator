@@ -35,6 +35,14 @@ class TranslationVisualPipelineWiringTest {
                 path = "app/src/main/java/com/gameocr/app/gallery/GalleryTranslationWorker.kt",
                 requiredMarkers = listOf(
                     "origin = \"gallery-${'$'}{item.id}\"",
+                    "pageImageTranslator.translate(",
+                ),
+            ),
+            Case(
+                name = "shared still-image pipeline",
+                path = "app/src/main/java/com/gameocr/app/gallery/PageImageTranslator.kt",
+                requiredMarkers = listOf(
+                    "origin = origin",
                     "visualPreparation.settings",
                 ),
             ),
@@ -93,7 +101,7 @@ class TranslationVisualPipelineWiringTest {
         assertTrue("visual request receives the canonical order", visualPreparation > pageSorter)
         assertTrue(
             "source order is independent from translation render layout",
-            source.contains("pageOcrPipeline.recognize(workBitmap, settings)") &&
+            source.contains("pageOcrPipeline.recognize(workBitmap, settings, trace)") &&
                 this.source("app/src/main/java/com/gameocr/app/ocr/PageOcrPipeline.kt")
                     .contains("sortTextBlocksForReading(accepted.blocks, reading)"),
         )

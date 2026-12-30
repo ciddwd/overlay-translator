@@ -4,6 +4,37 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ChineseScriptNormalizerTest {
+    @Test
+    fun platformConvertersInitializeOnlyRequestedDirectionsAndCacheFailures() {
+        val simplified = ChineseScriptNormalizer.TargetScript.SIMPLIFIED
+        val traditional = ChineseScriptNormalizer.TargetScript.TRADITIONAL
+        data class Case(
+            val requests: List<ChineseScriptNormalizer.TargetScript>,
+            val unavailable: Set<String>,
+            val expectedLoads: List<String>,
+        )
+        val toSimplified = "Traditional-Simplified"
+        val toTraditional = "Simplified-Traditional"
+        listOf(
+            Case(emptyList(), emptySet(), emptyList()),
+            Case(listOf(simplified, simplified), emptySet(), listOf(toSimplified)),
+            Case(listOf(traditional, simplified, traditional), emptySet(), listOf(toTraditional, toSimplified)),
+            Case(listOf(simplified, simplified, traditional), setOf(toSimplified), listOf(toSimplified, toTraditional)),
+        ).forEach { case ->
+            val loads = mutableListOf<String>()
+            val converters = ChineseScriptNormalizer.PlatformConverters { id ->
+                loads += id
+                if (id in case.unavailable) null else { _: String -> id }
+            }
+            val outputs = case.requests.map { converters.forTarget(it)?.invoke("中文") }
+            val expectedOutputs = case.requests.map {
+                (if (it == simplified) toSimplified else toTraditional).takeUnless(case.unavailable::contains)
+            }
+            assertEquals(case.toString(), case.expectedLoads, loads)
+            assertEquals(case.toString(), expectedOutputs, outputs)
+        }
+    }
+
 
     @Test
     fun targetScriptFor_recognizesSimplifiedAndTraditionalChineseCodes() {

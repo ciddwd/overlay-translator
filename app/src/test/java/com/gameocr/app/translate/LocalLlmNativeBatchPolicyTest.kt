@@ -8,6 +8,50 @@ import org.junit.Test
 class LocalLlmNativeBatchPolicyTest {
 
     @Test
+    fun truncationIsDistinctFromEmptyAndCompleteOutput() {
+        val marker = com.gameocr.app.llm.LlamaMultiSequence.TOKEN_LIMIT_SENTINEL
+        for ((raw, expected) in listOf(null to null, "" to null, "complete" to null,
+            marker to "", "part\n$marker" to "part", "$marker literal" to null)) {
+            assertEquals(raw, expected, limitedBatchText(raw))
+        }
+    }
+
+    @Test
+    fun earlyCompletionAndFallbackDeliverEachOriginalItemOnce() {
+        val items = listOf(7, 3, 8, 2)
+        for (early in listOf(emptyList(), listOf(3, 1), listOf(3, 3, -1, 4, 1), listOf(2, 1, 3, 0))) {
+            val delivery = SequenceDelivery(items)
+            val events = mutableListOf<Pair<Int, String?>>()
+            val native = com.gameocr.app.llm.NativeSequenceCompletion { offset, text, _ ->
+                delivery.once(offset) { events += it to text }
+            }
+            early.forEach { native.completed(it, "ok", 2) }
+            val expected = early.filter { it in items.indices }.distinct().map { items[it] }
+            assertEquals(expected, events.map { it.first })
+            // Simulate a decode failure after some siblings were already accepted.
+            items.indices.forEach { offset -> delivery.once(offset) { events += it to null } }
+            assertEquals(expected.map { it to "ok" } + (items - expected.toSet()).map { it to null }, events)
+        }
+    }
+
+    @Test
+    fun groupingPreservesIdentityAndBoundsReorderingToTwoBatches() {
+        val lengths = listOf(10, 1, 8, 2, 9, 1, 7, 3, 5, 1)
+        val indexes = lengths.indices.toList()
+        for ((width, expected) in listOf(
+            1 to indexes,
+            4 to listOf(1, 5, 3, 7, 6, 2, 4, 0, 8, 9),
+            10 to indexes,
+        )) {
+            val grouped = groupLocalPrompts(indexes, width) { lengths[it] }
+            assertEquals(expected, grouped)
+            val restored = IntArray(lengths.size)
+            grouped.forEach { restored[it] = lengths[it] }
+            assertEquals(lengths, restored.toList())
+        }
+    }
+
+    @Test
     fun batchResultUpdates_tableDriven_restoreEveryOriginalIndex() {
         data class Case(
             val name: String,

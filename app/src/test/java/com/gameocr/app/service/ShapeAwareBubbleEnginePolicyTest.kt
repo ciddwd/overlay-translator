@@ -11,6 +11,7 @@ class ShapeAwareBubbleEnginePolicyTest {
         val expected = mapOf(
             OcrEngineKind.PADDLE_ONNX to true,
             OcrEngineKind.MANGA_OCR_JA to true,
+            OcrEngineKind.BABERU_OCR to true,
         )
 
         OcrEngineKind.entries.forEach { engine ->

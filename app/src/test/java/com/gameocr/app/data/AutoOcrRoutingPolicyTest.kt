@@ -23,7 +23,7 @@ class AutoOcrRoutingPolicyTest {
             OcrEngineKind.ML_KIT_JAPANESE, OcrEngineKind.ML_KIT_KOREAN,
             OcrEngineKind.ML_KIT_CHINESE, OcrEngineKind.ML_KIT_LATIN,
             OcrEngineKind.ML_KIT_DEVANAGARI,
-            OcrEngineKind.PADDLE_ONNX, OcrEngineKind.MANGA_OCR_JA,
+            OcrEngineKind.PADDLE_ONNX, OcrEngineKind.MANGA_OCR_JA, OcrEngineKind.BABERU_OCR,
             OcrEngineKind.UMI_OCR, OcrEngineKind.LUNA_OCR,
             OcrEngineKind.BAIDU, OcrEngineKind.TENCENT, OcrEngineKind.YOUDAO,
             OcrEngineKind.PADDLE_AI_STUDIO,

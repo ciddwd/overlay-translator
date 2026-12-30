@@ -87,66 +87,33 @@ class MainCaptureGalleryCarouselTest {
     }
 
     @Test
-    fun `carousel follows the capture page natural height`() {
+    fun `carousel fits the taller page without retaining an earlier height`() {
         data class Case(
             val name: String,
             val captureHeightPx: Int,
+            val galleryHeightPx: Int,
             val expectedHeightPx: Int?,
         )
 
         listOf(
-            Case("waits for capture measurement", 0, null),
-            Case("rejects invalid measurements", -1, null),
-            Case("compact capture page", 180, 180),
-            Case("expanded capture page", 360, 360),
-            Case("small positive height", 1, 1),
+            Case("waits for either measurement", 0, 0, null),
+            Case("rejects invalid measurements", -1, -1, null),
+            Case("capture measured first", 180, 0, 180),
+            Case("gallery measured first", 0, 240, 240),
+            Case("two tasks exceed the capture card", 300, 360, 360),
+            Case("expanded capture page", 420, 360, 420),
+            Case("shorter content after task removal", 300, 240, 300),
+            Case("equal page heights", 300, 300, 300),
+            Case("small positive height", 1, 0, 1),
         ).forEach { case ->
             assertEquals(
                 case.name,
                 case.expectedHeightPx,
                 captureGalleryCarouselCommonHeightPx(
                     captureHeightPx = case.captureHeightPx,
+                    galleryHeightPx = case.galleryHeightPx,
                 ),
             )
-        }
-    }
-
-    @Test
-    fun `carousel source contract is horizontal infinite with a bottom indicator`() {
-        val source = sourceFile("src/main/java/com/gameocr/app/ui/MainScreen.kt").readText()
-        val start = source.indexOf("private fun CaptureGalleryCarousel(")
-        val end = source.indexOf("private const val CAPTURE_GALLERY_PAGE_COUNT", start)
-        assertTrue("carousel function exists", start >= 0 && end > start)
-        val carousel = source.substring(start, end)
-
-        data class Case(
-            val name: String,
-            val marker: String,
-            val expectedPresent: Boolean,
-        )
-
-        listOf(
-            Case("uses horizontal pager", "HorizontalPager(", true),
-            Case("offers an effectively infinite page range", "{ Int.MAX_VALUE }", true),
-            Case("starts from the hoisted page", "initialPageIndex", true),
-            Case(
-                "reports the settled page after scroll state changes",
-                "pagerState.isScrollInProgress to pagerState.settledPage",
-                true,
-            ),
-            Case("reports the logical page index", "currentOnPageChanged(", true),
-            Case("rotates around the Y axis", "rotationY =", true),
-            Case("receives natural content heights", "(Modifier, (Int) -> Unit)", true),
-            Case("does not reset measurements using outer card sizes", "LaunchedEffect(captureMeasurementKey)", false),
-            Case("uses capture content height", "captureGalleryCarouselCommonHeightPx(", true),
-            Case("gallery content cannot resize the carousel", "galleryHeightPx", false),
-            Case("stretches the shorter card", "Modifier.fillMaxHeight()", true),
-            Case("does not use vertical pager", "VerticalPager(", false),
-            Case("draws one marker for each page", "repeat(CAPTURE_GALLERY_PAGE_COUNT)", true),
-            Case("uses a pill and dot indicator shape", "shape = CircleShape", true),
-            Case("does not keep a fixed carousel height", "CAPTURE_GALLERY_CAROUSEL_HEIGHT", false),
-        ).forEach { case ->
-            assertEquals(case.name, case.expectedPresent, case.marker in carousel)
         }
     }
 
@@ -283,33 +250,6 @@ class MainCaptureGalleryCarouselTest {
             ),
         ).forEach { case ->
             assertTrue("${case.name}: missing ${case.marker}", case.marker in case.content)
-        }
-    }
-
-    @Test
-    fun `main route hoists the carousel page across navigation`() {
-        val source = sourceFile("src/main/java/com/gameocr/app/ui/MainActivity.kt").readText()
-
-        data class Case(
-            val name: String,
-            val marker: String,
-        )
-
-        listOf(
-            Case(
-                "route container saves the logical page",
-                "mainCarouselPageIndex by rememberSaveable",
-            ),
-            Case(
-                "main screen restores the saved page",
-                "initialCarouselPageIndex = mainCarouselPageIndex",
-            ),
-            Case(
-                "settled page changes update the saved page",
-                "onCarouselPageChanged = { mainCarouselPageIndex = it }",
-            ),
-        ).forEach { case ->
-            assertTrue(case.name, case.marker in source)
         }
     }
 

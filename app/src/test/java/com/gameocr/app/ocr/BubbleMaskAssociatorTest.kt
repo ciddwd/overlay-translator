@@ -174,7 +174,6 @@ class BubbleMaskAssociatorTest {
             top = bounds.top.toFloat(),
             right = bounds.right.toFloat(),
             bottom = bounds.bottom.toFloat(),
-            maskCoefficients = FloatArray(0),
         )
 
     private fun instanceMask(

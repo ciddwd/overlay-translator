@@ -120,7 +120,6 @@ object SettingsFieldPolicy {
         portable("ocrScreenshotSavingEnabled", R.string.settings_search_item_developer_ocr),
         portable("disableTranslationCache", R.string.settings_search_item_developer_ocr),
         portable("hideOcrNoTextHint", R.string.settings_hide_ocr_no_text_hint_label),
-        portable("batchCumulativeCompletionTimeEnabled", R.string.settings_batch_cumulative_completion_time_label),
         portable("shareEntireScreen", R.string.settings_share_entire_screen),
         portable("translationContextMode", R.string.settings_translation_mode),
         portable("ocrRedBoxModeEnabled", R.string.settings_search_item_developer_ocr),
@@ -197,8 +196,11 @@ object SettingsFieldPolicy {
             R.string.settings_search_item_tts_provider,
             SettingsDiagnostic.OMITTED,
         ),
+        portable("ttsDeepSeekVoice", R.string.settings_search_item_tts_provider),
         portable("renderMode", R.string.settings_search_item_render_mode),
         portable("translationBlockInteractionMode", R.string.settings_search_item_translation_block_interaction),
+        portable("translationSwitchButtonEnabled", R.string.settings_translation_switch_button),
+        portable("bubbleZoomEnabled", R.string.settings_bubble_zoom),
         portable("overlayPlacement", R.string.settings_search_item_placement),
         portable("overlayTheme", R.string.settings_search_item_overlay_theme),
         portable("customBgColor", R.string.settings_search_item_custom_theme),
@@ -223,6 +225,7 @@ object SettingsFieldPolicy {
         credential("paddleAiStudioToken", R.string.settings_search_item_paddle_ai_studio),
         credential("tencentSecretId", R.string.settings_search_item_tencent_secret),
         credential("tencentSecretKey", R.string.settings_search_item_tencent_secret),
+        credential("deepSeekToolsApiKey", R.string.settings_search_item_deepseek_tools),
         portable("tencentRegion", R.string.settings_search_item_tencent_region),
         portable("tencentOcrEndpoint", R.string.settings_search_item_tencent_endpoint),
         portable("tencentOcrLanguage", R.string.settings_search_item_tencent_lang),
@@ -238,6 +241,7 @@ object SettingsFieldPolicy {
         portable("openAiProvider", R.string.settings_search_item_translator_engine),
         portable("translationGlossaryEnabled", R.string.settings_glossary_enabled),
         portable("sourcePreservationEnabled"),
+        portable("skipFreeTextTranslation", R.string.settings_skip_free_text_title),
         portable("translationMemoryEnabled"),
         portable("foregroundAppDetectionMode", R.string.settings_foreground_app_detection),
         portable("sendAppNameToTranslator", R.string.settings_send_app_name),
@@ -273,6 +277,7 @@ object SettingsFieldPolicy {
         deviceLocal("floatingWindowHeightDp", R.string.settings_search_item_floating_window_reset),
         portable("floatingWindowContentMode", R.string.settings_search_item_floating_window_content),
         portable("floatingWindowLocked", R.string.settings_search_item_floating_window_locked),
+        portable("floatingWindowAutoCloseSeconds", R.string.settings_floating_window_auto_close_seconds),
         portable(
             "floatingWindowAutoHideWhenObstructing",
             R.string.settings_search_item_floating_window_auto_hide,
@@ -293,7 +298,10 @@ object SettingsFieldPolicy {
         portable("floatingMenuItemOrder", R.string.settings_search_item_arc_menu_order, SettingsDiagnostic.SUMMARY),
         portable("arcMenuPageSize", R.string.settings_search_item_arc_menu_order),
         portable("quickPanelEnabled", R.string.settings_quick_panel_enabled),
+        portable("quickPanelModeSlots", R.string.settings_quick_panel_title),
         portable("floatingButtonSkill", R.string.settings_search_item_arc_menu_order),
+        portable("asrAudioSource", R.string.settings_asr_audio_source),
+        portable("asrTranscriptionOnly", R.string.settings_asr_transcription_only),
         portable("asrEngine", R.string.settings_asr_title),
         portable("asrWhisperVariant", R.string.settings_asr_whisper_variant),
         portable("asrCloudModel", R.string.settings_asr_cloud_model),
@@ -355,8 +363,15 @@ object SettingsFieldPolicy {
         privateConnection("localLlmMirrorUrl", R.string.settings_search_item_llm_mirror),
         portable("translationPresets", R.string.settings_section_translation_presets, SettingsDiagnostic.SUMMARY),
         portable("activeTranslationPresetId", R.string.settings_section_translation_presets, SettingsDiagnostic.SUMMARY),
+        deviceLocal("builtInMangaPresetDeleted"),
         SettingsFieldRule(
             name = "runtimeTranslationContext",
+            persistence = SettingsPersistence.RUNTIME_ONLY,
+            portability = SettingsPortability.RUNTIME_ONLY,
+            diagnostic = SettingsDiagnostic.OMITTED,
+        ),
+        SettingsFieldRule(
+            name = "runtimeTextProcessingSnapshot",
             persistence = SettingsPersistence.RUNTIME_ONLY,
             portability = SettingsPortability.RUNTIME_ONLY,
             diagnostic = SettingsDiagnostic.OMITTED,
@@ -430,7 +445,7 @@ object SettingsFieldPolicy {
         }
         return SettingsFieldDecodeResult(
             settings = MangaOcrSettingsPolicy.normalize(
-                json.decodeFromJsonElement<Settings>(JsonObject(defaults))
+                json.decodeFromJsonElement<Settings>(JsonObject(defaults)).withoutConflictingBubbleZoom()
             ),
             skippedFields = skipped.sorted(),
         )
@@ -453,6 +468,7 @@ object SettingsFieldPolicy {
         return MangaOcrSettingsPolicy.normalize(
             json.decodeFromJsonElement<Settings>(JsonObject(merged)).copy(
                 runtimeTranslationContext = current.runtimeTranslationContext,
+                runtimeTextProcessingSnapshot = current.runtimeTextProcessingSnapshot,
                 runtimeTranslationPromptContext = current.runtimeTranslationPromptContext,
                 runtimeTranslationVisualContext = current.runtimeTranslationVisualContext,
                 runtimeTranslationScopePackage = current.runtimeTranslationScopePackage,
@@ -460,7 +476,7 @@ object SettingsFieldPolicy {
                 localModelId = current.localModelId,
                 runtimeLocalModelConfig = current.runtimeLocalModelConfig,
                 runtimeLocalModelName = current.runtimeLocalModelName,
-            )
+            ).withoutConflictingBubbleZoom()
         )
     }
 

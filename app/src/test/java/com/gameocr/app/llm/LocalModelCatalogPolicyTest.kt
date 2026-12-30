@@ -138,7 +138,8 @@ class LocalModelCatalogPolicyTest {
     @Test
     fun builtinIdentityAndQuantization_followPinnedEnum() {
         assertEquals(LlmModelKind.entries.size, LlmModelKind.entries.map { LocalModelCatalog.builtInId(it) }.distinct().size)
-        listOf("7" to "Q8_0", "15" to "Q4_K_M", "16" to "Q5_K_S", "32" to "BF16", "unknown" to "unknown")
+        listOf("7" to "Q8_0", "15" to "Q4_K_M", "16" to "Q5_K_S", "32" to "BF16", "41" to "Q2_0", "42" to "F8_E4M3",
+            "unknown" to "unknown")
             .forEach { (raw, label) -> assertEquals(label, LocalModelCatalogPolicy.quantization(raw)) }
     }
 

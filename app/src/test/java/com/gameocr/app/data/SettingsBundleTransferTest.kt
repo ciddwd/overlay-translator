@@ -11,12 +11,59 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsBundleTransferTest {
+
+    @Test
+    fun retiredBatchTimingSettingIsIgnoredWhenReadingOlderPortableSettings() {
+        val retiredField = "batchCumulativeCompletionTimeEnabled"
+        for (oldValue in listOf(true, false)) {
+            val imported = SettingsFieldPolicy.decodePortable(
+                JsonObject(
+                    mapOf(
+                        retiredField to JsonPrimitive(oldValue),
+                        "developerOptionsEnabled" to JsonPrimitive(true),
+                    )
+                )
+            )
+            assertTrue(imported.settings.developerOptionsEnabled)
+            assertTrue(imported.skippedFields.isEmpty())
+            assertFalse(retiredField in SettingsFieldPolicy.encodePortable(imported.settings))
+        }
+    }
+
+    @Test
+    fun quickPanelSlotsRoundTripAndOlderBundlesKeepTheLocalLayout() {
+        val defaults = QuickPanelModes.defaults
+        val custom = listOf(null, defaults[2], null, defaults[5], null, null,
+            defaults[1], null, defaults[0], defaults[3], null, defaults[4])
+        val current = Settings(quickPanelModeSlots = custom.reversed())
+        val invalidLayouts = listOf(
+            List(QuickPanelModes.VISIBLE_SLOT_COUNT) { null } + defaults,
+            QuickPanelModes.defaultSlots.toMutableList().apply { this[1] = this[0] },
+        )
+        val cases = listOf(custom to custom, null to QuickPanelModes.defaultSlots) +
+            invalidLayouts.map { it to QuickPanelModes.defaultSlots }
+        for ((input, expected) in cases) {
+            val output = ByteArrayOutputStream()
+            SettingsBundleTransfer.write(output, Settings(quickPanelModeSlots = input), resolveFontFile = { null })
+            val imported = SettingsBundleTransfer.readPreview(ByteArrayInputStream(output.toByteArray())).settings!!
+            assertEquals(expected, imported.quickPanelModeSlots)
+            assertEquals(expected, SettingsBundleTransfer.mergeImportedSettings(current, imported, emptyList())
+                .settings.quickPanelModeSlots)
+        }
+        val oldExport = SettingsFieldPolicy.encodePortable(Settings())
+        assertFalse("quickPanelModeSlots" in oldExport)
+        val oldImport = SettingsFieldPolicy.decodePortable(oldExport).settings
+        assertEquals(current.quickPanelModeSlots, SettingsBundleTransfer.mergeImportedSettings(current, oldImport, emptyList())
+            .settings.quickPanelModeSlots)
+    }
 
     @Test
     fun floatingButtonAlpha_roundTripsBundleWithoutChangingTranslationOpacity() {
@@ -46,6 +93,7 @@ class SettingsBundleTransferTest {
             SecretCase("Paddle token", Settings::paddleAiStudioToken),
             SecretCase("Tencent secret id", Settings::tencentSecretId),
             SecretCase("Tencent secret key", Settings::tencentSecretKey),
+            SecretCase("DeepSeek tools key", Settings::deepSeekToolsApiKey),
             SecretCase("DeepL API key", Settings::deeplApiKey),
             SecretCase("DeepL custom token", Settings::deeplCustomToken),
             SecretCase("Youdao app key", Settings::youdaoAppKey),
@@ -83,11 +131,6 @@ class SettingsBundleTransferTest {
             PortableCase("foreground application detection", original.foregroundAppDetectionMode, portable.foregroundAppDetectionMode),
             PortableCase("send application name", original.sendAppNameToTranslator, portable.sendAppNameToTranslator),
             PortableCase("developer mode", original.developerOptionsEnabled, portable.developerOptionsEnabled),
-            PortableCase(
-                "batch cumulative completion time",
-                original.batchCumulativeCompletionTimeEnabled,
-                portable.batchCumulativeCompletionTimeEnabled,
-            ),
             PortableCase("OCR red boxes", original.ocrRedBoxModeEnabled, portable.ocrRedBoxModeEnabled),
             PortableCase("OCR debug source", original.ocrRedBoxShowSourceText, portable.ocrRedBoxShowSourceText),
             PortableCase("OCR debug translation", original.ocrRedBoxShowTranslation, portable.ocrRedBoxShowTranslation),
@@ -369,7 +412,6 @@ class SettingsBundleTransferTest {
             foregroundAppDetectionMode = ForegroundAppDetectionMode.USAGE_ACCESS,
             sendAppNameToTranslator = true,
             developerOptionsEnabled = true,
-            batchCumulativeCompletionTimeEnabled = true,
             ocrRedBoxModeEnabled = true,
             ocrRedBoxShowSourceText = false,
             ocrRedBoxShowTranslation = true,
@@ -384,6 +426,7 @@ class SettingsBundleTransferTest {
             paddleAiStudioToken = "paddle-token",
             tencentSecretId = "tencent-id",
             tencentSecretKey = "tencent-secret",
+            deepSeekToolsApiKey = "deepseek-tools-secret",
             deeplApiKey = "deepl-key",
             deeplCustomToken = "deepl-token",
             youdaoAppKey = "youdao-key",

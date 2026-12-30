@@ -23,7 +23,7 @@ class TranslationContextModeAvailabilityTest {
             Case(TranslatorEngine.LOCAL_SAKURA, true),
             Case(TranslatorEngine.LOCAL_HY_MT2, true),
             Case(TranslatorEngine.LOCAL_INDEX_TRANSLATE, true),
-            Case(TranslatorEngine.LOCAL_QWEN3, true),
+            Case(TranslatorEngine.LOCAL_GGUF, true),
             Case(TranslatorEngine.NIUTRANS, false),
             Case(TranslatorEngine.GOOGLE_ML_KIT, false),
             Case(TranslatorEngine.GOOGLE, false),

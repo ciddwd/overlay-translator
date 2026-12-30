@@ -34,7 +34,7 @@ class CaptureChromeOrderingTest {
 
         cases.forEach { case ->
             val snippet = functionSnippet(source, case.signature)
-            val captureIndex = snippet.indexOf("captureScreenshotWithTiming(shotter, diagId)")
+            val captureIndex = snippet.indexOf("captureScreenshotWithTiming(")
             val restoreIndex = snippet.indexOf(case.expectedRestore, captureIndex)
 
             assertTrue("${case.name} should capture before restoring loading", captureIndex >= 0)
@@ -53,57 +53,31 @@ class CaptureChromeOrderingTest {
     }
 
     @Test
-    fun captureTriggers_tableDriven_prepareCleanFrameBeforePipeline() {
-        data class Case(
-            val name: String,
-            val signature: String,
-            val pipelineCall: String,
-            val prepareCall: String
-        )
-
-        val source = captureServiceSource()
-        val cases = listOf(
-            Case(
-                "full screen trigger",
-                "private fun triggerOnce()",
-                "captureOnce(",
-                "prepareCleanCaptureFrame(hideFloatingButton = true)"
-            ),
-            Case(
-                "word select trigger",
-                "private fun triggerWordSelect()",
-                "runWordSelectPipeline(",
-                "prepareCleanCaptureFrame(hideFloatingButton = true)"
-            )
-        )
-
-        cases.forEach { case ->
-            val snippet = functionSnippet(source, case.signature)
-            val prepareIndex = snippet.indexOf(case.prepareCall)
-            val pipelineIndex = snippet.indexOf(case.pipelineCall, prepareIndex)
-
-            assertTrue("${case.name} should prepare a clean frame", prepareIndex >= 0)
-            assertTrue("${case.name} should prepare before starting capture pipeline", pipelineIndex > prepareIndex)
-        }
+    fun wordSelectTrigger_preparesCleanFrameBeforePipeline() {
+        val snippet = functionSnippet(captureServiceSource(), "private fun triggerWordSelect()")
+        val prepareIndex = snippet.indexOf("prepareCleanCaptureFrame(hideFloatingButton = true)")
+        val pipelineIndex = snippet.indexOf("runWordSelectPipeline(", prepareIndex)
+        assertTrue(prepareIndex >= 0 && pipelineIndex > prepareIndex)
     }
 
     @Test
-    fun fullScreenTrigger_showsImmediateLoading_thenHidesAndRestoresItAroundScreenshot() {
-        val snippet = functionSnippet(captureServiceSource(), "private fun triggerOnce()")
+    fun fullScreenTrigger_waitsForHiddenFloatingButtonBeforeCaptureAndLoading() {
+        val source = captureServiceSource()
+        val trigger = functionSnippet(source, "private fun triggerOnce()")
+        val pipeline = functionSnippet(source, "private suspend fun captureOnce(")
 
-        val loadingIndex = snippet.indexOf("overlay?.showLoadingHint()")
-        val prepareIndex = snippet.indexOf("prepareCleanCaptureFrame(hideFloatingButton = true)")
-        val captureIndex = snippet.indexOf("captureOnce(", prepareIndex)
+        assertFalse("loading is only shown after capture", "showLoadingHint()" in trigger)
+        assertTrue("trigger opts into manual chrome preparation", "manualCapture = true" in trigger)
+        assertTrue("loading returns once a bitmap is available", "showLoadingAfterScreenshot = true" in trigger)
 
-        assertTrue("full screen trigger should show loading immediately", loadingIndex >= 0)
-        assertTrue("loading should be shown before hiding capture chrome", loadingIndex < prepareIndex)
-        assertTrue("trigger should clear every overlay before capture", prepareIndex >= 0)
-        assertTrue("trigger should start capture after clean-frame preparation", captureIndex > prepareIndex)
-        assertTrue(
-            "captureOnce should restore loading only after acquiring the screenshot",
-            "showLoadingAfterScreenshot = true" in snippet
-        )
-        assertFalse("clean capture must not preserve loading", "keepLoading" in snippet)
+        val clearIndex = pipeline.indexOf("clearTransientCaptureChrome()")
+        val submitIndex = pipeline.indexOf("submitHiddenCaptureFrame")
+        val waitIndex = pipeline.indexOf("it.await()", submitIndex)
+        val captureIndex = pipeline.indexOf("captureScreenshotWithTiming(", waitIndex)
+        assertTrue(clearIndex >= 0 && submitIndex > clearIndex && waitIndex > submitIndex && captureIndex > waitIndex)
+        assertTrue("capture uses the frame boundary", "chromeCommittedAtNanos = chromeCommittedAtNanos" in pipeline)
+        assertTrue("unsupported or timed-out frame sync uses a safe delay",
+            "delay(CAPTURE_CHROME_SETTLE_MS)" in pipeline.substring(waitIndex, captureIndex))
     }
 
     @Test
@@ -213,7 +187,7 @@ class CaptureChromeOrderingTest {
         val cases = listOf(
             Case(
                 name = "screenshot success",
-                marker = "full = captureScreenshotWithTiming(shotter, diagId)",
+                marker = "full = captureScreenshotWithTiming(",
                 expectedRestore = "restoreCaptureChromeOnce(showLoading = showLoadingAfterScreenshot)",
             ),
             Case(
@@ -246,11 +220,11 @@ class CaptureChromeOrderingTest {
         val snippet = functionSnippet(captureServiceSource(), "private suspend fun captureOnce(")
         val policySnippet = functionSnippet(
             captureServiceSource(),
-            "private suspend fun prepareFloatingWindowForCapture(",
+            "private fun prepareFloatingWindowForCapture(",
         )
         val blockingResultIndex = snippet.indexOf("overlay?.hasBlockingLoopResult()")
         val preparationIndex = snippet.indexOf("prepareFloatingWindowForCapture(")
-        val captureIndex = snippet.indexOf("full = captureScreenshotWithTiming(shotter, diagId)", preparationIndex)
+        val captureIndex = snippet.indexOf("full = captureScreenshotWithTiming(", preparationIndex)
         val restoreIndex = snippet.indexOf(
             "restoreFloatingWindowAfterCapture(floatingWindowPreparation)",
             captureIndex,
@@ -309,7 +283,8 @@ class CaptureChromeOrderingTest {
         data class Case(
             val name: String,
             val signature: String,
-            val updateCall: String
+            val updateCall: String,
+            val dispatch: String,
         )
 
         val source = captureServiceSource()
@@ -318,31 +293,33 @@ class CaptureChromeOrderingTest {
             Case(
                 "block overlay partial update",
                 "private suspend fun renderBlocks(",
-                "updateTranslationUnit("
+                "updateTranslationUnit(",
+                "trace.measureOnMain(",
             ),
             Case(
                 "floating window partial update",
                 "private suspend fun renderFloatingWindow(",
-                "overlay?.updateFloatingWindowText(update.blockIndex, update.text, phase)"
+                "overlay?.updateFloatingWindowText(update.blockIndex, update.text, phase, isTranslation = !failed)",
+                "withContext(Dispatchers.Main)",
             )
         )
 
         assertTrue(
             "translateOne should pass text and layout phase through synchronous callbacks",
-            "onUpdate: suspend (String, AdaptiveTextLayoutPhase) -> Unit" in translateSnippet
+            "onUpdate: suspend (String, AdaptiveTextLayoutPhase, Boolean) -> Unit" in translateSnippet
         )
         assertTrue(
             "stream chunks should be marked STREAMING",
-            "onUpdate(it, AdaptiveTextLayoutPhase.STREAMING)" in translateSnippet
+            "onUpdate(it, AdaptiveTextLayoutPhase.STREAMING, false)" in translateSnippet
         )
         assertTrue(
             "completed text should be marked FINAL",
-            "onUpdate(display.text, AdaptiveTextLayoutPhase.FINAL)" in translateSnippet
+            "onUpdate(display.text, AdaptiveTextLayoutPhase.FINAL, display.failed)" in translateSnippet
         )
         cases.forEach { case ->
             val snippet = functionSnippet(source, case.signature)
             val updateIndex = snippet.indexOf(case.updateCall)
-            val mainIndex = snippet.lastIndexOf("withContext(Dispatchers.Main)", updateIndex)
+            val mainIndex = snippet.lastIndexOf(case.dispatch, updateIndex)
 
             assertTrue("${case.name} should update overlay text", updateIndex >= 0)
             assertTrue("${case.name} should switch to the Android main thread", mainIndex >= 0)
@@ -352,6 +329,12 @@ class CaptureChromeOrderingTest {
                 "mainScope.launch { ${case.updateCall} }" in snippet
             )
         }
+        val dispatch = functionSnippet(
+            File("src/main/java/com/gameocr/app/ocr/OcrPerfTrace.kt").readText(),
+            "internal suspend fun OcrPerfTrace?.measureOnMain(",
+        )
+        assertTrue("both traced and untraced renders await the main thread",
+            dispatch.split("return withContext(Dispatchers.Main)").size == 3)
         val blockUpdateSnippet = functionSnippet(source, "private fun updateTranslationUnit(")
         assertTrue(
             "canonical unit updates should preserve their OCR block and layout phase",
@@ -363,7 +346,7 @@ class CaptureChromeOrderingTest {
     fun renderers_planPresentationUnitsOnceForBatchAndStreaming() {
         val source = captureServiceSource()
         val renderSnippet = functionSnippet(source, "private suspend fun renderFloatingWindow(")
-        val planSnippet = functionSnippet(source, "private fun preparePageTranslationPlan(")
+        val planSnippet = functionSnippet(source, "private suspend fun preparePageTranslationPlan(")
         val executorSnippet =
             functionSnippet(source, "private suspend fun launchPageTranslationExecution(")
         val individualSnippet = functionSnippet(source, "private suspend fun translatePageIndividually(")

@@ -8,6 +8,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FloatingWindowTextSelectionTest {
+    @Test fun transcriptIsVisibleSelectableAndNotCorrectableEvenInTranslationOnlyDisplay() {
+        val pairs = listOf("recognized" to "", "next" to "")
+        for (mode in FloatingWindowContentMode.entries) {
+            val segments = floatingWindowTextSegments(pairs, mode, sourceOnly = true)
+            assertEquals("recognized\n\nnext", segments.joinToString("") { it.text })
+            assertTrue(segments.none { it.role == FloatingWindowTextRole.TRANSLATION })
+            assertTrue(hasSelectableFloatingWindowContent(pairs, mode, sourceOnly = true))
+            assertEquals(null, floatingWindowTranslationIndexForSelection(pairs, mode, 0, 4, sourceOnly = true))
+            assertEquals(listOf(0, 12), floatingWindowPairStartOffsets(pairs, mode, sourceOnly = true).toList())
+        }
+    }
 
     @Test
     fun keyFocusPolicy_tableDriven_onlyFocusesAnActiveUnlockedSelection() {

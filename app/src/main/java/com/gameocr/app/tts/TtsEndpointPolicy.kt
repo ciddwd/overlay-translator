@@ -202,7 +202,8 @@ internal fun ttsProviderGroup(provider: TtsProvider): TtsProviderGroup = when (p
     TtsProvider.GENERIC_HTTP -> TtsProviderGroup.LOCAL
     TtsProvider.VOLCENGINE,
     TtsProvider.MINIMAX,
-    TtsProvider.MIMO -> TtsProviderGroup.ONLINE
+    TtsProvider.MIMO,
+    TtsProvider.DEEPSEEK -> TtsProviderGroup.ONLINE
 }
 
 internal fun miniMaxLanguageBoost(raw: String, model: MiniMaxTtsModel? = null): String {
@@ -271,6 +272,7 @@ internal fun ttsHttpProfile(provider: TtsProvider): String = when (provider) {
     TtsProvider.VOLCENGINE -> "volcengine"
     TtsProvider.MINIMAX -> "minimax"
     TtsProvider.MIMO -> "mimo"
+    TtsProvider.DEEPSEEK -> "deepseek"
 }
 
 internal fun buildTtsHttpPayload(text: String, settings: Settings): String {

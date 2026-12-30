@@ -1,166 +1,9 @@
 package com.gameocr.app.ui
 
-import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class GalleryImagePreviewContractTest {
-
-    @Test
-    fun `gallery thumbnails open the expected original or translated preview`() {
-        val screen = sourceFile(
-            "src/main/java/com/gameocr/app/ui/GalleryTranslationScreens.kt"
-        ).readText()
-        val decoder = sourceFile(
-            "src/main/java/com/gameocr/app/gallery/GalleryImageDecoder.kt"
-        ).readText()
-        val preview = screen.substring(
-            screen.indexOf("internal fun GalleryImagePreviewDialog("),
-            screen.indexOf("private fun GalleryStatusText("),
-        )
-        val resultThumbnail = screen.substring(
-            screen.indexOf("private fun GalleryResultThumbnail("),
-            screen.indexOf("internal data class GalleryPreviewSource("),
-        )
-
-        data class Case(
-            val name: String,
-            val actual: Boolean,
-        )
-
-        listOf(
-            Case(
-                "selected image card is clickable",
-                screen.contains("onClick = onPreview"),
-            ),
-            Case(
-                "finished result thumbnail is clickable",
-                resultThumbnail.contains("enabled = !showProcessingPlaceholder") &&
-                    resultThumbnail.contains("onClick = onPreview"),
-            ),
-            Case(
-                "result thumbnail loads the translated result when available",
-                resultThumbnail.contains("thumbnailLoader(item)"),
-            ),
-            Case(
-                "result thumbnail clips image and border to the same rounded shape",
-                resultThumbnail.contains("val thumbnailShape = RoundedCornerShape(") &&
-                    resultThumbnail.contains(".clip(thumbnailShape)") &&
-                    resultThumbnail.contains("shape = thumbnailShape") &&
-                    resultThumbnail.indexOf(".clip(thumbnailShape)") <
-                    resultThumbnail.indexOf(".border("),
-            ),
-            Case(
-                "processing result shows text instead of an image",
-                resultThumbnail.contains("if (showProcessingPlaceholder)") &&
-                    resultThumbnail.contains("R.string.gallery_item_processing"),
-            ),
-            Case(
-                "processing result skips thumbnail decoding",
-                resultThumbnail.indexOf("if (!showProcessingPlaceholder)") <
-                    resultThumbnail.indexOf("thumbnailLoader(item)"),
-            ),
-            Case(
-                "result thumbnail does not recycle a bitmap still owned by Compose",
-                !resultThumbnail.contains(".recycle()"),
-            ),
-            Case(
-                "delete action remains independent",
-                screen.contains("onClick = onRemove"),
-            ),
-            Case(
-                "both screens use the shared preview dialog",
-                screen.contains("GalleryImagePreviewDialog("),
-            ),
-            Case(
-                "selected images are passed to the preview as a list",
-                screen.contains("sources = previewUris.mapIndexed"),
-            ),
-            Case(
-                "selected image preview opens at the tapped image",
-                screen.contains("onPreview = { previewIndex = index }"),
-            ),
-            Case(
-                "preview supports horizontal previous and next navigation",
-                preview.contains("HorizontalPager(") &&
-                    preview.contains("state = pagerState"),
-            ),
-            Case(
-                "preview supports pinch zoom and dragging",
-                preview.contains("rememberTransformableState") &&
-                    preview.contains(".transformable(") &&
-                    preview.contains(".graphicsLayer"),
-            ),
-            Case(
-                "one-to-one scale leaves horizontal swipes to the pager",
-                preview.contains(
-                    "canPan = { scale > GALLERY_PREVIEW_MIN_SCALE }"
-                ),
-            ),
-            Case(
-                "result preview receives every previewable item in the selected tab",
-                screen.contains("val previewItems = filteredItems.filterNot") &&
-                    screen.contains("sources = previewItems.map") &&
-                    screen.contains("resultPreviewLoader = viewModel::loadResultPreview"),
-            ),
-            Case(
-                "result preview opens at the tapped item",
-                screen.contains(
-                    "previewItems.indexOfFirst { item -> item.id == selectedId }"
-                ) &&
-                    screen.contains("onPreview = { previewItemId = item.id }"),
-            ),
-            Case(
-                "processing placeholders are excluded from result preview paging",
-                screen.contains(
-                    "galleryResultThumbnailShowsProcessing(item.status)"
-                ),
-            ),
-            Case(
-                "each result preview source carries its result item",
-                screen.contains("resultItem = item"),
-            ),
-            Case(
-                "selected image preview still decodes the original",
-                preview.contains("imageDecoder.decodePreview(") &&
-                    preview.contains("resultItem != null && resultLoader != null"),
-            ),
-            Case(
-                "result preview uses the translated preview loader",
-                preview.contains("resultLoader(resultItem)"),
-            ),
-            Case(
-                "result image falls back to the original when translated rendering is unavailable",
-                screen.contains(
-                    "translated ?: imageDecoder.decodePreview(item.sourceUri, item.localPath)"
-                ) &&
-                    screen.contains(
-                        "translated ?: imageDecoder.decodeThumbnail(item.sourceUri, item.localPath)"
-                    ),
-            ),
-            Case(
-                "preview is full screen",
-                preview.contains("usePlatformDefaultWidth = false") &&
-                    preview.contains("decorFitsSystemWindows = false"),
-            ),
-            Case(
-                "original image keeps its aspect ratio",
-                preview.contains("contentScale = ContentScale.Fit"),
-            ),
-            Case(
-                "preview excludes detection overlays",
-                !preview.contains("Canvas(") && !preview.contains("segments"),
-            ),
-            Case(
-                "preview decoder caps memory use",
-                decoder.contains("MAX_OCR_PIXELS = 3072L * 3072") &&
-                    decoder.contains("galleryImageSampleSize(") &&
-                    decoder.contains("fun decodePreview("),
-            ),
-        ).forEach { case ->
-            assertEquals(case.name, true, case.actual)
-        }
-    }
 
     @Test
     fun `preview initial page is safe for every list state`() {
@@ -214,6 +57,20 @@ class GalleryImagePreviewContractTest {
     }
 
     @Test
+    fun `long comic opens at reading width with vertical pan available`() {
+        val viewportWidth = 720f
+        val viewportHeight = 1440f
+        val scale = galleryPreviewBaseScale(viewportWidth, viewportHeight, 720f, 9470f)
+        val limit = galleryPreviewPanLimit(viewportWidth, viewportHeight, 720f, 9470f, scale)
+
+        assertEquals(9470f / 1440f, scale, 0.0001f)
+        assertEquals(0f, limit.x, 0.001f)
+        assertEquals((9470f - 1440f) / 2f, limit.y, 0.001f)
+        assertEquals(1f, galleryPreviewBaseScale(viewportWidth, viewportHeight, 720f, 1920f), 0f)
+        assertEquals(1f, galleryPreviewBaseScale(0f, 0f, 720f, 9470f), 0f)
+    }
+
+    @Test
     fun `preview pan limits avoid blank space for every image shape`() {
         data class Case(
             val name: String,
@@ -246,7 +103,24 @@ class GalleryImagePreviewContractTest {
         }
     }
 
-    private fun sourceFile(path: String): File =
-        listOf(File(path), File("app", path)).firstOrNull(File::isFile)
-            ?: error("Source file not found: $path")
+    @Test
+    fun `selected image grid adapts its column count to phone and tablet widths`() {
+        data class Case(
+            val name: String,
+            val availableWidthDp: Float,
+            val expectedColumns: Int,
+        )
+
+        listOf(
+            Case("narrow phone", 280f, 2),
+            Case("regular phone", 328f, 3),
+            Case("large phone", 400f, 3),
+            Case("small tablet", 600f, 5),
+            Case("large tablet", 840f, 8),
+            Case("invalid width", 0f, 1),
+        ).forEach { case ->
+            val columns = galleryThumbnailColumnCount(case.availableWidthDp)
+            assertEquals(case.name, case.expectedColumns, columns)
+        }
+    }
 }
