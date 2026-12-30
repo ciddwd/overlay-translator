@@ -14,7 +14,9 @@
 ![Android API](https://img.shields.io/badge/Android-8.0%20%28API%2026%29%2B-3DDC84?style=flat-square&logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.x-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack-Compose-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)
-[![QQ 群 1059655926](https://img.shields.io/badge/QQ%E7%BE%A4-1059655926-12B7F5?style=flat-square&logo=tencentqq&logoColor=white)](https://qun.qq.com/universal-share/share?ac=1&authKey=%2Fs0%2FaO4mEHsgutzjUnhGIQEWLcAcGPXTefUY2YwdMkPdnHHuB%2FpLZm9hPjcrw6n5&busi_data=eyJncm91cENvZGUiOiIxMDU5NjU1OTI2IiwidG9rZW4iOiJ4b25nS0FvSFQyMko4WjJTMHhGRlIwSnppeVB2eGJCNjFua0FDTGZzNUhEWlY3VkdPcFVaOEdMams0aEY3aFBTIiwidWluIjoiNTcyMjQyOTk4In0%3D&data=j7H7DHUunIEqMXYLZxhTkx-K_LZTTs5aBJS95LT_Y50uQy37d5IiUU2y3gAPcy9CYRzRufvHuTCaSHOQsLTkTw&svctype=4&tempid=h5_group_info)
+[![QQ 群 1（1059655926，已满）](https://img.shields.io/badge/QQ%20%E7%BE%A4%201-1059655926%20%EF%BC%88%E5%B7%B2%E6%BB%A1%EF%BC%89-12B7F5?style=flat-square&logo=tencentqq&logoColor=white)](https://qun.qq.com/universal-share/share?ac=1&authKey=%2Fs0%2FaO4mEHsgutzjUnhGIQEWLcAcGPXTefUY2YwdMkPdnHHuB%2FpLZm9hPjcrw6n5&busi_data=eyJncm91cENvZGUiOiIxMDU5NjU1OTI2IiwidG9rZW4iOiJ4b25nS0FvSFQyMko4WjJTMHhGRlIwSnppeVB2eGJCNjFua0FDTGZzNUhEWlY3VkdPcFVaOEdMams0aEY3aFBTIiwidWluIjoiNTcyMjQyOTk4In0%3D&data=j7H7DHUunIEqMXYLZxhTkx-K_LZTTs5aBJS95LT_Y50uQy37d5IiUU2y3gAPcy9CYRzRufvHuTCaSHOQsLTkTw&svctype=4&tempid=h5_group_info)
+[![QQ 群 2（1092423818）](https://img.shields.io/badge/QQ%20%E7%BE%A4%202-1092423818-12B7F5?style=flat-square&logo=tencentqq&logoColor=white)](https://qun.qq.com/universal-share/share?ac=1&authKey=VqYip3SeaVKS8dYccPMLc6GtTVCF3llAkx3KYBZ0JW3Yj%2BJxWwBsHPOHUIrVILs%2F&busi_data=eyJncm91cENvZGUiOiIxMDkyNDIzODE4IiwidG9rZW4iOiJqZ0Izb2dCeGM3N21NVVIwM0xFQlcxQ0w2NGJkV0N4ZEd1RmkzTW1VTlkwNFNsdDlrajdDSjNLaDU1OUw3M3Q2IiwidWluIjoiNTcyMjQyOTk4In0%3D&data=IU52kkmR6N_cup_TvoOblm1g2_RAGiOSJwBjH0YVLfiPcp9bjyLHM1-XKKoTckgovdzST2EVAltGqVnlCv9x7A&svctype=4&tempid=h5_group_info)
+[![Telegram 群组](https://img.shields.io/badge/Telegram%20%E7%BE%A4%E7%BB%84-26A5E4?style=flat-square&logo=telegram&logoColor=white)](https://t.me/+E6QAxqhVKWUyMjQ5)
 
 **无需 ROOT，最低支持 Android 8.0，单机可用**，支持视觉小说、漫画、游戏对话等任意屏上文字翻译，以及视频语音实时翻译与双语对照字幕（视频翻译需要 Android 10 或更高版本）。
 
@@ -714,10 +716,10 @@ i18n: 翻译相关
 
 | 语言 | 当前覆盖率 | 贡献者 | 来源 |
 | --- | --- | --- | --- |
-| 阿拉伯语（العربية） | **80.5%（1,985 / 2,467）** | [Maxaseel](https://github.com/Maxaseel) | [Issue #31](https://github.com/ciddwd/overlay-translator/issues/31) |
-| 俄语（Русский） | **99.9%（2,465 / 2,467）** | [Jim-jimjim](https://github.com/Jim-jimjim) | [PR #41](https://github.com/ciddwd/overlay-translator/pull/41) |
-| 西班牙语（Español） | **99.9%（2,464 / 2,467）** | [AzuelZero](https://github.com/AzuelZero) | [PR #44](https://github.com/ciddwd/overlay-translator/pull/44) |
-| 繁体中文（繁體中文） | **99.9%（2,464 / 2,467）** | [monarchsofchaos004-gif](https://github.com/monarchsofchaos004-gif) | [PR #46](https://github.com/ciddwd/overlay-translator/pull/46) |
+| 阿拉伯语（العربية） | **71.0%（1,943 / 2,737）** | [Maxaseel](https://github.com/Maxaseel) | [Issue #31](https://github.com/ciddwd/overlay-translator/issues/31) |
+| 俄语（Русский） | **88.9%（2,433 / 2,737）** | [Jim-jimjim](https://github.com/Jim-jimjim) | [PR #41](https://github.com/ciddwd/overlay-translator/pull/41) |
+| 西班牙语（Español） | **88.9%（2,432 / 2,737）** | [AzuelZero](https://github.com/AzuelZero) | [PR #44](https://github.com/ciddwd/overlay-translator/pull/44) |
+| 繁体中文（繁體中文） | **88.9%（2,432 / 2,737）** | [monarchsofchaos004-gif](https://github.com/monarchsofchaos004-gif) | [PR #46](https://github.com/ciddwd/overlay-translator/pull/46) |
 
 ### 贡献者
 
