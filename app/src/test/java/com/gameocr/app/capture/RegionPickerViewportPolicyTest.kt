@@ -1,9 +1,70 @@
 package com.gameocr.app.capture
 
+import com.gameocr.app.capture.RegionPickerViewportPolicy.DragKind
 import org.junit.Assert.*
 import org.junit.Test
 
 class RegionPickerViewportPolicyTest {
+    @Test fun smallSelectionsAtEveryScreenEdgeCanExpandWithoutJumping() {
+        fun drag(anchor: CaptureRegion, kind: DragKind, dx: Int, dy: Int) =
+            RegionPickerViewportPolicy.dragSelection(anchor, kind, dx, dy, 1080, 2400, 144)
+
+        // Each fixed edge is closer than 40dp (144px) to its corresponding screen edge.
+        for (kind in listOf(DragKind.NW, DragKind.NE, DragKind.SW, DragKind.SE,
+                DragKind.N, DragKind.S, DragKind.W, DragKind.E)) {
+            val west = kind in listOf(DragKind.W, DragKind.NW, DragKind.SW)
+            val east = kind in listOf(DragKind.E, DragKind.NE, DragKind.SE)
+            val north = kind in listOf(DragKind.N, DragKind.NW, DragKind.NE)
+            val south = kind in listOf(DragKind.S, DragKind.SW, DragKind.SE)
+            val left = if (east) 960 else 60
+            val top = if (south) 2280 else 60
+            val anchor = CaptureRegion(left, top, left + 60, top + 60)
+            val dx = if (west) -500 else 500
+            val dy = if (north) -500 else 500
+            assertEquals(kind.name, anchor, drag(anchor, kind, 0, 0))
+            assertEquals(kind.name, anchor, drag(anchor, kind, -dx, -dy))
+            assertEquals(kind.name, CaptureRegion(
+                if (west) 0 else anchor.left, if (north) 0 else anchor.top,
+                if (east) 1080 else anchor.right, if (south) 2400 else anchor.bottom,
+            ), drag(anchor, kind, dx, dy))
+        }
+    }
+
+    @Test fun draggingPreservesTheMinimumOnEachAxisAndIgnoresStaleBounds() {
+        val anchor = CaptureRegion(60, 90, 120, 390)
+        fun drag(kind: DragKind, width: Int = 1080) =
+            RegionPickerViewportPolicy.dragSelection(anchor, kind, 2000, 3000, width, 2400, 144)
+        assertEquals(CaptureRegion(60, 246, 120, 390), drag(DragKind.NW))
+        assertEquals(CaptureRegion(1020, 2100, 1080, 2400), drag(DragKind.MOVE))
+        assertNull(drag(DragKind.NONE))
+        assertNull(drag(DragKind.SE, width = 100))
+        assertNull(drag(DragKind.MOVE, width = 0))
+    }
+
+    @Test fun toolbarSharesTheRemainingSpaceOnHighDensityScreens() {
+        // vivo V2403A: 16dp = 57px, but only 57px remain for both margins.
+        for (centerX in 0..1080) {
+            val left = RegionPickerViewportPolicy.toolbarLeft(centerX, 1080, 1023, 57)
+            assertTrue("centerX=$centerX, left=$left", left in 28..29)
+        }
+    }
+
+    @Test fun toolbarStaysInBoundsAndPreservesNormalMargins() {
+        for (parentWidth in listOf(320, 720, 1080, 2400)) {
+            for (toolbarWidth in 1..(parentWidth + 100)) {
+                val space = parentWidth - toolbarWidth
+                for (centerX in listOf(0, parentWidth / 2, parentWidth)) {
+                    val left = RegionPickerViewportPolicy.toolbarLeft(centerX, parentWidth, toolbarWidth, 57)
+                    when {
+                        space <= 0 -> assertEquals(0, left)
+                        space < 114 -> assertTrue(kotlin.math.abs(left - (space - left)) <= 1)
+                        else -> assertEquals((centerX - toolbarWidth / 2).coerceIn(57, space - 57), left)
+                    }
+                }
+            }
+        }
+    }
+
     @Test fun differentResolutionsAndAspectRatiosKeepTheSelectionProportional_tableDriven() {
         data class Case(val oldW: Int, val oldH: Int, val newW: Int, val newH: Int,
                         val region: CaptureRegion, val expected: CaptureRegion)

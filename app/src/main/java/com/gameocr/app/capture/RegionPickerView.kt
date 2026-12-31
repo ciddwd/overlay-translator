@@ -10,6 +10,7 @@ import android.graphics.Rect
 import android.util.TypedValue
 import android.view.MotionEvent
 import android.view.View
+import com.gameocr.app.capture.RegionPickerViewportPolicy.DragKind
 import kotlin.math.ceil
 
 /**
@@ -48,12 +49,7 @@ class RegionPickerView(
 
     enum class Mode { DRAWING, ADJUSTING }
 
-    private enum class DragKind {
-        NONE,
-        MOVE,        // 整框拖动
-        N, S, W, E,  // 4 边
-        NW, NE, SW, SE // 4 角
-    }
+    private data class Handle(val kind: DragKind, val x: Float, val y: Float)
 
     private val mask = Paint().apply {
         color = 0x99000000.toInt()
@@ -108,7 +104,7 @@ class RegionPickerView(
 
     // ADJUSTING 阶段拖动状态
     private var dragKind: DragKind = DragKind.NONE
-    private var dragAnchor: Rect? = null  // 拖动开始时的框，用于计算 delta
+    private var dragAnchor: CaptureRegion? = null
     private var dragDownX = 0f
     private var dragDownY = 0f
     private var lastTapTime = 0L
@@ -176,7 +172,7 @@ class RegionPickerView(
     }
 
     private fun drawHandles(canvas: Canvas, r: Rect) {
-        for ((cx, cy) in handleCenters(r)) {
+        for ((_, cx, cy) in handles(r)) {
             canvas.drawCircle(cx, cy, handleRadius, handleFill)
             canvas.drawCircle(cx, cy, handleRadius, handleBorder)
         }
@@ -209,45 +205,32 @@ class RegionPickerView(
         canvas.drawText(label, (placement.left + padding).toFloat(), baseline, sizePaint)
     }
 
-    /** 8 个 handle 中心坐标，顺序：4 角（NW NE SW SE）+ 4 边中点（N S W E）。 */
-    private fun handleCenters(r: Rect): List<Pair<Float, Float>> {
+    private fun handles(r: Rect): List<Handle> {
         val cx = (r.left + r.right) / 2f
         val cy = (r.top + r.bottom) / 2f
         return listOf(
-            r.left.toFloat() to r.top.toFloat(),     // NW
-            r.right.toFloat() to r.top.toFloat(),    // NE
-            r.left.toFloat() to r.bottom.toFloat(),  // SW
-            r.right.toFloat() to r.bottom.toFloat(), // SE
-            cx to r.top.toFloat(),                   // N
-            cx to r.bottom.toFloat(),                // S
-            r.left.toFloat() to cy,                  // W
-            r.right.toFloat() to cy                  // E
+            Handle(DragKind.NW, r.left.toFloat(), r.top.toFloat()),
+            Handle(DragKind.NE, r.right.toFloat(), r.top.toFloat()),
+            Handle(DragKind.SW, r.left.toFloat(), r.bottom.toFloat()),
+            Handle(DragKind.SE, r.right.toFloat(), r.bottom.toFloat()),
+            Handle(DragKind.N, cx, r.top.toFloat()),
+            Handle(DragKind.S, cx, r.bottom.toFloat()),
+            Handle(DragKind.W, r.left.toFloat(), cy),
+            Handle(DragKind.E, r.right.toFloat(), cy),
         )
     }
 
-    /**
-     * hit-test：先 4 角 + 4 边，再框内 (MOVE)，再框外 (NONE)。
-     * 角优先级高于边，因为角 handle 视觉上也在边 handle 之上。
-     */
+    /** 小选框的把手热区会重叠，优先选择离手指最近的把手，等距时角优先。 */
     private fun hitTest(x: Float, y: Float): DragKind {
         val r = rect ?: return DragKind.NONE
-        val cx = (r.left + r.right) / 2f
-        val cy = (r.top + r.bottom) / 2f
-        fun near(hx: Float, hy: Float) =
-            kotlin.math.abs(x - hx) <= handleHitRadius && kotlin.math.abs(y - hy) <= handleHitRadius
-
-        return when {
-            near(r.left.toFloat(), r.top.toFloat()) -> DragKind.NW
-            near(r.right.toFloat(), r.top.toFloat()) -> DragKind.NE
-            near(r.left.toFloat(), r.bottom.toFloat()) -> DragKind.SW
-            near(r.right.toFloat(), r.bottom.toFloat()) -> DragKind.SE
-            near(cx, r.top.toFloat()) -> DragKind.N
-            near(cx, r.bottom.toFloat()) -> DragKind.S
-            near(r.left.toFloat(), cy) -> DragKind.W
-            near(r.right.toFloat(), cy) -> DragKind.E
-            r.contains(x.toInt(), y.toInt()) -> DragKind.MOVE
-            else -> DragKind.NONE
+        val nearest = handles(r).filter {
+            kotlin.math.abs(x - it.x) <= handleHitRadius && kotlin.math.abs(y - it.y) <= handleHitRadius
+        }.minByOrNull {
+            val dx = x - it.x
+            val dy = y - it.y
+            dx * dx + dy * dy
         }
+        return nearest?.kind ?: if (r.contains(x.toInt(), y.toInt())) DragKind.MOVE else DragKind.NONE
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -317,7 +300,7 @@ class RegionPickerView(
                 dragKind = hitTest(event.x, event.y)
                 dragDownX = event.x
                 dragDownY = event.y
-                dragAnchor = rect?.let { Rect(it) }
+                dragAnchor = rect?.let { CaptureRegion(it.left, it.top, it.right, it.bottom) }
                 if (dragKind == DragKind.NONE) {
                     // 框外按下：双击重画
                     val now = System.currentTimeMillis()
@@ -346,32 +329,10 @@ class RegionPickerView(
         val dx = (x - dragDownX).toInt()
         val dy = (y - dragDownY).toInt()
 
-        // 基于 dragAnchor + delta 重新计算，避免连续 move 累积误差
-        var nl = anchor.left
-        var nt = anchor.top
-        var nr = anchor.right
-        var nb = anchor.bottom
-
-        when (dragKind) {
-            DragKind.MOVE -> {
-                val w = anchor.width(); val h = anchor.height()
-                nl = (anchor.left + dx).coerceIn(0, width - w)
-                nt = (anchor.top + dy).coerceIn(0, height - h)
-                nr = nl + w
-                nb = nt + h
-            }
-            DragKind.NW -> { nl = (anchor.left + dx).coerceIn(0, anchor.right - minSide); nt = (anchor.top + dy).coerceIn(0, anchor.bottom - minSide) }
-            DragKind.NE -> { nr = (anchor.right + dx).coerceIn(anchor.left + minSide, width); nt = (anchor.top + dy).coerceIn(0, anchor.bottom - minSide) }
-            DragKind.SW -> { nl = (anchor.left + dx).coerceIn(0, anchor.right - minSide); nb = (anchor.bottom + dy).coerceIn(anchor.top + minSide, height) }
-            DragKind.SE -> { nr = (anchor.right + dx).coerceIn(anchor.left + minSide, width); nb = (anchor.bottom + dy).coerceIn(anchor.top + minSide, height) }
-            DragKind.N -> { nt = (anchor.top + dy).coerceIn(0, anchor.bottom - minSide) }
-            DragKind.S -> { nb = (anchor.bottom + dy).coerceIn(anchor.top + minSide, height) }
-            DragKind.W -> { nl = (anchor.left + dx).coerceIn(0, anchor.right - minSide) }
-            DragKind.E -> { nr = (anchor.right + dx).coerceIn(anchor.left + minSide, width) }
-            DragKind.NONE -> return
-        }
-
-        r.set(nl, nt, nr, nb)
+        val next = RegionPickerViewportPolicy.dragSelection(
+            anchor, dragKind, dx, dy, width, height, minSide,
+        ) ?: return
+        r.set(next.left, next.top, next.right, next.bottom)
         invalidate()
         onRectChanged?.invoke(rect?.let { Rect(it) })
     }

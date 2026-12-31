@@ -137,7 +137,11 @@ class SystemCapturePolicyTest {
             coordinator.indexOf("val useShizuku = resolveCaptureStartMode("))
         assertTrue("explicit root refusal does not silently switch",
             coordinator.contains("if (preference == CaptureStartMode.ROOT) return CaptureStartDecision.OpenSetup"))
-        assertTrue(coordinator.contains("appops set ${'$'}{context.packageName} SYSTEM_ALERT_WINDOW allow"))
+        val root = coordinator.substringAfter("private suspend fun prepareRoot()").substringBefore("internal fun start(")
+        assertTrue(root.contains("val result = permissions.configureRootIfReady()"))
+        assertTrue(root.contains("if (!result.overlayGranted) return CaptureStartDecision.OpenOverlaySettings"))
+        assertFalse(root.contains("OpenAccessibilitySettings"))
+        assertTrue(root.contains("CaptureStartDecision.Ready(CaptureBackend.ROOT)"))
         assertTrue(service.contains("screenshotter = com.gameocr.app.capture.RootScreenshotter(rootShell)"))
         assertTrue(service.contains("(useRoot && !rootShell.isGranted)"))
         assertTrue(service.contains("if (useShizuku || useRoot) {"))

@@ -1340,12 +1340,12 @@ class CaptureService : Service() {
             logBlankLikeFrame(diagId, "screenshot", fullStats)
             // 用 word-select rect 裁剪，**不**走 settings.captureRegion——划词是一次性独立选区
             val cropped = try {
-                cropRect(full, rect)
+                cropRect(full, rect, settings.captureContentOrientation.fixedCorrectionDegrees ?: 0)
             } catch (t: Throwable) {
                 full.recycle()
                 throw t
             }
-            full.recycle()
+            if (cropped !== full) full.recycle()
             if (cropped == null) {
                 dismissActiveCard()
                 val msg = getString(R.string.word_card_no_text)
@@ -1556,13 +1556,13 @@ class CaptureService : Service() {
     }
 
     /** 按 rect 裁出 bitmap。rect 越界自动夹回；裁出后 ≤ 8px 任一边视为无效返回 null。 */
-    private fun cropRect(src: Bitmap, rect: android.graphics.Rect): Bitmap? {
+    private fun cropRect(src: Bitmap, rect: android.graphics.Rect, rotation: Int): Bitmap? {
         val l = rect.left.coerceIn(0, src.width)
         val t = rect.top.coerceIn(0, src.height)
         val r = rect.right.coerceIn(0, src.width)
         val b = rect.bottom.coerceIn(0, src.height)
         if (r - l <= 8 || b - t <= 8) return null
-        return Bitmap.createBitmap(src, l, t, r - l, b - t)
+        return CaptureContentOrientationPolicy.cropForOcr(src, l, t, r - l, b - t, rotation)
     }
 
     /**
@@ -2640,7 +2640,10 @@ class CaptureService : Service() {
         settings: Settings,
     ): List<TextBlock> {
         val roi = pending.roi
-        val cropped = Bitmap.createBitmap(bitmap, roi.left, roi.top, roi.width, roi.height)
+        val rotation = settings.captureContentOrientation.fixedCorrectionDegrees ?: 0
+        val cropped = CaptureContentOrientationPolicy.cropForOcr(
+            bitmap, roi.left, roi.top, roi.width, roi.height, rotation,
+        )
         val preprocess = if (pending.effectiveEngine.needsRawBitmap) {
             settings.preprocess.copy(invert = false, binarize = false)
         } else {
@@ -2649,7 +2652,13 @@ class CaptureService : Service() {
         val preprocessed = BitmapPreprocessor.apply(cropped, preprocess)
         return try {
             val raw = ocrEngine.recognize(preprocessed, pending.effectiveEngine, settings)
-            val mapped = raw.map { block ->
+            // Order upright text before restoring the crop's display coordinates.
+            val ordered = sortTextBlocksForReading(raw, pending.renderOrientation)
+            val scale = if (preprocess.upscale2x) 2 else 1
+            val restored = CaptureContentOrientationPolicy.mapBlocksToOriginal(
+                ordered, roi.width * scale, roi.height * scale, rotation,
+            )
+            restored.map { block ->
                 fun mapBox(box: Rect): Rect {
                     val mappedBox = LoopRoiCoordinatePolicy.mapFromRoi(
                         block = LoopTextRect(box.left, box.top, box.right, box.bottom),
@@ -2663,10 +2672,9 @@ class CaptureService : Service() {
                     sourceBoxes = block.sourceBoxes.map(::mapBox),
                 )
             }
-            sortTextBlocksForReading(mapped, pending.renderOrientation)
         } finally {
             if (preprocessed !== cropped) preprocessed.recycle()
-            cropped.recycle()
+            if (cropped !== bitmap) cropped.recycle()
         }
     }
 

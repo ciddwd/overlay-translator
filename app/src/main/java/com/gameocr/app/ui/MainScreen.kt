@@ -1049,7 +1049,7 @@ fun MainScreen(
                         accessibilityEnabling = true
                         scope.launch {
                             try {
-                                if (!viewModel.enableAccessibilityViaShizuku()) {
+                                if (!viewModel.enableAccessibilityIfReady()) {
                                     context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                                 }
                                 accessibilityServiceEnabled = AccessibilityServiceStatus.isEnabled(context)
@@ -1083,6 +1083,9 @@ internal const val GITHUB_URL = "https://github.com/ciddwd/overlay-translator"
 internal const val USER_GUIDE_URL = "https://github.com/ciddwd/overlay-translator/wiki"
 internal const val QQ_GROUP_NUMBER = "1059655926"
 internal const val QQ_GROUP_URL = "https://qun.qq.com/universal-share/share?ac=1&authKey=%2Fs0%2FaO4mEHsgutzjUnhGIQEWLcAcGPXTefUY2YwdMkPdnHHuB%2FpLZm9hPjcrw6n5&busi_data=eyJncm91cENvZGUiOiIxMDU5NjU1OTI2IiwidG9rZW4iOiJ4b25nS0FvSFQyMko4WjJTMHhGRlIwSnppeVB2eGJCNjFua0FDTGZzNUhEWlY3VkdPcFVaOEdMams0aEY3aFBTIiwidWluIjoiNTcyMjQyOTk4In0%3D&data=j7H7DHUunIEqMXYLZxhTkx-K_LZTTs5aBJS95LT_Y50uQy37d5IiUU2y3gAPcy9CYRzRufvHuTCaSHOQsLTkTw&svctype=4&tempid=h5_group_info"
+internal const val QQ_GROUP_2_NUMBER = "1092423818"
+internal const val QQ_GROUP_2_URL = "https://qun.qq.com/universal-share/share?ac=1&authKey=VqYip3SeaVKS8dYccPMLc6GtTVCF3llAkx3KYBZ0JW3Yj%2BJxWwBsHPOHUIrVILs%2F&busi_data=eyJncm91cENvZGUiOiIxMDkyNDIzODE4IiwidG9rZW4iOiJqZ0Izb2dCeGM3N21NVVIwM0xFQlcxQ0w2NGJkV0N4ZEd1RmkzTW1VTlkwNFNsdDlrajdDSjNLaDU1OUw3M3Q2IiwidWluIjoiNTcyMjQyOTk4In0%3D&data=IU52kkmR6N_cup_TvoOblm1g2_RAGiOSJwBjH0YVLfiPcp9bjyLHM1-XKKoTckgovdzST2EVAltGqVnlCv9x7A&svctype=4&tempid=h5_group_info"
+internal const val TELEGRAM_GROUP_URL = "https://t.me/+E6QAxqhVKWUyMjQ5"
 private const val SHARE_PROMPT_DELAY_MS = 1_200L
 
 @Composable
@@ -1094,6 +1097,7 @@ private fun AboutContent(
     val updateVm: com.gameocr.app.update.UpdateViewModel = hiltViewModel()
     val updateState by updateVm.state.collectAsState()
     val checking = updateState is com.gameocr.app.update.UpdateViewModel.State.Checking
+    var showCommunity by rememberSaveable { mutableStateOf(false) }
     val openUrl: (String) -> Unit = { url ->
         runCatching {
             context.startActivity(
@@ -1159,11 +1163,19 @@ private fun AboutContent(
     HomeListRow(
         icon = Icons.Outlined.Forum,
         title = stringResource(R.string.settings_about_qq_group_label),
-        subtitle = stringResource(R.string.settings_about_qq_group_name_format, QQ_GROUP_NUMBER),
-        trailing = HomeRowTrailing.External,
-        onClickLabel = stringResource(R.string.settings_about_join_qq_group),
-        onClick = { openUrl(QQ_GROUP_URL) },
+        subtitle = stringResource(R.string.settings_about_community_channels),
+        trailing = HomeRowTrailing.Chevron,
+        onClick = { showCommunity = true },
     )
+    if (showCommunity) {
+        CommunityDialog(
+            onDismiss = { showCommunity = false },
+            onOpen = { url ->
+                showCommunity = false
+                openUrl(url)
+            },
+        )
+    }
 
     // 注意：UpdateResultDialog 已提到 MainScreen 顶层（避免自动检测弹窗被关于卡折叠遮住），
     // 这里不再重复挂——同一 ViewModel state，顶层 dialog 也响应"检查更新"按钮触发的 check()。
@@ -2531,12 +2543,7 @@ class MainViewModel @Inject constructor(
     suspend fun requestRoot(): Boolean = rootShell.ensureGranted()
     suspend fun requestShizukuCapture(allowPermissionRequest: Boolean): Boolean =
         shizukuManager.ensureReady(allowPermissionRequest)
-    /** Grants the overlay through root; false when root is missing, refused, or the grant did not stick. */
-    suspend fun grantOverlayViaRoot(): Boolean {
-        if (!rootUsableForAuto(rootShell.access.value) || !rootShell.ensureGranted()) return false
-        rootShell.run("appops set ${BuildConfig.APPLICATION_ID} SYSTEM_ALERT_WINDOW allow")
-        return appPermissions.currentState().overlayGranted
-    }
+    suspend fun grantOverlayViaRoot(): Boolean = appPermissions.configureRootIfReady().overlayGranted
     private var sharePromptEntryRecorded = false
     val settings = repo.settings
     val featuredGalleryTasks = galleryTranslationRepository.observeFeaturedTasks()
@@ -2563,7 +2570,7 @@ class MainViewModel @Inject constructor(
     }
     fun shizukuAvailability(context: android.content.Context): ShizukuCapabilities.Availability =
         shizukuCapabilities.availability(context)
-    suspend fun enableAccessibilityViaShizuku(): Boolean = appPermissions.configureIfReady().accessibilityConnected
+    suspend fun enableAccessibilityIfReady(): Boolean = appPermissions.enableAccessibilityIfReady()
     suspend fun grantOverlayPermissionViaShizuku(): Boolean = appPermissions.configure().overlayGranted
     suspend fun prepareSelectedShizukuOverlay(): Boolean = appPermissions.grantOverlayIfReady()
     internal suspend fun presetModelIssues(

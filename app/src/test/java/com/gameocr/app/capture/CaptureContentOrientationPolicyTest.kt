@@ -13,6 +13,25 @@ import org.junit.Test
 class CaptureContentOrientationPolicyTest {
 
     @Test
+    fun fixedDirectionIgnoresAspectRatioAndConflictingModelAngles() {
+        val corrections = mapOf(
+            CaptureContentOrientation.UPRIGHT to 0,
+            CaptureContentOrientation.UPSIDE_DOWN to 180,
+            CaptureContentOrientation.TOP_LEFT to 270,
+            CaptureContentOrientation.TOP_RIGHT to 90,
+        )
+        for ((direction, correction) in corrections) {
+            for ((width, height) in listOf(2400 to 1080, 1080 to 2400, 720 to 720)) {
+                assertEquals(false, CaptureContentOrientationPolicy.needsModelAngle(direction, width, height))
+                for (hint in listOf(0, 90, 180, 270)) {
+                    assertEquals("$direction, ${width}x$height, hint=$hint", correction,
+                        CaptureContentOrientationPolicy.resolveRotationDegrees(direction, width, height, hint))
+                }
+            }
+        }
+    }
+
+    @Test
     fun textAndMaskCoordinates_sharePixelGeometry_tableDriven() {
         listOf(
             0 to IntRect(20, 10, 40, 30),

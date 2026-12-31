@@ -197,7 +197,7 @@ class SettingsViewModel @Inject constructor(
             ::mangaOcrModelUiState, ::orientationModelUiState)
     }
 
-    suspend fun enableAccessibilityViaShizuku(): Boolean = appPermissions.configureIfReady().accessibilityConnected
+    suspend fun enableAccessibilityIfReady(): Boolean = appPermissions.enableAccessibilityIfReady()
 
     suspend fun downloadMlKitLanguagePair(sourceLang: String, targetLang: String, timeoutSeconds: Int) {
         routingTranslator.downloadMlKitLanguagePair(sourceLang, targetLang, timeoutSeconds)

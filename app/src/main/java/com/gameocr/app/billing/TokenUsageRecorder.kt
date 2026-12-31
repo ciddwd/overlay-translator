@@ -12,7 +12,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Persists the token usage each cloud LLM request reports, priced at the moment it is recorded.
+ * Persists reported cloud usage and native local generation counts, without prompt text.
  * Writes happen off the caller's thread; a failed write is logged and never affects translation.
  */
 @Singleton
@@ -33,7 +33,7 @@ class TokenUsageRecorder @Inject constructor(
             usage = usage,
             startedAtMs = startedAtMs,
             config = pricingStore.config.value,
-            fallbackCurrency = pricingStore.fallbackCurrency(),
+            fallbackCurrency = if (provider == TokenUsageProviders.LOCAL) "" else pricingStore.fallbackCurrency(),
             zone = ZoneId.systemDefault(),
         )
         scope.launch {
@@ -64,7 +64,7 @@ class TokenUsageRecorder @Inject constructor(
             zone: ZoneId,
         ): TokenUsageEntity {
             val local = Instant.ofEpochMilli(startedAtMs).atZone(zone)
-            val pricing = TokenPricingResolver.resolve(
+            val pricing = if (provider == TokenUsageProviders.LOCAL) null else TokenPricingResolver.resolve(
                 config = config,
                 model = model,
                 startedAtMs = startedAtMs,

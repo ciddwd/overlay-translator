@@ -362,8 +362,10 @@
     <string name="settings_about_github_label">GitHub 项目地址</string>
     <string name="settings_about_open_github">在浏览器打开</string>
     <string name="settings_about_tagline">开源屏幕实时翻译工具</string>
-    <string name="settings_about_qq_group_label">QQ 交流群</string>
-    <string name="settings_about_qq_group_name_format">屏译-ScreenTranslator交流群 群号 %1$s</string>
+    <string name="settings_about_qq_group_label">交流群</string>
+    <string name="settings_about_community_channels">进群提问，交流使用心得。</string>
+    <string name="settings_about_qq_group_name_format">QQ %1$s 群</string>
+    <string name="settings_about_telegram_group">Telegram 群</string>
     <string name="settings_about_join_qq_group">点击链接加入群聊</string>
     <string name="settings_about_open_source_licenses">开源许可证</string>
     <string name="settings_about_third_party_notice_summary">本应用所含依赖项及内置或按需下载模型的第三方声明</string>
@@ -1153,11 +1155,6 @@
     <string name="log_filter_speech">语音</string>
     <string name="log_section_running">进行中</string>
     <string name="log_section_recent">最近</string>
-    <string name="log_task_kind_screen">全屏翻译</string>
-    <string name="log_task_kind_word_select">框选翻译</string>
-    <string name="log_task_kind_input">输入框翻译</string>
-    <string name="log_task_kind_loop">自动翻译</string>
-    <string name="log_task_kind_speech">语音识别</string>
     <string name="log_task_kind_process_text">选中文字翻译</string>
     <string name="log_result_translation">翻译</string>
     <string name="log_result_extracted_text">提取的文字</string>
@@ -1815,13 +1812,19 @@
     <!-- 文本方向自动判别 -->
     <string name="settings_text_orientation_section_title">自动判别方向</string>
     <string name="settings_capture_content_orientation_label">画面方向修正</string>
+    <string name="settings_capture_orientation_detect">自动判断</string>
+    <string name="settings_capture_orientation_fixed">固定方向</string>
+    <string name="settings_capture_orientation_upright">正向</string>
+    <string name="settings_capture_orientation_inverted">上下颠倒</string>
+    <string name="settings_capture_orientation_left">字顶朝左</string>
+    <string name="settings_capture_orientation_right">字顶朝右</string>
     <string name="settings_capture_content_orientation_auto">不调整</string>
     <string name="settings_capture_content_orientation_landscape">横向画面</string>
     <string name="settings_capture_content_orientation_portrait">纵向画面</string>
     <string name="settings_capture_content_orientation_summary">用于画面方向与设备方向不一致的场景。</string>
-    <string name="settings_orient_auto_detect_title">自动判别排版方向</string>
-    <string name="settings_orient_auto_detect_summary">这个功能主要用于横排以外文字的增强，例如竖排文字增强。它会根据 OCR 文字框判断排版方向，必要时自动用更合适的引擎重新识别。如不需要，关闭此功能即可提升翻译速度。</string>
-    <string name="settings_orient_manual_label">手动锁定方向</string>
+    <string name="settings_orient_auto_detect_title">排版方向增强</string>
+    <string name="settings_orient_auto_detect_summary">改善竖排、纵向堆叠等文字的识别效果。选择「自动」时，应用会自动判断原文的排版方式。若判断有误，可手动指定排版方式。关闭此功能可减少识别耗时。</string>
+    <string name="settings_orient_manual_label">排版方式</string>
     <string name="settings_orient_manual_auto">自动</string>
     <string name="settings_orient_horizontal_ltr">横排</string>
     <string name="settings_orient_vertical_rtl">竖排（从右到左）</string>
@@ -2667,9 +2670,9 @@
     <string name="err_deepseek_tts_interrupted">deepseek 语音合成中断</string>
     <string name="err_deepseek_tts_text_too_long">文本超过 deepseek 的 10,000 字符上限</string>
     <string name="settings_search_item_deepseek_tools">deepseek / API Key</string>
-    <!-- 日志 > 计费（Token 用量与价格） -->
+    <!-- 日志 > 用量（Token 用量与价格） -->
     <string name="log_tab_tasks">任务</string>
-    <string name="log_tab_billing">计费</string>
+    <string name="log_tab_billing">用量</string>
     <string name="billing_period_day">日</string>
     <string name="billing_period_week">周</string>
     <string name="billing_period_month">月</string>
@@ -2681,6 +2684,11 @@
     <string name="billing_also_format">另有 %s</string>
     <string name="billing_bucket_tokens_format">Token 数：%1$s</string>
     <string name="billing_tokens">Token 数</string>
+    <string name="billing_local_models">本地模型</string>
+    <string name="billing_cloud_models">云端模型</string>
+    <string name="billing_total_tokens">Token 总量</string>
+    <string name="billing_requests">调用次数</string>
+    <string name="billing_request_count">调用 %1$s 次</string>
     <string name="billing_input_output">输入 / 输出</string>
     <string name="billing_cached_input">缓存命中</string>
     <string name="billing_by_rate">按时段</string>
@@ -2700,7 +2708,7 @@
     <string name="billing_unknown_endpoint">未知接口</string>
     <string name="billing_free">免费</string>
     <string name="billing_unpriced">未设置价格</string>
-    <string name="billing_empty">此时段没有云端模型用量</string>
+    <string name="billing_empty">此时段没有模型用量</string>
     <string name="billing_reset_stats">重置统计</string>
     <string name="billing_reset_title">重置统计？</string>
     <string name="billing_reset_message">本机所有 Token 用量记录都将被删除，且无法恢复。</string>
@@ -2820,6 +2828,7 @@
     <string name="setup_initial_preset">初始预设</string>
     <string name="setup_performance_test">性能测试</string>
     <string name="setup_performance_suggestion">首次使用，建议测试本机性能，自动优化本地翻译速度。</string>
+    <string name="setup_optimization_complete">优化完成</string>
     <string name="setup_save_failed">设置和预设保存失败，请重试。</string>
     <string name="setup_test_failed">未能完成测试或应用结果，请检查本地模型后重试。</string>
 </resources>

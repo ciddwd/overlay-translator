@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,6 +53,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -87,7 +89,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.roundToInt
 
-/** Logs > Billing: token usage and estimated cost per period, one currency at a time. */
+/** Usage covers all models. The existing cloud cost breakdown stays scoped to its currency. */
 @Composable
 internal fun LogBillingTab(viewModel: BillingViewModel) {
     val selection by viewModel.selection.collectAsState()
@@ -95,7 +97,7 @@ internal fun LogBillingTab(viewModel: BillingViewModel) {
     val context = LocalContext.current
     val language = ConfigurationCompat.getLocales(LocalConfiguration.current)[0]?.language
     val periods = if (language == "zh") BillingPeriod.entries.asReversed() else BillingPeriod.entries
-    var grouping by rememberSaveable { mutableStateOf(BillingGrouping.MODEL) }
+    var grouping by rememberSaveable { mutableStateOf(BillingGrouping.ENDPOINT) }
     var selectedOrder by rememberSaveable { mutableStateOf<BillingOrder?>(null) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -129,7 +131,7 @@ internal fun LogBillingTab(viewModel: BillingViewModel) {
                 }
             }
         }
-        if (current.isEmpty) {
+        if (current.usage.models.isEmpty()) {
             item(key = "empty") {
                 BillingCard {
                     Text(
@@ -142,9 +144,14 @@ internal fun LogBillingTab(viewModel: BillingViewModel) {
             }
             return@LazyColumn
         }
+        usageItems(current.usage, current.range)
         val views = current.views
-        val view = views.firstOrNull { it.currency == selection.currency } ?: views.first()
-        item(key = "summary") {
+        val view = views.firstOrNull { it.currency == selection.currency } ?: views.firstOrNull() ?: return@LazyColumn
+        item(key = "cloud-summary") {
+            if (current.usage.mixedSources) {
+                LogSectionHeader(stringResource(R.string.billing_cloud_models))
+                Spacer(Modifier.height(8.dp))
+            }
             BillingCard {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Row(verticalAlignment = Alignment.Top) {
@@ -175,25 +182,19 @@ internal fun LogBillingTab(viewModel: BillingViewModel) {
                                 )
                             }
                         }
-                        val codes = views.mapNotNull { it.currency }
-                        if (codes.size > 1) {
-                            SettingsChoiceRow(Modifier.weight(1f)) {
-                                codes.forEach { code ->
-                                    SettingsChoiceButton(
-                                        selected = code == view.currency,
-                                        onClick = { viewModel.selectCurrency(code) },
-                                    ) { Text(code) }
-                                }
+                        if (views.size == 1 && view.currency != null) {
+                            Text(view.currency, style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    if (views.size > 1) {
+                        SettingsChoiceRow(Modifier.fillMaxWidth()) {
+                            views.mapNotNull { it.currency }.forEach { code ->
+                                SettingsChoiceButton(
+                                    selected = code == view.currency,
+                                    onClick = { viewModel.selectCurrency(code) },
+                                ) { Text(code) }
                             }
-                        } else if (codes.size == 1) {
-                            Text(
-                                codes.single(),
-                                modifier = Modifier
-                                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(6.dp))
-                                    .padding(horizontal = 7.dp, vertical = 3.dp),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -209,7 +210,9 @@ internal fun LogBillingTab(viewModel: BillingViewModel) {
                             Modifier.weight(1f),
                         )
                     }
-                    BillingChart(context, view, current.range)
+                    if (view.currency != null && view.bars.any { it > 0L }) {
+                        BillingChart(context, current.range, view.bars, view.currency)
+                    }
                 }
             }
         }
@@ -239,7 +242,7 @@ internal fun LogBillingTab(viewModel: BillingViewModel) {
 }
 
 @Composable
-private fun BillingCard(padded: Boolean = true, content: @Composable () -> Unit) {
+internal fun BillingCard(padded: Boolean = true, content: @Composable () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
@@ -260,26 +263,41 @@ private fun Stat(label: String, value: String, modifier: Modifier) {
 }
 
 @Composable
-private fun BillingChart(context: Context, view: BillingView, range: BillingRange) {
-    var selectedBucket by remember(range.period, range.start, view.currency) {
+internal fun BillingChart(
+    context: Context,
+    range: BillingRange,
+    bars: List<Long>,
+    currency: String? = null,
+    outputBars: List<Long>? = null,
+) {
+    var selectedBucket by remember(range.period, range.start, currency) {
         mutableStateOf<Int?>(null)
     }
-    val current = MaterialTheme.colorScheme.onSurface
-    val past = MaterialTheme.colorScheme.outline
+    val mainBarColor = MaterialTheme.colorScheme.onSurface
+    val mutedBarColor = MaterialTheme.colorScheme.outline
     val future = MaterialTheme.colorScheme.surfaceVariant
     val baseline = MaterialTheme.colorScheme.outlineVariant
     val selectionColor = MaterialTheme.colorScheme.primary
-    val max = (view.bars.maxOrNull() ?: 0L).coerceAtLeast(1L)
+    val max = (bars.maxOrNull() ?: 0L).coerceAtLeast(1L)
     val gap = when {
-        view.bars.size <= 7 -> 10.dp
-        view.bars.size <= 12 -> 6.dp
+        bars.size <= 7 -> 10.dp
+        bars.size <= 12 -> 6.dp
         else -> 3.dp
     }
-    val bucketDetails = view.bars.mapIndexed { index, value ->
-        val label = bucketLabel(context, range, index, axis = false)
-        val amount = view.currency?.let { BillingFormat.cost(value, it) }
-            ?: context.getString(R.string.billing_bucket_tokens_format, BillingFormat.tokens(value))
-        label to amount
+    val bucketDetails = remember(range, bars, outputBars, currency, LocalConfiguration.current) {
+        val numbers = java.text.NumberFormat.getIntegerInstance()
+        bars.mapIndexed { index, value ->
+            val label = bucketLabel(context, range, index, axis = false)
+            val amount = when {
+                outputBars != null -> context.getString(
+                    R.string.pricing_in_out_format,
+                    numbers.format(value - outputBars[index]), numbers.format(outputBars[index]),
+                )
+                currency != null -> BillingFormat.cost(value, currency)
+                else -> context.getString(R.string.billing_bucket_tokens_format, BillingFormat.tokens(value))
+            }
+            label to amount
+        }
     }
 
     Row(
@@ -287,14 +305,15 @@ private fun BillingChart(context: Context, view: BillingView, range: BillingRang
             drawLine(baseline, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
         },
     ) {
-        view.bars.forEachIndexed { index, value ->
+        bars.forEachIndexed { index, value ->
             val isSelected = selectedBucket == index
             val isFuture = range.firstFutureBucket?.let { index >= it } == true
             val color = when {
+                outputBars != null -> mainBarColor
                 isSelected -> selectionColor
                 isFuture -> future
-                index == range.currentBucket -> current
-                else -> past
+                index == range.currentBucket -> mainBarColor
+                else -> mutedBarColor
             }
             val (label, amount) = bucketDetails[index]
             Box(
@@ -306,6 +325,7 @@ private fun BillingChart(context: Context, view: BillingView, range: BillingRang
                         selected = isSelected
                     }
                     .drawBehind {
+                        if (outputBars != null && value == 0L) return@drawBehind
                         val minHeight = 2.dp.toPx()
                         val height = if (isFuture) minHeight
                             else (value.toFloat() / max * (size.height - 4f)).coerceAtLeast(minHeight)
@@ -316,6 +336,17 @@ private fun BillingChart(context: Context, view: BillingView, range: BillingRang
                             size = Size(barWidth, height),
                             cornerRadius = CornerRadius(3.dp.toPx()),
                         )
+                        if (outputBars != null && outputBars[index] > 0) {
+                            val outputHeight = height * outputBars[index].toFloat() / value
+                            clipRect(bottom = size.height - height + outputHeight) {
+                                drawRoundRect(
+                                    color = mutedBarColor,
+                                    topLeft = Offset((size.width - barWidth) / 2f, size.height - height),
+                                    size = Size(barWidth, height),
+                                    cornerRadius = CornerRadius(3.dp.toPx()),
+                                )
+                            }
+                        }
                     },
             ) {
                 if (isSelected) BillingBucketPopup(label, amount)
@@ -561,13 +592,13 @@ private fun BillingGrouping.labelRes(): Int = when (this) {
     BillingGrouping.ENDPOINT -> R.string.billing_by_endpoint
 }
 
-private fun BillingOrder.labelRes(): Int = when (this) {
+internal fun BillingOrder.labelRes(): Int = when (this) {
     BillingOrder.TOKENS -> R.string.billing_sort_tokens
     BillingOrder.COST -> R.string.billing_sort_cost
     BillingOrder.NAME -> R.string.billing_sort_name
 }
 
-private fun BillingOrder.shortLabelRes(): Int = when (this) {
+internal fun BillingOrder.shortLabelRes(): Int = when (this) {
     BillingOrder.TOKENS -> R.string.billing_sort_tokens_short
     BillingOrder.COST -> R.string.billing_sort_cost_short
     BillingOrder.NAME -> R.string.billing_sort_name

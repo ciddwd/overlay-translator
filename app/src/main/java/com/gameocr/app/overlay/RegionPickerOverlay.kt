@@ -21,6 +21,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import com.gameocr.app.R
 import com.gameocr.app.capture.RegionPickerView
+import com.gameocr.app.capture.RegionPickerViewportPolicy
 import com.gameocr.app.data.AppLocalePrefs
 import com.gameocr.app.util.physicalDisplaySize
 
@@ -338,11 +339,9 @@ class RegionPickerOverlay(private val context: Context) {
                 top = rect.top - gap - tbH
             }
             if (top < safe) top = parentH - safe - tbH
-            val minLeft = safe.coerceAtMost((parentW - tbW).coerceAtLeast(0))
-            val maxLeft = (parentW - tbW - safe).coerceAtLeast(minLeft)
             val minTop = safe.coerceAtMost((parentH - tbH).coerceAtLeast(0))
             val maxTop = (parentH - tbH - safe).coerceAtLeast(minTop)
-            val left = (rect.centerX() - tbW / 2).coerceIn(minLeft, maxLeft)
+            val left = RegionPickerViewportPolicy.toolbarLeft(rect.centerX(), parentW, tbW, safe)
             top = top.coerceIn(minTop, maxTop)
             lp.gravity = Gravity.TOP or Gravity.START
             lp.leftMargin = left

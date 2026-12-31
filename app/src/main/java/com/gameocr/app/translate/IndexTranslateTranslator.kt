@@ -1,5 +1,6 @@
 package com.gameocr.app.translate
 
+import com.gameocr.app.billing.TokenUsageRecorder
 import com.gameocr.app.data.Settings
 import com.gameocr.app.data.RuntimeTranslationPromptContext
 import com.gameocr.app.BuildConfig
@@ -24,7 +25,8 @@ abstract class GgufLocalTranslator(
     holder: LlamaEngineHolder,
     private val translationCache: TranslationCache,
     private val performanceDiagnostics: RuntimePerformanceDiagnostics,
-) : LocalLlamaTranslator(holder, translationCache, performanceDiagnostics) {
+    tokenUsageRecorder: TokenUsageRecorder,
+) : LocalLlamaTranslator(holder, translationCache, performanceDiagnostics, tokenUsageRecorder) {
     override val systemPrompt: String? = null
     override val bufferGeneratedOutputUntilValidated = true
     override fun nativeContextSize(settings: Settings): Int = settings.localLlmContextSize.coerceIn(512, 4096)
@@ -99,12 +101,15 @@ abstract class GgufLocalTranslator(
                 prompts: List<String>, maxTokens: Int,
                 onComplete: ((Int, LlamaTemplateGeneration.Result) -> Unit)? = null,
             ): List<LlamaTemplateGeneration.Result> {
+                val startedAt = SystemClock.elapsedRealtime()
                 val batch = LlamaTemplateGeneration.generate(
                     prompts, maxTokens, snapshot.localLlmContextSize,
-                    collectMetrics = performanceDiagnostics.isPerformanceOverlayEnabled(),
+                    collectMetrics = true,
                     onComplete = onComplete,
                 )
                 batch.metrics?.let { metrics ->
+                    recordLocalUsage(snapshot, startedAt, metrics.inputTokens, metrics.outputTokens)
+                    if (!performanceDiagnostics.isPerformanceOverlayEnabled()) return@let
                     val total = accumulatedMetrics?.plus(metrics) ?: metrics
                     accumulatedMetrics = total
                     performanceDiagnostics.recordLlmInferencePhases(
@@ -180,7 +185,8 @@ abstract class GgufLocalTranslator(
 
 @Singleton
 class IndexTranslateTranslator @Inject constructor(holder: LlamaEngineHolder, cache: TranslationCache,
-    diagnostics: RuntimePerformanceDiagnostics) : GgufLocalTranslator(holder, cache, diagnostics) {
+    diagnostics: RuntimePerformanceDiagnostics, tokenUsageRecorder: TokenUsageRecorder,
+) : GgufLocalTranslator(holder, cache, diagnostics, tokenUsageRecorder) {
     override val modelKind = LlmModelKind.INDEX_TRANSLATE_2B_Q4_K_M
     override fun buildUserPrompt(source: String, settings: Settings): String =
         IndexTranslatePromptPolicy.build(source, settings.targetLang, settings.sourceLang,
@@ -204,7 +210,8 @@ internal object GgufOutputLimitPolicy {
 class GenericLocalTranslator @Inject constructor(holder: LlamaEngineHolder, cache: TranslationCache,
     diagnostics: RuntimePerformanceDiagnostics,
     private val languageIdentifier: com.gameocr.app.ocr.OcrTextLanguageIdentifier,
-) : GgufLocalTranslator(holder, cache, diagnostics) {
+    tokenUsageRecorder: TokenUsageRecorder,
+) : GgufLocalTranslator(holder, cache, diagnostics, tokenUsageRecorder) {
     override val modelKind = LlmModelKind.QWEN3_0_6B_Q8_0
     override fun buildUserPrompt(source: String, settings: Settings): String = when (runtimeModelKind(settings)) {
         LlmModelKind.TRANSLATEGEMMA_4B_Q4_K_M -> TranslateGemmaPromptPolicy.build(source, settings)

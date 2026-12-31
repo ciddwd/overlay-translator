@@ -1,6 +1,7 @@
 package com.gameocr.app.onboarding
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -82,8 +83,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -107,6 +111,7 @@ import com.gameocr.app.ui.rememberModelDownloadNotificationPermissionGate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import androidx.compose.runtime.collectAsState
@@ -899,42 +904,81 @@ private fun OnboardingPageSurface(
     }
 }
 
+private enum class SetupBenchmarkPhase { Running, Applying, Complete, Failed }
+
 @Composable
 private fun SetupBenchmarkDialog(
     draft: OnboardingDraft,
     viewModel: OnboardingViewModel,
     close: () -> Unit,
 ) {
-    var failed by remember { mutableStateOf(false) }
-    var applying by remember { mutableStateOf(false) }
-    var progress by remember { mutableStateOf(0f) }
+    var phase by remember(draft) { mutableStateOf(SetupBenchmarkPhase.Running) }
+    var progress by remember(draft) { mutableStateOf(0f) }
     LaunchedEffect(draft) {
         try {
             viewModel.benchmark(draft) { done, total ->
                 progress = done.toFloat() / total
-                applying = done == total
+                if (done == total) phase = SetupBenchmarkPhase.Applying
             }
-            close()
+            // Keep the full ring visible briefly even when saving the result is fast.
+            delay(150)
+            phase = SetupBenchmarkPhase.Complete
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            failed = true
-            applying = false
+            phase = SetupBenchmarkPhase.Failed
         }
     }
+    val applying = phase == SetupBenchmarkPhase.Applying
+    val complete = phase == SetupBenchmarkPhase.Complete
+    val failed = phase == SetupBenchmarkPhase.Failed
     CatalystAlertDialog(
         onDismissRequest = { if (!applying) close() },
         title = { Text(stringResource(R.string.setup_performance_test)) },
         text = {
-            if (failed) Text(stringResource(R.string.setup_test_failed))
-            else Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                if (progress == 0f || applying) CircularProgressIndicator()
-                else CircularProgressIndicator(progress = { progress })
+            if (failed) {
+                Text(stringResource(R.string.setup_test_failed))
+            } else {
+                AnimatedContent(
+                    targetState = complete,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.TopCenter,
+                    label = "setup-benchmark-result",
+                ) { done ->
+                    if (done) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.Check,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .background(Color.Black, CircleShape)
+                                    .padding(6.dp),
+                            )
+                            Text(
+                                stringResource(R.string.setup_optimization_complete),
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                textAlign = TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                        }
+                    } else if (progress == 0f) {
+                        CircularProgressIndicator()
+                    } else {
+                        CircularProgressIndicator(progress = { progress })
+                    }
+                }
             }
         },
         confirmButton = {
             TextButton(onClick = close, enabled = !applying) {
-                Text(stringResource(if (failed) android.R.string.ok else R.string.settings_model_delete_confirm_no))
+                val label = if (complete || failed) android.R.string.ok else R.string.settings_model_delete_confirm_no
+                Text(stringResource(label))
             }
         },
     )
@@ -2180,16 +2224,18 @@ private fun SummaryPage(
             }
         ),
     )
-    val speechSummary = if (draft.speechChoice == OnboardingSpeechChoice.ONLINE) {
-        val cloud = draft.speechCloud ?: Settings()
-        val providerLabel = stringResource(speechProviderLabelRes(cloud.asrCloudProvider))
-        if (cloud.asrCloudProvider == AsrCloudProvider.OPENAI_COMPATIBLE) {
-            cloud.asrCloudConnections.openAiModel.trim().ifBlank { providerLabel }
-        } else {
-            providerLabel
+    val speechSummary = when (draft.speechChoice) {
+        OnboardingSpeechChoice.ON_DEVICE -> OnboardingPolicy.recommendedSpeechModel(draft.sourceLang).displayName
+        OnboardingSpeechChoice.ONLINE -> {
+            val cloud = draft.speechCloud ?: Settings()
+            val providerLabel = stringResource(speechProviderLabelRes(cloud.asrCloudProvider))
+            if (cloud.asrCloudProvider == AsrCloudProvider.OPENAI_COMPATIBLE) {
+                cloud.asrCloudConnections.openAiModel.trim().ifBlank { providerLabel }
+            } else {
+                providerLabel
+            }
         }
-    } else {
-        stringResource(speechChoiceTitleRes(draft.speechChoice))
+        OnboardingSpeechChoice.SKIP -> stringResource(R.string.onboarding_speech_skip)
     }
     SummaryRow(
         stringResource(R.string.settings_asr_title),

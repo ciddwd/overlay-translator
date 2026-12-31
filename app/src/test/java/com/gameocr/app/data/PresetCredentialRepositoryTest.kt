@@ -98,6 +98,37 @@ class PresetCredentialRepositoryTest {
     }
 
     @Test
+    fun switchingBackToInitialPresetRestoresTtsAndMatchesTheCommittedSettings() = runBlocking {
+        val repo = Fixture().repo()
+        val initial = Settings(ttsEnabled = false, translatorEngine = TranslatorEngine.LOCAL_SAKURA)
+        val voice = initial.copy(
+            ttsEnabled = true,
+            ttsProvider = TtsProvider.GENERIC_HTTP,
+            ttsHttpBaseUrl = "https://speech.example",
+            ttsHttpBearerToken = "test-voice",
+        )
+        val first = preset("custom_onboarding_initial", initial)
+        val second = preset("voice", voice)
+        repo.saveSetupPreset(transform = { initial }, create = { first })
+        repo.update { it.copy(ttsHttpBaseUrl = voice.ttsHttpBaseUrl) }
+        repo.saveTranslationPreset(second, voice)
+        for (target in listOf(first, second, first)) {
+            val before = repo.get()
+            val applied = requireNotNull(repo.applyTranslationPreset(target.id))
+            assertEquals(target.id, applied.activeTranslationPresetId)
+            assertEquals(target.ttsEnabled, applied.ttsEnabled)
+            assertTrue(TranslationPresetCatalog.matchesSettings(target, applied))
+            assertTrue(target.id in repo.matchingCredentialPresetIds(applied))
+            assertFalse(TranslationPresetCatalog.matchesSettings(target, applied.copy(ttsEnabled = before.ttsEnabled)))
+            if (applied.ttsEnabled) {
+                assertEquals(TtsProvider.GENERIC_HTTP, applied.ttsProvider)
+                val edited = applied.copy(ttsHttpBearerToken = "other")
+                assertFalse(target.id in repo.matchingCredentialPresetIds(edited))
+            }
+        }
+    }
+
+    @Test
     fun encryptionFailure_abortsTheWholePresetSaveAndKeepsOriginalCredentials() = runBlocking {
         val fixture = Fixture()
         val repo = fixture.repo()

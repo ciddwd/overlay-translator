@@ -1730,9 +1730,6 @@
     <string name="settings_capture_content_orientation_landscape">Contenido horizontal</string>
     <string name="settings_capture_content_orientation_portrait">Contenido vertical</string>
     <string name="settings_capture_content_orientation_summary">Para casos en los que la orientación del contenido no coincide con la del dispositivo.</string>
-    <string name="settings_orient_auto_detect_title">Detección automática de la orientación del texto</string>
-    <string name="settings_orient_auto_detect_summary">Esto mejora sobre todo el texto no horizontal, como los diseños verticales. Detecta la dirección del diseño a partir de la geometría de las cajas del OCR y puede repetir el OCR con un motor mejor cuando sea necesario. Si no lo necesitas, desactívalo para agilizar la traducción.</string>
-    <string name="settings_orient_manual_label">Fijar orientación manualmente</string>
     <string name="settings_orient_manual_auto">Automática</string>
     <string name="settings_orient_horizontal_ltr">Horizontal</string>
     <string name="settings_orient_vertical_rtl">Vertical (D→I)</string>

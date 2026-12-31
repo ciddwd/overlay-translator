@@ -71,6 +71,23 @@ class SettingsCoverageAuditTest {
     }
 
     @Test
+    fun presetApplicationAndInitialLoadRestoreTheSameTtsBindings() {
+        val screen = sourceFile("src/main/java/com/gameocr/app/ui/SettingsScreen.kt").readText()
+        val loader = slice(screen, "fun loadPresetTts(", "fun applyPresetSettingsToUi(")
+        val apply = slice(screen, "fun applyPresetSettingsToUi(", "fun presetDisplayNameForMessage(")
+        val fields = listOf(
+            "ttsEnabled", "ttsProvider", "ttsHttpBaseUrl", "ttsHttpBearerToken",
+            "ttsVolcengineBaseUrl", "ttsVolcengineApiKey", "ttsMiniMaxBaseUrl", "ttsMiniMaxApiKey",
+            "ttsMimoBaseUrl", "ttsMimoApiKey",
+        )
+        fields.forEach { field ->
+            assertTrue("Missing TTS binding: $field", loader.contains("= s.$field"))
+        }
+        assertTrue(apply.contains("loadPresetTts(s)"))
+        assertTrue(screen.substringAfter("val paddleStatusPlaceholder =").contains("loadPresetTts(s)"))
+    }
+
+    @Test
     fun settingsScreenPresetSnapshot_includesImmediatePresetOnlySettings() {
         val settingsScreenSource = sourceFile("src/main/java/com/gameocr/app/ui/SettingsScreen.kt").readText()
         val snapshotSource = slice(

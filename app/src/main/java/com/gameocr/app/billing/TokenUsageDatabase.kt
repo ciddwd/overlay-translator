@@ -15,8 +15,8 @@ import androidx.room.Upsert
 const val TOKEN_USAGE_DATABASE_NAME = "token-usage.db"
 
 /**
- * One cloud LLM request. The price used is stored with the record, so later price changes never
- * reprice history. [currency] is empty when the request was unpriced.
+ * One cloud request or local generation. Cloud prices are captured at request time.
+ * Local records have no charge or currency.
  */
 @Entity(
     tableName = "token_usage",

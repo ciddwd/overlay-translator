@@ -6,6 +6,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DraggableOverlayGeometryTest {
+    @Test
+    fun resizingUsesOnlySpaceRemainingFromTheWindowOrigin() {
+        fun resize(x: Int, y: Int) = constrainOverlayWindowSize(
+            requestedWidthPx = 900, requestedHeightPx = 700,
+            screenWidthPx = 1080, screenHeightPx = 2400,
+            minimumWidthPx = 576, minimumHeightPx = 360,
+            originXPx = x, originYPx = y,
+        )
+        assertEquals(OverlayWindowSize(900, 700), resize(40, 80))
+        assertEquals(OverlayWindowSize(280, 700), resize(800, 80))
+        assertEquals(OverlayWindowSize(900, 100), resize(40, 2300))
+        assertEquals(OverlayWindowSize(1, 1), resize(1079, 2399))
+    }
+
 
     @Test
     fun constrainOverlayWindowSize_handlesSavedSizesAcrossScreenChanges() {

@@ -7,6 +7,16 @@ import org.junit.Test
 
 class FloatingMenuTourPolicyTest {
     @Test
+    fun cardMarginsShrinkBeforeTheCardAndNeverForceItOffScreen() {
+        for ((width, expectedMargin) in listOf(360 to 16, 272 to 16, 255 to 7, 240 to 0, 180 to 0, 1 to 0)) {
+            val margin = FloatingMenuTourPolicy.cardMargin(width, preferredMargin = 16, minCardWidth = 240)
+            assertEquals("width=$width", expectedMargin, margin)
+            val cardWidth = width - 2 * margin
+            assertEquals("width=$width", true, cardWidth in minOf(width, 240)..width)
+        }
+    }
+
+    @Test
     fun pages_followConfiguredOrderAndPageSize_tableDriven() {
         data class Case(
             val name: String,

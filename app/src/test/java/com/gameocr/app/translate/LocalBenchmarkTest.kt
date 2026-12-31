@@ -1,10 +1,21 @@
 package com.gameocr.app.translate
 
 import com.gameocr.app.llm.LocalModelConfig
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.*
 import org.junit.Test
 
 class LocalBenchmarkTest {
+    @Test fun benchmarkMarkerIsRequestScoped() {
+        val original = LocalModelConfig()
+        val benchmark = original.copy(isBenchmark = true)
+        assertTrue(benchmark.copy(generationThreads = 2).normalized().isBenchmark)
+        assertFalse(original.isBenchmark)
+        assertEquals(Json.encodeToString(original), Json.encodeToString(benchmark))
+        assertEquals(original.fingerprint(), benchmark.fingerprint())
+    }
+
     @Test fun coversThreadPairsAndRespectsAvailableProcessors() {
         val config = LocalModelConfig()
         assertEquals(setOf(2 to 6, 4 to 6, 6 to 6, 4 to 4, 4 to 8),

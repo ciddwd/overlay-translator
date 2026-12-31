@@ -7,7 +7,7 @@ import java.time.temporal.TemporalAdjusters
 enum class BillingPeriod { DAY, WEEK, MONTH, YEAR }
 
 /**
- * One period on the Billing tab. Buckets are hours (DAY), days (WEEK, MONTH) or months (YEAR).
+ * One period on the Usage tab. Buckets are hours (DAY), days (WEEK, MONTH) or months (YEAR).
  * [currentBucket] / [firstFutureBucket] are set only for the period that contains today.
  */
 data class BillingRange(
@@ -136,9 +136,31 @@ internal fun BillingView.breakdown(grouping: BillingGrouping, order: BillingOrde
     return rows.sortedWith(ordering)
 }
 
-data class BillingSummary(val range: BillingRange, val views: List<BillingView>) {
-    val isEmpty: Boolean get() = views.all { it.totalTokens == 0L }
+data class ModelUsage(
+    val name: String,
+    val local: Boolean,
+    val inputTokens: Long,
+    val outputTokens: Long,
+    val requests: Long,
+) {
+    val totalTokens: Long get() = inputTokens + outputTokens
 }
+
+/** All calls in the period, independent of the currency selected for cloud pricing. */
+data class PeriodUsage(
+    val models: List<ModelUsage>,
+    val inputBars: List<Long>,
+    val outputBars: List<Long>,
+) {
+    val inputTokens = models.sumOf { it.inputTokens }
+    val outputTokens = models.sumOf { it.outputTokens }
+    val totalTokens = inputTokens + outputTokens
+    val requests = models.sumOf { it.requests }
+    val mixedSources = models.any { it.local } && models.any { !it.local }
+}
+
+/** [views] only contains cloud calls, and is empty for periods without cloud usage. */
+data class BillingSummary(val range: BillingRange, val views: List<BillingView>, val usage: PeriodUsage)
 
 object BillingSummaryBuilder {
 
@@ -152,17 +174,48 @@ object BillingSummaryBuilder {
         hourly: Boolean,
         preferredCurrency: String,
     ): BillingSummary {
-        val currencies = rows.map { it.currency }.filter(String::isNotEmpty).distinct()
+        val usage = periodUsage(range, rows, hourly)
+        val cloud = rows.filterNot { it.provider == TokenUsageProviders.LOCAL }
+        if (cloud.isEmpty()) return BillingSummary(range, emptyList(), usage)
+        val currencies = cloud.map { it.currency }.filter(String::isNotEmpty).distinct()
             .sortedWith(compareBy<String> { it != preferredCurrency }.thenBy { it })
         val groups: List<Pair<String?, List<TokenUsageSum>>> = if (currencies.isEmpty()) {
-            listOf(null to rows)
+            listOf(null to cloud)
         } else {
-            val unpriced = rows.filter { it.currency.isEmpty() }
+            val unpriced = cloud.filter { it.currency.isEmpty() }
             currencies.mapIndexed { index, currency ->
-                currency to (rows.filter { it.currency == currency } + if (index == 0) unpriced else emptyList())
+                currency to (cloud.filter { it.currency == currency } + if (index == 0) unpriced else emptyList())
             }
         }
-        return BillingSummary(range, groups.map { (currency, groupRows) -> view(range, currency, groupRows, hourly) })
+        return BillingSummary(
+            range,
+            groups.map { (currency, groupRows) -> view(range, currency, groupRows, hourly) },
+            usage,
+        )
+    }
+
+    private fun periodUsage(range: BillingRange, rows: List<TokenUsageSum>, hourly: Boolean): PeriodUsage {
+        val input = LongArray(range.bucketCount)
+        val output = LongArray(range.bucketCount)
+        rows.forEach { row ->
+            val bucket = if (hourly) row.bucket.toInt() else range.bucketOfDay(row.bucket)
+            if (bucket in input.indices) {
+                input[bucket] += row.inputTokens
+                output[bucket] += row.outputTokens
+            }
+        }
+        // Combine providers and currencies, but keep a same-named on-device model distinguishable.
+        val models = rows.groupBy { it.model to (it.provider == TokenUsageProviders.LOCAL) }.map { (key, entries) ->
+            val (name, local) = key
+            ModelUsage(
+                name = name,
+                local = local,
+                inputTokens = entries.sumOf { it.inputTokens },
+                outputTokens = entries.sumOf { it.outputTokens },
+                requests = entries.sumOf { it.requests },
+            )
+        }.sortedWith(compareByDescending<ModelUsage> { it.totalTokens }.thenBy { it.name }.thenByDescending { it.local })
+        return PeriodUsage(models, input.toList(), output.toList())
     }
 
     private fun view(range: BillingRange, currency: String?, rows: List<TokenUsageSum>, hourly: Boolean): BillingView {

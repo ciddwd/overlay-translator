@@ -1731,9 +1731,6 @@
     <string name="settings_capture_content_orientation_landscape">Альбомное изображение</string>
     <string name="settings_capture_content_orientation_portrait">Портретное изображение</string>
     <string name="settings_capture_content_orientation_summary">Для случаев, когда ориентация содержимого не совпадает с ориентацией устройства.</string>
-    <string name="settings_orient_auto_detect_title">Определять ориентацию текста</string>
-    <string name="settings_orient_auto_detect_summary">В основном помогает с негоризонтальным текстом, например вертикальным. Определяет направление по геометрии распознанных блоков и при необходимости повторяет распознавание более подходящим движком. Если функция не нужна, отключите её для ускорения перевода.</string>
-    <string name="settings_orient_manual_label">Задать ориентацию вручную</string>
     <string name="settings_orient_manual_auto">Авто</string>
     <string name="settings_orient_horizontal_ltr">Горизонтально</string>
     <string name="settings_orient_vertical_rtl">Вертикально (справа налево)</string>

@@ -1189,12 +1189,9 @@
     <string name="settings_openai_top_p_format">top_p: %1$.1f</string>
     <string name="settings_openai_user_template">قالب رسالة المستخدم</string>
     <string name="settings_openai_user_template_hint">استخدم {text} للنص الأصلي. يتم دعم حقول اللغة أيضًا.</string>
-    <string name="settings_orient_auto_detect_summary">يعمل هذا بشكل أساسي على تحسين النصوص غير الأفقية، مثل التخطيطات العمودية. يكتشف اتجاه التخطيط من هندسة مربع OCR ويمكنه إعادة تشغيل OCR بمحرك أفضل عند الحاجة. إذا لم تكن بحاجة إليه، قم بإيقاف تشغيله لتحسين سرعة الترجمة.</string>
-    <string name="settings_orient_auto_detect_title">الكشف التلقائي عن اتجاه النص</string>
     <string name="settings_orient_horizontal_ltr">أفقي</string>
     <string name="settings_orient_manual_active_hint">قفل يدوي نشط - تم تجاوز الكشف التلقائي.</string>
     <string name="settings_orient_manual_auto">تلقائي</string>
-    <string name="settings_orient_manual_label">قفل الاتجاه يدويًا</string>
     <string name="settings_orient_stacked">مكدس (شعار)</string>
     <string name="settings_orient_vertical_rtl">عمودي (يمين ← يسار)</string>
     <string name="settings_orientation_model_btn_auto_download">تنزيل تلقائي</string>

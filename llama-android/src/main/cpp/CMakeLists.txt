@@ -268,6 +268,8 @@ set(GAMEOCR_STOP_POSITION_ORIGINAL [=[
 ]=])
 set(GAMEOCR_STOP_POSITION_PATCHED [=[
     current_position += (int) user_tokens.size();
+    gameocr_prompt_tokens = current_position;
+    gameocr_output_tokens = 0;
     stop_generation_position = current_position + n_predict;
 ]=])
 string(FIND "${GAMEOCR_AI_CHAT_SOURCE}" "${GAMEOCR_STOP_POSITION_ORIGINAL}" GAMEOCR_STOP_POSITION_INDEX)
@@ -292,6 +294,8 @@ static std::ostringstream assistant_ss;
 static int64_t gameocr_request_started_us = 0;
 static double gameocr_request_init_ms = 0.0;
 static bool gameocr_perf_logged = false;
+static jint gameocr_prompt_tokens = 0;
+static jint gameocr_output_tokens = 0;
 
 static void gameocr_log_request_stats(const char *reason) {
     if (gameocr_perf_logged || g_context == nullptr || gameocr_request_started_us == 0) {
@@ -411,6 +415,8 @@ set(GAMEOCR_EOG_PERF_ORIGINAL [=[
     }
 ]=])
 set(GAMEOCR_EOG_PERF_PATCHED [=[
+    // Count sampled tokens before UTF-8 buffering, including EOG as in multi-sequence decoding.
+    ++gameocr_output_tokens;
     if (llama_vocab_is_eog(llama_model_get_vocab(g_model), new_token_id)) {
         LOGd("id: %d,\tIS EOG!\nSTOP.", new_token_id);
         chat_add_and_format(ROLE_ASSISTANT, assistant_ss.str());
@@ -450,6 +456,18 @@ Java_com_gameocr_app_llm_LlamaPromptMetrics_countTextTokens(
 
 extern "C"
 JNIEXPORT jint JNICALL
+Java_com_gameocr_app_llm_LlamaPromptMetrics_lastPromptTokens(
+        JNIEnv *, jobject) {
+    return gameocr_prompt_tokens;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_gameocr_app_llm_LlamaPromptMetrics_lastOutputTokens(
+        JNIEnv *, jobject) {
+    return gameocr_output_tokens;
+}
+
+extern "C" JNIEXPORT jint JNICALL
 Java_com_gameocr_app_llm_LlamaPromptMetrics_countUserPromptTokens(
         JNIEnv *env,
         jobject /*unused*/,

@@ -162,8 +162,7 @@ class RegionPickerActivity : ComponentActivity() {
                 // 上方也不够 → 屏幕底部
                 top = parentH - safe - tbH
             }
-            val left = (rect.centerX() - tbW / 2)
-                .coerceIn(safe, parentW - tbW - safe)
+            val left = RegionPickerViewportPolicy.toolbarLeft(rect.centerX(), parentW, tbW, safe)
             lp.gravity = Gravity.TOP or Gravity.START
             lp.leftMargin = left
             lp.topMargin = top

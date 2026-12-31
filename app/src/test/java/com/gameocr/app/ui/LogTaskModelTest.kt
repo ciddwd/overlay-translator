@@ -1,16 +1,34 @@
 package com.gameocr.app.ui
 
+import com.gameocr.app.R
+import com.gameocr.app.data.FloatingSkill
 import com.gameocr.app.data.LogRepository.Category
 import com.gameocr.app.data.LogRepository.Entry
 import com.gameocr.app.data.LogRepository.Level
 import com.gameocr.app.data.LogRepository.Task
 import com.gameocr.app.data.LogRepository.TaskKind
+import com.gameocr.app.overlay.MenuItemRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LogTaskModelTest {
+    @Test
+    fun taskLabelsMatchTheFloatingSkillsAndKeepSystemTextSelectionSeparate() {
+        val skills = mapOf(
+            TaskKind.SCREEN to FloatingSkill.FULL_SCREEN,
+            TaskKind.WORD_SELECT to FloatingSkill.WORD_SELECT,
+            TaskKind.INPUT_TRANSLATE to FloatingSkill.INPUT_TRANSLATE,
+            TaskKind.LOOP to FloatingSkill.LOOP,
+            TaskKind.SPEECH to FloatingSkill.SPEECH,
+        )
+        skills.forEach { (kind, skill) ->
+            assertEquals(kind.name, MenuItemRegistry.skillPresentation(skill).labelRes, taskKindLabelRes(kind))
+        }
+        assertEquals(R.string.log_task_kind_process_text, taskKindLabelRes(TaskKind.PROCESS_TEXT))
+    }
+
     @Test
     fun mergingLogBatchesKeepsTheUpdatedItemAndStableOrdering() {
         fun item(id: Long, timestamp: Long, message: String) = LogListItem.Single(

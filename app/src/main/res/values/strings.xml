@@ -362,8 +362,10 @@
     <string name="settings_about_github_label">GitHub repository</string>
     <string name="settings_about_open_github">Open in browser</string>
     <string name="settings_about_tagline">Open-source real-time on-screen translation</string>
-    <string name="settings_about_qq_group_label">QQ community</string>
-    <string name="settings_about_qq_group_name_format">Screen Translator community Group %1$s</string>
+    <string name="settings_about_qq_group_label">Community</string>
+    <string name="settings_about_community_channels">Ask questions and share tips.</string>
+    <string name="settings_about_qq_group_name_format">QQ Group %1$s</string>
+    <string name="settings_about_telegram_group">Telegram Group</string>
     <string name="settings_about_join_qq_group">Join QQ group</string>
     <string name="settings_about_open_source_licenses">Open-source licenses</string>
     <string name="settings_about_third_party_notice_summary">Third-party notices for dependencies and model assets included in or downloaded by this app</string>
@@ -1158,11 +1160,6 @@
     <string name="log_filter_speech">Speech</string>
     <string name="log_section_running">Running</string>
     <string name="log_section_recent">Recent</string>
-    <string name="log_task_kind_screen">Screen translation</string>
-    <string name="log_task_kind_word_select">Region translation</string>
-    <string name="log_task_kind_input">Input translation</string>
-    <string name="log_task_kind_loop">Auto translate</string>
-    <string name="log_task_kind_speech">Speech recognition</string>
     <string name="log_task_kind_process_text">Selected text translation</string>
     <string name="log_result_translation">Translation</string>
     <string name="log_result_extracted_text">Extracted text</string>
@@ -1820,13 +1817,19 @@
     <!-- Text orientation auto-detect -->
     <string name="settings_text_orientation_section_title">Auto-detect orientation</string>
     <string name="settings_capture_content_orientation_label">Content orientation correction</string>
+    <string name="settings_capture_orientation_detect">Auto</string>
+    <string name="settings_capture_orientation_fixed">Fixed direction</string>
+    <string name="settings_capture_orientation_upright">Upright</string>
+    <string name="settings_capture_orientation_inverted">Upside down</string>
+    <string name="settings_capture_orientation_left">Top facing left</string>
+    <string name="settings_capture_orientation_right">Top facing right</string>
     <string name="settings_capture_content_orientation_auto">No adjustment</string>
     <string name="settings_capture_content_orientation_landscape">Landscape content</string>
     <string name="settings_capture_content_orientation_portrait">Portrait content</string>
     <string name="settings_capture_content_orientation_summary">For cases where the content orientation does not match the device orientation.</string>
-    <string name="settings_orient_auto_detect_title">Auto-detect text orientation</string>
-    <string name="settings_orient_auto_detect_summary">This mainly improves non-horizontal text, such as vertical layouts. It detects layout direction from OCR box geometry and can re-run OCR with a better engine when needed. If you do not need it, turn this off to improve translation speed.</string>
-    <string name="settings_orient_manual_label">Manually lock orientation</string>
+    <string name="settings_orient_auto_detect_title">Text orientation enhancement</string>
+    <string name="settings_orient_auto_detect_summary">Improves recognition of vertical and stacked text. In Auto mode, the app detects the layout of the original text. If it detects the wrong layout, you can select one manually. Turning this off can speed up text recognition.</string>
+    <string name="settings_orient_manual_label">Text layout</string>
     <string name="settings_orient_manual_auto">Auto</string>
     <string name="settings_orient_horizontal_ltr">Horizontal</string>
     <string name="settings_orient_vertical_rtl">Vertical (R→L)</string>
@@ -2676,9 +2679,9 @@
     <string name="err_deepseek_tts_interrupted">deepseek speech synthesis was interrupted</string>
     <string name="err_deepseek_tts_text_too_long">Text exceeds deepseek\'s 10,000-character limit</string>
     <string name="settings_search_item_deepseek_tools">deepseek / API Key</string>
-    <!-- Logs > Billing (token usage and pricing) -->
+    <!-- Logs > Usage (token usage and pricing) -->
     <string name="log_tab_tasks">Tasks</string>
-    <string name="log_tab_billing">Billing</string>
+    <string name="log_tab_billing">Usage</string>
     <string name="billing_period_day">Day</string>
     <string name="billing_period_week">Week</string>
     <string name="billing_period_month">Month</string>
@@ -2690,6 +2693,11 @@
     <string name="billing_also_format">Also %s</string>
     <string name="billing_bucket_tokens_format">Tokens: %1$s</string>
     <string name="billing_tokens">Tokens</string>
+    <string name="billing_local_models">Local models</string>
+    <string name="billing_cloud_models">Cloud models</string>
+    <string name="billing_total_tokens">Total tokens</string>
+    <string name="billing_requests">Calls</string>
+    <string name="billing_request_count">Calls %1$s</string>
     <string name="billing_input_output">Input / Output</string>
     <string name="billing_cached_input">Cached input</string>
     <string name="billing_by_rate">By rate</string>
@@ -2709,7 +2717,7 @@
     <string name="billing_unknown_endpoint">Unknown endpoint</string>
     <string name="billing_free">Free</string>
     <string name="billing_unpriced">No price set</string>
-    <string name="billing_empty">No cloud model usage in this period</string>
+    <string name="billing_empty">No model usage in this period</string>
     <string name="billing_reset_stats">Reset statistics</string>
     <string name="billing_reset_title">Reset statistics?</string>
     <string name="billing_reset_message">All token usage history on this device will be deleted. This can\'t be undone.</string>
@@ -2829,6 +2837,7 @@
     <string name="setup_initial_preset">Initial Preset</string>
     <string name="setup_performance_test">Performance test</string>
     <string name="setup_performance_suggestion">For first-time use, we recommend running a performance test to automatically optimize local translation speed on this device.</string>
+    <string name="setup_optimization_complete">Optimization complete</string>
     <string name="setup_save_failed">Could not save your settings and preset. Please try again.</string>
     <string name="setup_test_failed">Could not complete the test or apply its result. Check the local model and try again.</string>
 </resources>

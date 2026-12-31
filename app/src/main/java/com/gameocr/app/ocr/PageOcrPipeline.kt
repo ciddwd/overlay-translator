@@ -3,7 +3,6 @@ package com.gameocr.app.ocr
 import android.graphics.Bitmap
 import android.graphics.Rect
 import com.gameocr.app.capture.CaptureContentOrientationPolicy
-import com.gameocr.app.data.CaptureContentOrientation
 import com.gameocr.app.data.OcrEngineKind
 import com.gameocr.app.data.Settings
 import com.gameocr.app.data.needsRawBitmap
@@ -95,12 +94,14 @@ class PageOcrPipeline @Inject constructor(
         trace: OcrPerfTrace?,
         diagnostic: (String) -> Unit,
     ): PageOcrResult = withContext(Dispatchers.Default) {
+        val requested = settings.captureContentOrientation
+        val fixed = requested.fixedCorrectionDegrees != null
         val contentHint = trace.measure("page.contentOrientation") {
-            if (settings.captureContentOrientation != CaptureContentOrientation.AUTO &&
-                ((settings.captureContentOrientation == CaptureContentOrientation.LANDSCAPE) !=
-                    (source.width >= source.height))) orientation.classifyPreOcr(source) else null
+            if (CaptureContentOrientationPolicy.needsModelAngle(requested, source.width, source.height)) {
+                orientation.classifyPreOcr(source)
+            } else null
         }
-        val rotation = CaptureContentOrientationPolicy.resolveRotationDegrees(settings.captureContentOrientation,
+        val rotation = CaptureContentOrientationPolicy.resolveRotationDegrees(requested,
             source.width, source.height, contentHint?.rawAngle ?: 0)
         val normalized = trace.measure("page.normalizeRotation") {
             CaptureContentOrientationPolicy.rotateForOcr(source, rotation)
@@ -114,7 +115,7 @@ class PageOcrPipeline @Inject constructor(
             if (settings.textOrientationAutoDetect) {
                 val preHint = settings.manualTextOrientation?.let { OrientationResult(it, 1f, 0, "manual") }
                     ?: if (rotation == 0 && contentHint != null) contentHint
-                    else if (rotation != 0) OrientationResult(TextOrientation.UNKNOWN, 1f, 0, "content-normalized")
+                    else if (fixed || rotation != 0) OrientationResult(TextOrientation.UNKNOWN, 1f, 0, "content-normalized")
                     else trace.measure("page.preOrientation") { orientation.classifyPreOcr(normalized) }
                 if (preHint.orientation != TextOrientation.UNKNOWN || preHint.source != "heuristic-bitmap-na") {
                     orientationHint = preHint
@@ -136,7 +137,7 @@ class PageOcrPipeline @Inject constructor(
                     first.blocks.sumOf { it.text.count { ch -> !ch.isWhitespace() } })
             }
             val halfTurn = trace.measure("page.halfTurnProbe") {
-                if (rotation != 0 && effectiveEngine == OcrEngineKind.PADDLE_ONNX && first.blocks.isNotEmpty()) {
+                if (!fixed && rotation != 0 && effectiveEngine == OcrEngineKind.PADDLE_ONNX && first.blocks.isNotEmpty()) {
                     recover(diagnostic) { paddle.probeHalfTurn(first.processed, first.blocks, settings.paddleModelVersion, trace) }
                 } else null
             }
@@ -151,7 +152,8 @@ class PageOcrPipeline @Inject constructor(
                     val refined = if (first.blocks.isEmpty()) OrientationResult(TextOrientation.UNKNOWN, 0f, 0, "post-ocr-empty")
                         else trace.measure("page.postOrientation") {
                             orientation.classifyPostOcr(first.processed, first.blocks,
-                                orientationHint ?: OrientationResult(TextOrientation.UNKNOWN, 0f, 0, "post-ocr"))
+                                orientationHint ?: OrientationResult(TextOrientation.UNKNOWN, 0f, 0, "post-ocr"),
+                                allowHalfTurn = !fixed)
                         }
                     val prior = orientationHint
                     when {
@@ -166,7 +168,7 @@ class PageOcrPipeline @Inject constructor(
                 val upsideDown = hint.rawAngle == 180 && (hint.source == PaddleTextLineOrientationClassifier.SOURCE ||
                     hint.source == OcrHalfTurnPolicy.SOURCE)
                 val reliable = effectiveEngine == OcrEngineKind.PADDLE_ONNX && OcrHalfTurnRerunPolicy.firstPassIsReliable(first.blocks)
-                if (upsideDown && !reliable) {
+                if (!fixed && upsideDown && !reliable) {
                     val turn = OcrHalfTurnPolicy.correctedRotation(rotation)
                     val rerun = trace.measure("page.halfTurnRerun") {
                         recover(diagnostic) { recognizePass(source,

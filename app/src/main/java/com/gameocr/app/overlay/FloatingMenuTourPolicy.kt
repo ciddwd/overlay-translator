@@ -29,6 +29,10 @@ sealed interface FloatingMenuTourAdvance {
 }
 
 object FloatingMenuTourPolicy {
+    /** Give up the preferred margins before reducing the card below its usual minimum. */
+    internal fun cardMargin(screenWidth: Int, preferredMargin: Int, minCardWidth: Int): Int =
+        minOf(preferredMargin, (screenWidth - minCardWidth).coerceAtLeast(0) / 2)
+
     fun pages(
         menuOrder: List<MenuItemId>,
         pageSize: Int,

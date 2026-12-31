@@ -154,15 +154,9 @@ class DraggableOverlayWindow(
         return android.graphics.Rect(p.x, p.y, p.x + p.width, p.y + p.height)
     }
 
-    /** 显示窗口；[onDismiss] 在用户点击 ✕ 时调用。重复 show 会先 hide。 */
-    @SuppressLint("ClickableViewAccessibility")
-    fun show(content: View, onDismiss: (() -> Unit)? = null) {
-        if (isShown()) hide()
-        this.onDismiss = onDismiss
-
+    private fun fittedWindowSize(screenW: Int, screenH: Int): OverlayWindowSize {
         val density = context.resources.displayMetrics.density
-        val (screenW, screenH) = currentScreenSize()
-        val fittedSize = constrainOverlayWindowSize(
+        return constrainOverlayWindowSize(
             requestedWidthPx = (widthDp.coerceAtLeast(MIN_WIDTH_DP) * density).roundToInt(),
             requestedHeightPx = (heightDp.coerceAtLeast(MIN_HEIGHT_DP) * density).roundToInt(),
             screenWidthPx = screenW,
@@ -170,8 +164,16 @@ class DraggableOverlayWindow(
             minimumWidthPx = (MIN_WIDTH_DP * density).roundToInt(),
             minimumHeightPx = (MIN_HEIGHT_DP * density).roundToInt(),
         )
-        val w = fittedSize.widthPx
-        val h = fittedSize.heightPx
+    }
+
+    /** 显示窗口；[onDismiss] 在用户点击 ✕ 时调用。重复 show 会先 hide。 */
+    @SuppressLint("ClickableViewAccessibility")
+    fun show(content: View, onDismiss: (() -> Unit)? = null) {
+        if (isShown()) hide()
+        this.onDismiss = onDismiss
+
+        val (screenW, screenH) = currentScreenSize()
+        val (w, h) = fittedWindowSize(screenW, screenH)
 
         val root = buildShell(content)
 
@@ -231,17 +233,7 @@ class DraggableOverlayWindow(
         val oldH = lastKnownScreenH.takeIf { it > 0 } ?: newScreenH
         val ratioX = params.x.toFloat() / oldW
         val ratioY = params.y.toFloat() / oldH
-        val density = context.resources.displayMetrics.density
-        val fittedSize = constrainOverlayWindowSize(
-            requestedWidthPx = (widthDp.coerceAtLeast(MIN_WIDTH_DP) * density).roundToInt(),
-            requestedHeightPx = (heightDp.coerceAtLeast(MIN_HEIGHT_DP) * density).roundToInt(),
-            screenWidthPx = newScreenW,
-            screenHeightPx = newScreenH,
-            minimumWidthPx = (MIN_WIDTH_DP * density).roundToInt(),
-            minimumHeightPx = (MIN_HEIGHT_DP * density).roundToInt(),
-        )
-        val w = fittedSize.widthPx
-        val h = fittedSize.heightPx
+        val (w, h) = fittedWindowSize(newScreenW, newScreenH)
         val statusBarH = statusBarHeightPx()
         val newX = (ratioX * newScreenW).toInt().coerceIn(0, (newScreenW - w).coerceAtLeast(0))
         val newY = ((ratioY * newScreenH).toInt())
@@ -547,10 +539,8 @@ class DraggableOverlayWindow(
         heightDp = DEFAULT_HEIGHT_DP
         rootView ?: return
         val params = layoutParams ?: return
-        val density = context.resources.displayMetrics.density
-        val w = (widthDp * density).roundToInt()
-        val h = (heightDp * density).roundToInt()
         val (screenW, screenH) = currentScreenSize()
+        val (w, h) = fittedWindowSize(screenW, screenH)
         params.width = w
         params.height = h
         params.x = ((screenW - w) / 2).coerceAtLeast(0)
@@ -971,12 +961,21 @@ class DraggableOverlayWindow(
                     val dx = (ev.rawX - startTouchX).toInt()
                     val dy = (ev.rawY - startTouchY).toInt()
                     val (screenW, screenH) = currentScreenSize()
-                    val minW = (MIN_WIDTH_DP * density).roundToInt()
-                    val minH = (MIN_HEIGHT_DP * density).roundToInt()
-                    val maxW = (screenW - params.x).coerceAtLeast(minW)
-                    val maxH = (screenH - params.y).coerceAtLeast(minH)
-                    params.width = (startW + dx).coerceIn(minW, maxW)
-                    params.height = (startH + dy).coerceIn(minH, maxH)
+                    if (screenW <= 0 || screenH <= 0) return@setOnTouchListener true
+                    params.x = params.x.coerceIn(0, (screenW - params.width).coerceAtLeast(0))
+                    params.y = params.y.coerceIn(0, (screenH - params.height).coerceAtLeast(0))
+                    val size = constrainOverlayWindowSize(
+                        requestedWidthPx = startW + dx,
+                        requestedHeightPx = startH + dy,
+                        screenWidthPx = screenW,
+                        screenHeightPx = screenH,
+                        minimumWidthPx = (MIN_WIDTH_DP * density).roundToInt(),
+                        minimumHeightPx = (MIN_HEIGHT_DP * density).roundToInt(),
+                        originXPx = params.x,
+                        originYPx = params.y,
+                    )
+                    params.width = size.widthPx
+                    params.height = size.heightPx
                     rootView ?: return@setOnTouchListener false
                     updateWindowLayout(params)
                     true

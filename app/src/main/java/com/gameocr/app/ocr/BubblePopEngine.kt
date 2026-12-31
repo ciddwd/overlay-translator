@@ -59,6 +59,7 @@ internal object BubblePopEngine {
     private val inferenceLock = Mutex()
     private var session: OrtSession? = null
     // Preserve the validated input samples while running the model itself entirely in FP32.
+    @Suppress("HalfFloat") // Lint misidentifies the explicit FP16 round trip as widening (b/595850439).
     private val normalizedGray = FloatArray(256) { Half.toFloat(Half.toHalf((it / 255f - 0.449f) / 0.226f)) }
     private val pixelScratch = IntArray(WIDTH * HEIGHT)
     private val inputBuffer = ByteBuffer.allocateDirect(WIDTH * HEIGHT * Float.SIZE_BYTES)

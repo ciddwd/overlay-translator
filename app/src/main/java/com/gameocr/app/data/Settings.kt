@@ -149,8 +149,8 @@ data class Settings(
      */
     val textOrientationAutoDetect: Boolean = true,
     /**
-     * 截图中实际内容的方向。AUTO 保持截图原样；横屏/竖屏仅在截图宽高与指定方向不一致时，
-     * 使用整图方向模型决定顺/逆时针并校正 OCR 输入。它与日文横排/竖排等文字排版相互独立。
+     * 截图中文字的朝向。固定方向先将画面转正再识别，独立于横排/竖排等文字排版。
+     * AUTO 保留自动判向，旧预设的横屏/竖屏提示仍按宽高比生效。
      */
     val captureContentOrientation: CaptureContentOrientation = CaptureContentOrientation.AUTO,
     /**

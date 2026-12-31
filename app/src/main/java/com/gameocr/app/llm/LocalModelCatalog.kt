@@ -61,6 +61,9 @@ data class LocalModelConfig(
     /** Translation-tuned models only: the user chose to edit sampling and add prompt requirements. */
     val unlocked: Boolean = false,
     val gpuBackend: String = LocalModelGpuBackend.AUTO,
+    /** Only set on tuning requests, whose sample translations do not count as user usage. */
+    @kotlinx.serialization.Transient
+    val isBenchmark: Boolean = false,
 ) {
     fun normalized(): LocalModelConfig {
         val context = contextTokens.coerceIn(512, 4096)

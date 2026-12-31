@@ -11,14 +11,20 @@ import com.gameocr.app.ocr.TextBlock
 /**
  * Resolves and applies a user-requested orientation for content embedded in a capture.
  *
- * AUTO is deliberately a no-op: genuine vertical manga text must not be mistaken for a sideways
- * game. Forced modes only act on an aspect-ratio mismatch, and the bundled document-orientation
- * model selects the direction of the quarter turn.
+ * Fixed directions are independent of aspect ratio. Only legacy landscape/portrait hints
+ * need the document model to choose between clockwise and counterclockwise.
  */
 internal object CaptureContentOrientationPolicy {
     /** Right-angle turns are exact pixel permutations, including the alpha/erase mask. */
     fun canUseOcrSpacePixelMask(counterClockwiseDegrees: Int): Boolean =
         normalizeAngle(counterClockwiseDegrees) % 90 == 0
+
+    fun needsModelAngle(requested: CaptureContentOrientation, width: Int, height: Int): Boolean =
+        width > 0 && height > 0 && when (requested) {
+            CaptureContentOrientation.LANDSCAPE -> width < height
+            CaptureContentOrientation.PORTRAIT -> width >= height
+            else -> false
+        }
 
     fun resolveRotationDegrees(
         requested: CaptureContentOrientation,
@@ -26,10 +32,9 @@ internal object CaptureContentOrientationPolicy {
         imageHeight: Int,
         modelAngle: Int,
     ): Int {
-        if (requested == CaptureContentOrientation.AUTO || imageWidth <= 0 || imageHeight <= 0) return 0
-        val isLandscape = imageWidth >= imageHeight
-        val targetLandscape = requested == CaptureContentOrientation.LANDSCAPE
-        if (isLandscape == targetLandscape) return 0
+        if (imageWidth <= 0 || imageHeight <= 0) return 0
+        requested.fixedCorrectionDegrees?.let { return it }
+        if (!needsModelAngle(requested, imageWidth, imageHeight)) return 0
 
         return when (normalizeAngle(modelAngle)) {
             90 -> 90
@@ -39,12 +44,18 @@ internal object CaptureContentOrientationPolicy {
     }
 
     fun rotateForOcr(bitmap: Bitmap, counterClockwiseDegrees: Int): Bitmap {
+        if (normalizeAngle(counterClockwiseDegrees) == 0) return bitmap
+        return cropForOcr(bitmap, 0, 0, bitmap.width, bitmap.height, counterClockwiseDegrees)
+    }
+
+    fun cropForOcr(
+        bitmap: Bitmap, left: Int, top: Int, width: Int, height: Int, counterClockwiseDegrees: Int,
+    ): Bitmap {
         val angle = normalizeAngle(counterClockwiseDegrees)
-        if (angle == 0) return bitmap
-        // Android's positive Matrix angle follows screen coordinates (clockwise). Paddle's label
-        // is the counter-clockwise correction angle, hence the sign inversion.
+        if (angle == 0) return Bitmap.createBitmap(bitmap, left, top, width, height)
+        // Android's positive Matrix angle is clockwise in screen coordinates.
         val matrix = Matrix().apply { postRotate(-angle.toFloat()) }
-        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        return Bitmap.createBitmap(bitmap, left, top, width, height, matrix, true)
     }
 
     fun mapBlocksToOriginal(

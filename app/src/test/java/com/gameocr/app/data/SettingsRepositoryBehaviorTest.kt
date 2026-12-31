@@ -16,6 +16,20 @@ import org.junit.Assert.assertSame
 import org.junit.Test
 
 class SettingsRepositoryBehaviorTest {
+    @Test fun captureDirectionsSurviveReopenAndPresetSwitches() = runBlocking {
+        val root = Files.createTempDirectory("capture-direction").toFile()
+        val repo = fileBackedRepository(root)
+        for (direction in CaptureContentOrientation.entries) {
+            repo.update { it.copy(captureContentOrientation = direction, sourceLang = "ko") }
+            val saved = fileBackedRepository(root).get()
+            assertEquals(direction, saved.captureContentOrientation)
+            val preset = TranslationPresetCatalog.fromSettings("orientation", "Direction", "Dir", saved)
+            val applied = preset.applyTo(Settings())
+            assertEquals(direction, applied.captureContentOrientation)
+            assertEquals("ko", applied.sourceLang)
+        }
+    }
+
     @Test fun quickPanelSlotsSurviveReopenAndOtherSettingsWrites() = runBlocking {
         val root = Files.createTempDirectory("quick-panel-slots").toFile()
         val repository = fileBackedRepository(root)

@@ -3,6 +3,9 @@ package com.gameocr.app.translate
 import android.os.SystemClock
 import com.arm.aichat.InferenceEngine
 import com.gameocr.app.BuildConfig
+import com.gameocr.app.billing.TokenUsage
+import com.gameocr.app.billing.TokenUsageProviders
+import com.gameocr.app.billing.TokenUsageRecorder
 import com.gameocr.app.data.Settings
 import com.gameocr.app.data.TranslationContextMode
 import com.gameocr.app.llm.LlamaEngineHolder
@@ -35,6 +38,7 @@ abstract class LocalLlamaTranslator(
     protected val holder: LlamaEngineHolder,
     private val cache: TranslationCache,
     private val performanceDiagnostics: RuntimePerformanceDiagnostics,
+    private val tokenUsageRecorder: TokenUsageRecorder,
 ) : Translator {
 
     protected abstract val modelKind: LlmModelKind
@@ -363,6 +367,7 @@ abstract class LocalLlamaTranslator(
                     val itemStartedAt = SystemClock.elapsedRealtime()
                     val translated = generateLockedResult(
                         engine = engine,
+                        settings = settings,
                         userPrompt = item.individualPrompt,
                         predictLength = settings.localLlmMaxNewTokens,
                         mode = "native-single",
@@ -426,6 +431,9 @@ abstract class LocalLlamaTranslator(
                 )
                 val outputs = nativeResult?.outputs
                 val finishedAt = SystemClock.elapsedRealtime()
+                nativeResult?.metrics?.let {
+                    recordLocalUsage(settings, startedAt, systemPromptTokens + it.inputTokens, it.outputTokens)
+                }
                 if (outputs != null && performanceDiagnostics.isPerformanceOverlayEnabled()) {
                     nativeResult?.metrics?.let { metrics ->
                         performanceDiagnostics.recordLlmInferencePhases(
@@ -489,6 +497,7 @@ abstract class LocalLlamaTranslator(
                 val retry = budget?.let {
                     generateLockedResult(
                         engine = engine,
+                        settings = settings,
                         userPrompt = item.individualPrompt,
                         predictLength = it,
                         mode = "output-limit-retry",
@@ -577,6 +586,7 @@ abstract class LocalLlamaTranslator(
                 }
             val finishedAt = SystemClock.elapsedRealtime()
             logGeneration(
+                settings = settings,
                 mode = "full",
                 source = source,
                 userPrompt = userPrompt,
@@ -645,6 +655,7 @@ abstract class LocalLlamaTranslator(
                 }
             val finishedAt = SystemClock.elapsedRealtime()
             logGeneration(
+                settings = settings,
                 mode = "stream",
                 source = source,
                 userPrompt = userPrompt,
@@ -710,6 +721,9 @@ abstract class LocalLlamaTranslator(
             ) ?: return@withManagedEngineSession null
             val outputs = nativeResult.outputs
             val finishedAt = SystemClock.elapsedRealtime()
+            nativeResult.metrics?.let {
+                recordLocalUsage(settings, startedAt, LlamaPromptMetrics.systemPromptTokens() + it.inputTokens, it.outputTokens)
+            }
             if (performanceDiagnostics.isPerformanceOverlayEnabled()) {
                 nativeResult.metrics?.let { metrics ->
                     performanceDiagnostics.recordLlmInferencePhases(
@@ -756,6 +770,7 @@ abstract class LocalLlamaTranslator(
 
     private suspend fun generateLocked(
         engine: InferenceEngine,
+        settings: Settings,
         userPrompt: String,
         predictLength: Int,
         mode: String,
@@ -764,6 +779,7 @@ abstract class LocalLlamaTranslator(
         queuedAt: Long,
     ): String? = generateLockedResult(
         engine = engine,
+        settings = settings,
         userPrompt = userPrompt,
         predictLength = predictLength,
         mode = mode,
@@ -774,6 +790,7 @@ abstract class LocalLlamaTranslator(
 
     private suspend fun generateLockedResult(
         engine: InferenceEngine,
+        settings: Settings,
         userPrompt: String,
         predictLength: Int,
         mode: String,
@@ -792,6 +809,7 @@ abstract class LocalLlamaTranslator(
         }
         val finishedAt = SystemClock.elapsedRealtime()
         logGeneration(
+            settings = settings,
             mode = mode,
             source = sourceForLog,
             userPrompt = userPrompt,
@@ -1009,6 +1027,7 @@ abstract class LocalLlamaTranslator(
 
         val rawRecovered = generateLocked(
             engine = engine,
+            settings = settings,
             userPrompt = recoveryPrompt,
             predictLength = settings.localLlmMaxNewTokens,
             mode = "output-policy-retry",
@@ -1131,7 +1150,19 @@ abstract class LocalLlamaTranslator(
         }
     }
 
+    /** One record per native call, including real retries but excluding cache hits and tuning. */
+    protected fun recordLocalUsage(settings: Settings, startedAt: Long, inputTokens: Int, outputTokens: Int) {
+        if (settings.runtimeLocalModelConfig?.isBenchmark == true || inputTokens <= 0 || outputTokens < 0) return
+        tokenUsageRecorder.record(
+            provider = TokenUsageProviders.LOCAL,
+            model = settings.runtimeLocalModelName?.takeIf(String::isNotBlank) ?: runtimeModelKind(settings).displayName,
+            usage = TokenUsage(inputTokens.toLong(), 0L, outputTokens.toLong()),
+            startedAtMs = System.currentTimeMillis() - (SystemClock.elapsedRealtime() - startedAt),
+        )
+    }
+
     private fun logGeneration(
+        settings: Settings,
         mode: String,
         source: String,
         userPrompt: String,
@@ -1144,6 +1175,9 @@ abstract class LocalLlamaTranslator(
         outputPieces: Int,
         maxNewTokens: Int,
     ) {
+        val inputTokens = LlamaPromptMetrics.lastPromptTokens()
+        val outputTokens = LlamaPromptMetrics.lastOutputTokens()
+        recordLocalUsage(settings, startedAt, inputTokens, outputTokens)
         val timing = InferenceTiming.generation(
             queuedAtMs = queuedAt,
             startedAtMs = startedAt,
@@ -1155,9 +1189,8 @@ abstract class LocalLlamaTranslator(
             performanceDiagnostics.recordLlmInference(
                 firstTokenMs = timing.firstOutputMs,
                 totalMs = timing.totalMs,
-                inputTokens = LlamaPromptMetrics.systemPromptTokens() +
-                    LlamaPromptMetrics.countUserPromptTokens(userPrompt),
-                outputTokens = outputPieces,
+                inputTokens = inputTokens,
+                outputTokens = outputTokens,
                 initMs = modelReadyMs.toDouble(),
             )
         }

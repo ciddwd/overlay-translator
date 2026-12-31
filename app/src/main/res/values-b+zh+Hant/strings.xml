@@ -1731,9 +1731,6 @@
     <string name="settings_capture_content_orientation_landscape">橫向內容</string>
     <string name="settings_capture_content_orientation_portrait">直向內容</string>
     <string name="settings_capture_content_orientation_summary">適用於內容方向與裝置方向不一致的情況。</string>
-    <string name="settings_orient_auto_detect_title">自動偵測文字方向</string>
-    <string name="settings_orient_auto_detect_summary">主要改善非水平文字（如直排版面）的效果。會根據 OCR 文字框幾何資訊偵測排版方向，必要時以更合適的引擎重新執行 OCR。若不需要，可關閉以提升翻譯速度。</string>
-    <string name="settings_orient_manual_label">手動鎖定方向</string>
     <string name="settings_orient_manual_auto">自動</string>
     <string name="settings_orient_horizontal_ltr">橫排</string>
     <string name="settings_orient_vertical_rtl">直排（右→左）</string>

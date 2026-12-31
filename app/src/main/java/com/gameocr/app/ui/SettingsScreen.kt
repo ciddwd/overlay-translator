@@ -1124,6 +1124,20 @@ fun SettingsScreen(
         }
     }
 
+    // Both the preset comparison and credential matching read these values from the form.
+    fun loadPresetTts(s: Settings) {
+        ttsEnabled = s.ttsEnabled
+        ttsProvider = s.ttsProvider
+        ttsHttpBaseUrl = s.ttsHttpBaseUrl
+        ttsHttpBearerToken = s.ttsHttpBearerToken
+        ttsVolcengineBaseUrl = s.ttsVolcengineBaseUrl
+        ttsVolcengineApiKey = s.ttsVolcengineApiKey
+        ttsMiniMaxBaseUrl = s.ttsMiniMaxBaseUrl
+        ttsMiniMaxApiKey = s.ttsMiniMaxApiKey
+        mimoDraft.baseUrl = s.ttsMimoBaseUrl
+        mimoDraft.apiKey = s.ttsMimoApiKey
+    }
+
     fun applyPresetSettingsToUi(s: Settings) {
         // Speech controls read the baseline; discard any draft belonging to the prior preset.
         initialSettings = s
@@ -1193,6 +1207,7 @@ fun SettingsScreen(
         ocrRedBoxShowTranslation = s.ocrRedBoxShowTranslation
         streaming = s.streamingTranslate
         retryFailedTranslation = s.retryFailedTranslation
+        loadPresetTts(s)
         renderMode = s.renderMode
         floatingWindowContentMode = s.floatingWindowContentMode
         floatingWindowLocked = s.floatingWindowLocked
@@ -1977,9 +1992,14 @@ fun SettingsScreen(
                 onApply = { preset ->
                     launchSettingsWrite {
                         val applied = viewModel.applyTranslationPreset(preset.id) ?: return@launchSettingsWrite
-                        applyPresetSettingsToUi(applied)
-                        activeTranslationPresetId = preset.id
-                        initialSettings = buildSnapshot()
+                        // Publish the committed settings and their matching IDs together. A stale
+                        // credential check must not clear the selection just written by the repository.
+                        val matches = viewModel.matchingCredentialPresetIds(applied)
+                        androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+                            applyPresetSettingsToUi(applied)
+                            credentialMatchedPresetIds = matches
+                            credentialMatchSnapshot = com.gameocr.app.data.PresetCredentialPolicy.capture("", applied)
+                        }
                         presetMessage = context.getString(
                             R.string.settings_translation_preset_applied_format,
                             presetDisplayNameForMessage(preset)
@@ -2038,37 +2058,15 @@ fun SettingsScreen(
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SettingsSearchTarget(searchTargetRegistry, *SEARCH_TARGET_ORIENTATION_DETECTION) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                stringResource(R.string.settings_capture_content_orientation_label),
-                style = MaterialTheme.typography.labelLarge,
-            )
-            val captureOrientationOptions = listOf(
-                CaptureContentOrientation.AUTO to R.string.settings_capture_content_orientation_auto,
-                CaptureContentOrientation.LANDSCAPE to R.string.settings_capture_content_orientation_landscape,
-                CaptureContentOrientation.PORTRAIT to R.string.settings_capture_content_orientation_portrait,
-            )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-            ) {
-                captureOrientationOptions.forEach { (value, labelRes) ->
-                    EngineChip(
-                        current = captureContentOrientation,
-                        target = value,
-                        label = stringResource(labelRes),
-                    ) { selected ->
-                        if (captureContentOrientation != selected) {
-                            captureContentOrientation = selected
-                            launchSettingsWrite { viewModel.saveCaptureContentOrientation(selected) }
-                        }
-                    }
+            CaptureOrientationPicker(
+                current = captureContentOrientation,
+                targetLang = targetLang,
+            ) { selected ->
+                if (captureContentOrientation != selected) {
+                    captureContentOrientation = selected
+                    launchSettingsWrite { viewModel.saveCaptureContentOrientation(selected) }
                 }
             }
-            Text(
-                stringResource(R.string.settings_capture_content_orientation_summary),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             HorizontalDivider()
             SwitchRow(
                 stringResource(R.string.settings_orient_auto_detect_title),
@@ -2079,30 +2077,13 @@ fun SettingsScreen(
                 launchSettingsWrite { viewModel.saveTextOrientationAutoDetect(enabled) }
             }
             if (textOrientAutoDetect) {
-                Text(
-                    stringResource(R.string.settings_orient_manual_label),
-                    style = MaterialTheme.typography.labelLarge
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                    EngineChip(manualTextOrient, null,
-                        stringResource(R.string.settings_orient_manual_auto)) {
-                        manualTextOrient = it
-                        launchSettingsWrite { viewModel.saveManualTextOrientation(it) }
-                    }
-                    EngineChip(manualTextOrient, com.gameocr.app.ocr.TextOrientation.HORIZONTAL_LTR,
-                        stringResource(R.string.settings_orient_horizontal_ltr)) {
-                        manualTextOrient = it
-                        launchSettingsWrite { viewModel.saveManualTextOrientation(it) }
-                    }
-                    EngineChip(manualTextOrient, com.gameocr.app.ocr.TextOrientation.VERTICAL_RTL,
-                        stringResource(R.string.settings_orient_vertical_rtl)) {
-                        manualTextOrient = it
-                        launchSettingsWrite { viewModel.saveManualTextOrientation(it) }
-                    }
-                    EngineChip(manualTextOrient, com.gameocr.app.ocr.TextOrientation.STACKED,
-                        stringResource(R.string.settings_orient_stacked)) {
-                        manualTextOrient = it
-                        launchSettingsWrite { viewModel.saveManualTextOrientation(it) }
+                TextOrientationPicker(
+                    current = manualTextOrient,
+                    targetLang = targetLang,
+                ) { selected ->
+                    if (manualTextOrient != selected) {
+                        manualTextOrient = selected
+                        launchSettingsWrite { viewModel.saveManualTextOrientation(selected) }
                     }
                 }
                 if (manualTextOrient != null) {
@@ -2183,56 +2164,25 @@ fun SettingsScreen(
                 launchSettingsWrite { viewModel.saveTranslationOutputFollowRecognition(enabled) }
             }
             if (!translationOutputFollowRecognition) {
-            SettingsSearchTarget(searchTargetRegistry, R.string.settings_translation_output_layout_label) {
-            Text(
-                stringResource(R.string.settings_translation_output_layout_label),
-                style = MaterialTheme.typography.labelLarge,
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                com.gameocr.app.data.TranslationOutputLayout.entries
-                    .filterNot { it == com.gameocr.app.data.TranslationOutputLayout.FOLLOW_RECOGNITION }
-                    .forEach { layout ->
-                    val label = when (layout) {
-                        com.gameocr.app.data.TranslationOutputLayout.HORIZONTAL ->
-                            stringResource(R.string.settings_translation_output_horizontal)
-                        com.gameocr.app.data.TranslationOutputLayout.VERTICAL ->
-                            stringResource(R.string.settings_translation_output_vertical)
-                        com.gameocr.app.data.TranslationOutputLayout.FOLLOW_RECOGNITION -> return@forEach
-                    }
-                    EngineChip(translationOutputLayout, layout, label) {
-                        translationOutputLayout = it
-                        launchSettingsWrite { viewModel.saveTranslationOutputLayout(it) }
-                    }
+                SettingsSearchTarget(searchTargetRegistry, R.string.settings_translation_output_layout_label) {
+                    TranslationOutputPicker(
+                        layout = translationOutputLayout,
+                        direction = translationOutputDirection,
+                        targetLang = targetLang,
+                        onLayout = { selected ->
+                            if (translationOutputLayout != selected) {
+                                translationOutputLayout = selected
+                                launchSettingsWrite { viewModel.saveTranslationOutputLayout(selected) }
+                            }
+                        },
+                        onDirection = { selected ->
+                            if (translationOutputDirection != selected) {
+                                translationOutputDirection = selected
+                                launchSettingsWrite { viewModel.saveTranslationOutputDirection(selected) }
+                            }
+                        },
+                    )
                 }
-            }
-            Text(
-                stringResource(R.string.settings_translation_output_direction_label),
-                style = MaterialTheme.typography.labelLarge,
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                com.gameocr.app.data.TranslationOutputDirection.entries
-                    .filterNot { it == com.gameocr.app.data.TranslationOutputDirection.FOLLOW_RECOGNITION }
-                    .forEach { direction ->
-                    val label = when (direction) {
-                        com.gameocr.app.data.TranslationOutputDirection.LEFT_TO_RIGHT ->
-                            stringResource(R.string.settings_translation_output_ltr)
-                        com.gameocr.app.data.TranslationOutputDirection.RIGHT_TO_LEFT ->
-                            stringResource(R.string.settings_translation_output_rtl)
-                        com.gameocr.app.data.TranslationOutputDirection.FOLLOW_RECOGNITION -> return@forEach
-                    }
-                    EngineChip(translationOutputDirection, direction, label) {
-                        translationOutputDirection = it
-                        launchSettingsWrite { viewModel.saveTranslationOutputDirection(it) }
-                    }
-                }
-            }
-            }
             }
             }
             }
@@ -2992,34 +2942,25 @@ fun SettingsScreen(
             ocrRedBoxShowTranslation = s.ocrRedBoxShowTranslation
             streaming = s.streamingTranslate
             retryFailedTranslation = s.retryFailedTranslation
-            ttsEnabled = s.ttsEnabled
-            ttsProvider = s.ttsProvider
+            loadPresetTts(s)
             ttsVoice = s.ttsVoice
             ttsEmotion = s.ttsEmotion
             ttsSpeed = s.ttsSpeed
             ttsPitch = s.ttsPitch
             ttsGainDb = s.ttsGainDb
-            ttsHttpBaseUrl = s.ttsHttpBaseUrl
-            ttsHttpBearerToken = s.ttsHttpBearerToken
             ttsHttpResponseMode = s.ttsHttpResponseMode
             ttsVolcengineResource = s.ttsVolcengineResource
-            ttsVolcengineBaseUrl = s.ttsVolcengineBaseUrl
-            ttsVolcengineApiKey = s.ttsVolcengineApiKey
             ttsVolcengineSpeaker = s.ttsVolcengineSpeaker
             ttsVolcengineModel = s.ttsVolcengineModel
             ttsVolcengineContext = s.ttsVolcengineContext
             ttsVolcenginePitch = s.ttsVolcenginePitch
             ttsVolcengineToneFidelity = s.ttsVolcengineToneFidelity
             ttsMiniMaxModel = s.ttsMiniMaxModel
-            ttsMiniMaxBaseUrl = s.ttsMiniMaxBaseUrl
-            ttsMiniMaxApiKey = s.ttsMiniMaxApiKey
             ttsMiniMaxVoice = s.ttsMiniMaxVoice
             ttsMiniMaxEmotion = s.ttsMiniMaxEmotion
             ttsMiniMaxSpeed = s.ttsMiniMaxSpeed
             ttsMiniMaxPitch = s.ttsMiniMaxPitch
             mimoDraft.model = s.ttsMimoModel
-            mimoDraft.baseUrl = s.ttsMimoBaseUrl
-            mimoDraft.apiKey = s.ttsMimoApiKey
             mimoDraft.voice = s.ttsMimoVoice
             mimoDraft.instruction = s.ttsMimoInstruction
             mimoDraft.voiceDesignPrompt = s.ttsMimoVoiceDesignPrompt
@@ -6201,7 +6142,7 @@ fun SettingsScreen(
                     shape = RoundedCornerShape(12.dp),
                     onClick = {
                         scope.launch {
-                            if (!viewModel.enableAccessibilityViaShizuku()) {
+                            if (!viewModel.enableAccessibilityIfReady()) {
                                 context.startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS))
                             }
                         }
@@ -6410,7 +6351,7 @@ fun SettingsScreen(
                     shape = RoundedCornerShape(12.dp),
                     onClick = {
                         scope.launch {
-                            if (!viewModel.enableAccessibilityViaShizuku()) {
+                            if (!viewModel.enableAccessibilityIfReady()) {
                                 context.startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS))
                             }
                         }
@@ -9600,7 +9541,23 @@ private val SETTING_ITEMS: List<SearchEntry> = listOfNotNull(
     SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_tencent_region, listOf("tencent", "腾讯", "region", "区域", "ap-guangzhou", "广州")),
     SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_youdao_ocr, listOf("youdao", "有道", "ocrapi", "app key", "app secret")),
     SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_dbnet_advanced, listOf("dbnet", "threshold", "prob", "box score", "unclip", "bubble", "cluster", "gap", "advanced", "阈值", "二值化", "连通域", "外扩", "气泡", "聚类", "高级")),
-    SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_capture_content_orientation_label, listOf("content orientation", "cloud phone", "remote desktop", "landscape", "portrait", "指定方向", "云手机", "远程桌面", "横屏", "竖屏")),
+    SearchEntry(
+        SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_capture_content_orientation_label,
+        listOf("content orientation", "cloud phone", "remote desktop", "landscape", "portrait", "指定方向", "云手机", "远程桌面", "横屏", "竖屏"),
+        optionLabelResIds = listOf(
+            R.string.settings_capture_orientation_detect,
+            R.string.settings_capture_orientation_fixed,
+            R.string.settings_capture_orientation_upright,
+            R.string.settings_capture_orientation_inverted,
+            R.string.settings_capture_orientation_left,
+            R.string.settings_capture_orientation_right,
+            // Keep the old localized terms searchable after replacing the aspect-ratio controls.
+            R.string.settings_capture_content_orientation_auto,
+            R.string.settings_capture_content_orientation_landscape,
+            R.string.settings_capture_content_orientation_portrait,
+            R.string.settings_capture_content_orientation_summary,
+        ),
+    ),
     SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_orient_auto_detect_title, listOf("orientation", "text orientation", "direction", "vertical", "horizontal", "自动判别", "方向", "文本方向", "竖排", "横排")),
     SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_manual_orientation, listOf("manual", "lock", "orientation", "vertical", "horizontal", "stacked", "手动", "锁定", "方向", "竖排", "横排", "逐字")),
     if (OrientationModelVisibilityPolicy.userManagementVisible) {

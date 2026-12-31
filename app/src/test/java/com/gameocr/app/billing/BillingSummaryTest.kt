@@ -71,6 +71,11 @@ class BillingSummaryTest {
             row(today, "local-proxy", "", "", 0),
         )
         val summary = BillingSummaryBuilder.build(range, rows, hourly = false, preferredCurrency = "CNY")
+        assertFalse(summary.usage.mixedSources)
+        assertEquals(600L, summary.usage.totalTokens)
+        assertEquals(4L, summary.usage.requests)
+        assertEquals(listOf(100L, 300L), summary.usage.inputBars.slice(4..5))
+        assertEquals(listOf(50L, 150L), summary.usage.outputBars.slice(4..5))
         assertEquals(listOf("CNY", "USD"), summary.views.map { it.currency })
         val cny = summary.views[0]
         assertEquals(5_000L, cny.costNanos)
@@ -90,6 +95,10 @@ class BillingSummaryTest {
         val summary = BillingSummaryBuilder.build(range, rows, hourly = true, preferredCurrency = "USD")
         assertNull(summary.views.single().currency)
         assertEquals(50L, summary.views.single().bars[9])
+        assertEquals(50L, summary.usage.totalTokens)
+        assertEquals(1L, summary.usage.requests)
+        assertFalse(summary.usage.mixedSources)
+        assertFalse(summary.usage.models.single().local)
     }
 
     @Test
@@ -116,6 +125,110 @@ class BillingSummaryTest {
         assertEquals(BillingBreakdownRow("api.example", null, 9, 400, true), endpoints.first())
         assertFalse(endpoints.last().priced)
         assertEquals("", view.breakdown(BillingGrouping.ENDPOINT, BillingOrder.TOKENS).first().name)
+    }
+
+    @Test
+    fun `local calls have zero cost even if cloud pricing matches the name or has a default`() {
+        val price = TokenPrice(2_000_000, 8_000_000)
+        val config = TokenPricingConfig(
+            defaultPrice = price,
+            models = listOf(ModelPricing("Sakura", flat = price)),
+        )
+        fun record(provider: String, model: String) = TokenUsageRecorder.buildRecord(
+            provider, model, TokenUsage(150, 0, 50), 0L, config, "CNY", java.time.ZoneOffset.UTC,
+        )
+        for (model in listOf("Sakura", "Imported model")) {
+            val local = record(TokenUsageProviders.LOCAL, model)
+            assertEquals(150L, local.inputTokens)
+            assertEquals(50L, local.outputTokens)
+            assertEquals("", local.currency)
+            assertEquals("", local.tier)
+            assertEquals(0L, local.costNanos)
+            assertEquals(0L, local.inputPriceMicros)
+            assertEquals(0L, local.outputPriceMicros)
+            assertTrue(record("api.example", model).costNanos > 0)
+        }
+    }
+
+    @Test
+    fun `usage combines both sources by hour but cloud charges exclude local calls`() {
+        val range = BillingRange.of(BillingPeriod.DAY, today, 12, 0, DayOfWeek.MONDAY)
+        val local = row(today, "Sakura", "", "", 0).copy(
+            provider = TokenUsageProviders.LOCAL, bucket = 9L, cachedInputTokens = 0L, requests = 3L,
+        )
+        val rows = listOf(
+            local, local.copy(bucket = 10L, requests = 1L),
+            local.copy(model = "Hy-MT2", inputTokens = 25, outputTokens = 10, requests = 1),
+            local.copy(provider = "api.example", inputTokens = 1, outputTokens = 1),
+            row(today, "Sakura", "CNY", "FLAT", 12).copy(bucket = 10L),
+        )
+        val result = BillingSummaryBuilder.build(range, rows, hourly = true, preferredCurrency = "CNY")
+        val cloud = result.views.single()
+        assertEquals(152L, cloud.totalTokens)
+        assertEquals(12L, cloud.costNanos)
+        assertEquals(0L, cloud.bars[9])
+        assertEquals(12L, cloud.bars[10])
+        val usage = result.usage
+        assertTrue(usage.mixedSources)
+        assertEquals(326L, usage.inputTokens)
+        assertEquals(161L, usage.outputTokens)
+        assertEquals(9L, usage.requests)
+        assertEquals(listOf(126L, 200L), usage.inputBars.slice(9..10))
+        assertEquals(listOf(61L, 100L), usage.outputBars.slice(9..10))
+        assertEquals(
+            listOf(
+                ModelUsage("Sakura", true, 200, 100, 4),
+                ModelUsage("Sakura", false, 101, 51, 4),
+                ModelUsage("Hy-MT2", true, 25, 10, 1),
+            ),
+            usage.models,
+        )
+    }
+
+    @Test
+    fun `usage is independent of preferred currency and includes unpriced calls once`() {
+        val range = BillingRange.of(BillingPeriod.MONTH, today, 12, 0, DayOfWeek.MONDAY)
+        val rows = listOf(
+            row(today, "local", "", "", 0).copy(provider = TokenUsageProviders.LOCAL),
+            row(today, "api", "CNY", "FLAT", 12),
+            row(today, "api", "USD", "FLAT", 6),
+            row(today, "api", "", "", 0).copy(provider = "other.example"),
+        )
+        val cny = BillingSummaryBuilder.build(range, rows, hourly = false, preferredCurrency = "CNY")
+        val usd = BillingSummaryBuilder.build(range, rows, hourly = false, preferredCurrency = "USD")
+        assertEquals(cny.usage, usd.usage)
+        assertEquals(600L, cny.usage.totalTokens)
+        assertEquals(4L, cny.usage.requests)
+        assertEquals(listOf(450L, 150L), cny.usage.models.map { it.totalTokens })
+        assertEquals(mapOf("CNY" to 12L, "USD" to 6L), cny.views.associate { it.currency to it.costNanos })
+        assertEquals(450L, usd.views.sumOf { it.totalTokens })
+    }
+
+    @Test
+    fun `empty period has neither model rows nor a cloud breakdown`() {
+        val range = BillingRange.of(BillingPeriod.WEEK, today, 12, 0, DayOfWeek.MONDAY)
+        val result = BillingSummaryBuilder.build(range, emptyList(), hourly = false, preferredCurrency = "CNY")
+        assertTrue(result.views.isEmpty())
+        assertTrue(result.usage.models.isEmpty())
+        assertFalse(result.usage.mixedSources)
+        assertEquals(0L, result.usage.totalTokens)
+        assertEquals(0L, result.usage.requests)
+    }
+
+    @Test
+    fun `daily local rollups retain call counts and do not fabricate hourly bars`() {
+        val row = row(today, "Sakura", "", "", 0).copy(provider = TokenUsageProviders.LOCAL, requests = 8)
+        BillingPeriod.entries.forEach { period ->
+            val range = BillingRange.of(period, today, 12, 0, DayOfWeek.MONDAY)
+            val result = BillingSummaryBuilder.build(range, listOf(row), hourly = false, preferredCurrency = "USD")
+            assertTrue(result.views.isEmpty())
+            assertFalse(result.usage.mixedSources)
+            assertTrue(result.usage.models.single().local)
+            assertEquals(8L, result.usage.requests)
+            assertEquals(150L, result.usage.totalTokens)
+            assertEquals(if (period == BillingPeriod.DAY) 0L else 100L, result.usage.inputBars.sum())
+            assertEquals(if (period == BillingPeriod.DAY) 0L else 50L, result.usage.outputBars.sum())
+        }
     }
 
     @Test

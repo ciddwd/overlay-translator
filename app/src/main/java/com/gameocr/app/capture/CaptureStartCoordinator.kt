@@ -95,18 +95,10 @@ class CaptureStartCoordinator @Inject constructor(
         return CaptureStartDecision.Ready(backend)
     }
 
-    /** Root is granted: grant the overlay through root when it is missing, then start. */
+    /** As with Shizuku, accessibility is optional for capture, even if binding fails. */
     private suspend fun prepareRoot(): CaptureStartDecision {
-        // Root-only path: grant the overlay ourselves; the shared Shizuku/system checks are not involved.
-        val overlayMissing = !Settings.canDrawOverlays(context)
-        if (overlayMissing) {
-            rootShell.run("appops set ${context.packageName} SYSTEM_ALERT_WINDOW allow")
-            for (attempt in 0 until 10) {
-                if (Settings.canDrawOverlays(context)) break
-                delay(100)
-            }
-        }
-        if (!Settings.canDrawOverlays(context)) return CaptureStartDecision.OpenOverlaySettings
+        val result = permissions.configureRootIfReady()
+        if (!result.overlayGranted) return CaptureStartDecision.OpenOverlaySettings
         if (CaptureServiceState.running.value) return CaptureStartDecision.AlreadyRunning
         return CaptureStartDecision.Ready(CaptureBackend.ROOT)
     }

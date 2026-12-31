@@ -63,9 +63,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gameocr.app.R
+import com.gameocr.app.data.FloatingSkill
 import com.gameocr.app.data.LogRepository
 import com.gameocr.app.data.LogRepository.Level
 import com.gameocr.app.data.LogRepository.TaskKind
+import com.gameocr.app.overlay.MenuItemRegistry
 import com.gameocr.app.ui.theme.Slate200
 import com.gameocr.app.ui.theme.Slate300
 import com.gameocr.app.ui.theme.Slate400
@@ -125,17 +127,21 @@ internal fun LogTaskSummary.icon(): ImageVector = when {
     else -> Icons.Outlined.Translate
 }
 
-@Composable
-internal fun taskKindLabel(kind: TaskKind): String = stringResource(
-    when (kind) {
-        TaskKind.SCREEN -> R.string.log_task_kind_screen
-        TaskKind.WORD_SELECT -> R.string.log_task_kind_word_select
-        TaskKind.INPUT_TRANSLATE -> R.string.log_task_kind_input
-        TaskKind.LOOP -> R.string.log_task_kind_loop
-        TaskKind.SPEECH -> R.string.log_task_kind_speech
-        TaskKind.PROCESS_TEXT -> R.string.log_task_kind_process_text
+@androidx.annotation.StringRes
+internal fun taskKindLabelRes(kind: TaskKind): Int {
+    val skill = when (kind) {
+        TaskKind.SCREEN -> FloatingSkill.FULL_SCREEN
+        TaskKind.WORD_SELECT -> FloatingSkill.WORD_SELECT
+        TaskKind.INPUT_TRANSLATE -> FloatingSkill.INPUT_TRANSLATE
+        TaskKind.LOOP -> FloatingSkill.LOOP
+        TaskKind.SPEECH -> FloatingSkill.SPEECH
+        TaskKind.PROCESS_TEXT -> return R.string.log_task_kind_process_text
     }
-)
+    return MenuItemRegistry.skillPresentation(skill).labelRes
+}
+
+@Composable
+internal fun taskKindLabel(kind: TaskKind): String = stringResource(taskKindLabelRes(kind))
 
 @Composable
 private fun resultLabel(summary: LogTaskSummary): String = when (summary.resultKind) {
@@ -255,13 +261,14 @@ internal fun LogWaterfall(summary: LogTaskSummary, large: Boolean, modifier: Mod
                     color = label,
                 )
                 Canvas(modifier = Modifier.weight(1f).height(barHeight)) {
+                    if (size.width <= 0f) return@Canvas
                     val radius = CornerRadius(size.height / 2f)
                     drawRoundRect(track, cornerRadius = radius)
                     if (summary.live && index == 0) {
                         // A running session: faint band across the elapsed time so far.
                         drawRoundRect(liveColor.copy(alpha = 0.22f), cornerRadius = radius)
                     }
-                    val minWidth = 3.dp.toPx()
+                    val minWidth = 3.dp.toPx().coerceAtMost(size.width)
                     timing.spans.forEach { span ->
                         val color = when (span.level) {
                             Level.ERROR -> error

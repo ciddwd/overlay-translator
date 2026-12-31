@@ -308,18 +308,20 @@ class SettingsScreenModelStatusTest {
                 name = "default English help",
                 resourcePath = "src/main/res/values/strings.xml",
                 expectedParts = listOf(
-                    "improves non-horizontal text",
-                    "vertical layouts",
-                    "improve translation speed",
+                    "vertical and stacked text",
+                    "In Auto mode",
+                    "select one manually",
+                    "speed up text recognition",
                 ),
             ),
             Case(
                 name = "Simplified Chinese help",
                 resourcePath = "src/main/res/values-zh-rCN/strings.xml",
                 expectedParts = listOf(
-                    "横排以外文字",
-                    "竖排文字增强",
-                    "提升翻译速度",
+                    "竖排、纵向堆叠",
+                    "选择「自动」",
+                    "手动指定排版方式",
+                    "减少识别耗时",
                 ),
             ),
         )

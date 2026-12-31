@@ -1,5 +1,8 @@
 package com.gameocr.app.ui
 
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -18,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -69,12 +71,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gameocr.app.R
@@ -587,11 +596,52 @@ private val CodeSelectionColors = TextSelectionColors(
     backgroundColor = CodeCursor.copy(alpha = 0.32f),
 )
 
+internal val LuaCodeStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 20.sp, color = CodeText)
+
+internal class LuaLineGutter(private val density: Density) {
+    private val padding = with(density) { 8.dp.toPx() }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.MONOSPACE
+        textSize = with(density) { LuaCodeStyle.fontSize.toPx() }
+        textAlign = Paint.Align.RIGHT
+    }
+    private val digitWidth = paint.measureText("0")
+
+    fun width(lineCount: Int) = with(density) {
+        maxOf(36.dp, (digitWidth * lineCount.toString().length).toDp() + 16.dp)
+    }
+
+    fun draw(
+        canvas: Canvas,
+        layout: TextLayoutResult,
+        left: Float,
+        right: Float,
+        errorLine: Int?,
+        errorBackground: Color,
+        errorNumber: Color,
+    ) {
+        for (index in 0 until layout.lineCount) {
+            val isError = index + 1 == errorLine
+            if (isError) {
+                paint.color = errorBackground.toArgb()
+                canvas.drawRect(left, layout.getLineTop(index), right, layout.getLineBottom(index), paint)
+            }
+            paint.color = (if (isError) errorNumber else CodeGutter).toArgb()
+            paint.isFakeBoldText = isError
+            canvas.drawText((index + 1).toString(), right - padding, layout.getLineBaseline(index), paint)
+        }
+    }
+}
+
 @Composable
 private fun LuaCodeEditor(value: String, onValueChange: (String) -> Unit, errorLine: Int?) {
-    val lineCount = value.count { it == '\n' } + 1
-    val codeStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 20.sp, color = CodeText)
-    Row(
+    var codeLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val density = LocalDensity.current
+    val gutter = remember(density) { LuaLineGutter(density) }
+    val gutterWidth = remember(gutter, value) { gutter.width(value.count { it == '\n' } + 1) }
+    val errorBackground = MaterialTheme.colorScheme.error
+    val errorNumber = MaterialTheme.colorScheme.onError
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 160.dp)
@@ -599,31 +649,26 @@ private fun LuaCodeEditor(value: String, onValueChange: (String) -> Unit, errorL
             .background(CodeBackground)
             .padding(vertical = 10.dp),
     ) {
-        Column(modifier = Modifier.width(36.dp)) {
-            for (line in 1..lineCount) {
-                val isError = line == errorLine
-                Text(
-                    text = line.toString(),
-                    style = codeStyle.copy(
-                        color = if (isError) MaterialTheme.colorScheme.onError else CodeGutter,
-                        fontWeight = if (isError) FontWeight.Bold else FontWeight.Normal,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(if (isError) MaterialTheme.colorScheme.error else Color.Transparent)
-                        .padding(end = 8.dp),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                )
-            }
-        }
         CompositionLocalProvider(LocalTextSelectionColors provides CodeSelectionColors) {
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
-                textStyle = codeStyle,
+                onTextLayout = { codeLayout = it },
+                textStyle = LuaCodeStyle,
                 cursorBrush = SolidColor(CodeCursor),
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
+                    // Keep the gutter outside horizontal scrolling and use the actual editor baselines.
+                    .drawBehind {
+                        val layout = codeLayout ?: return@drawBehind
+                        val width = gutterWidth.roundToPx().toFloat()
+                        val left = if (layoutDirection == LayoutDirection.Ltr) 0f else size.width - width
+                        gutter.draw(
+                            drawContext.canvas.nativeCanvas, layout, left, left + width,
+                            errorLine, errorBackground, errorNumber,
+                        )
+                    }
+                    .padding(start = gutterWidth)
                     .horizontalScroll(rememberScrollState())
                     .padding(start = 4.dp, end = 12.dp),
             )

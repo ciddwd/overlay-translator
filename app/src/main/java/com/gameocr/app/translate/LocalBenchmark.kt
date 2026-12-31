@@ -41,7 +41,8 @@ internal suspend fun runLocalBenchmark(
     } else {
         listOf("Good morning.", "Wait a minute.", "Where is the station?", "See you tomorrow.")
     }
-    val test = snapshot.copy(sourceLang = if (japanese) "ja" else "en")
+    val benchmarkConfig = original.copy(isBenchmark = true)
+    val test = snapshot.copy(sourceLang = if (japanese) "ja" else "en", runtimeLocalModelConfig = benchmarkConfig)
     val timings = candidates.associateWith { mutableListOf<Long>() }
     val rounds = 3
     val total = candidates.size * rounds
@@ -53,7 +54,7 @@ internal suspend fun runLocalBenchmark(
         for (index in candidates.indices) {
             currentCoroutineContext().ensureActive()
             val threads = candidates[(index + round) % candidates.size]
-            val request = test.copy(runtimeLocalModelConfig = original.copy(
+            val request = test.copy(runtimeLocalModelConfig = benchmarkConfig.copy(
                 generationThreads = threads.generationThreads, promptThreads = threads.promptThreads,
             ))
             stage("testing round=${round + 1} TG=${threads.generationThreads} PP=${threads.promptThreads}")

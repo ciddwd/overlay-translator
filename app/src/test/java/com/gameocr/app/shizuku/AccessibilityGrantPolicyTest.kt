@@ -1,6 +1,7 @@
 package com.gameocr.app.shizuku
 
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -36,11 +37,45 @@ class AccessibilityGrantPolicyTest {
         }
     }
 
+    @Test fun bothBackendsPreserveServicesAndSkipWritesWhileBinding() = runBlocking {
+        val other = "com.gameocr.app/.trigger.GameOcrAccessibilityService:other/.Reader"
+        for (previous in listOf(null, "null", "", other, "$other:$own", "Permission denied")) {
+            val calls = mutableListOf<List<String>>()
+            val accepted = ensureAccessibilityServiceListed(10, pkg, cls) { args ->
+                calls.add(args.toList())
+                if (calls.size == 1) previous else ""
+            }
+            assertEquals(accessibilitySettingsCommand(10).toList(), calls.first())
+            when (previous) {
+                null, "Permission denied" -> {
+                    assertFalse(accepted)
+                    assertEquals(1, calls.size)
+                }
+                "$other:$own" -> {
+                    assertTrue(accepted)
+                    assertEquals(1, calls.size)
+                }
+                else -> {
+                    assertTrue(accepted)
+                    assertEquals(2, calls.size)
+                    val expected = if (previous == other) "$other:$own" else own
+                    assertEquals(accessibilitySettingsCommand(10, expected).toList(), calls.last())
+                }
+            }
+        }
+    }
+
+    @Test fun failedWriteDoesNotClaimSuccess() = runBlocking {
+        assertFalse(ensureAccessibilityServiceListed(0, pkg, cls) { args ->
+            if ("get" in args) "other/.Reader" else null
+        })
+    }
+
     @Test fun onlyTwoPermissionsAndNoBackgroundReenable() {
         val text = File("src/main/java/com/gameocr/app/shizuku/AppPermissionCoordinator.kt").readText()
         assertTrue(text.contains("AccessibilityServiceStatus.isEnabled(context)"))
         assertTrue(text.contains("GameOcrAccessibilityService.isConnected()"))
-        assertTrue(text.contains("withAccessibilityService(previous, context.packageName"))
+        assertTrue(text.contains("ensureAccessibilityServiceListed("))
         for (forbidden in listOf("pm grant", "WRITE_SECURE_SETTINGS", "ACCESSIBILITY_ENABLED",
             "BATTERY", "PACKAGE_USAGE_STATS", "addBinderReceivedListener", "createScreenCaptureIntent")) {
             assertFalse(forbidden, text.contains(forbidden))
