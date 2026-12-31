@@ -73,7 +73,8 @@ class RoutingTtsEngine @Inject constructor(
                 TtsProvider.GENERIC_HTTP,
                 TtsProvider.VOLCENGINE,
                 TtsProvider.MINIMAX,
-                TtsProvider.MIMO -> httpTtsEngine.speak(normalized, routedSettings, token)
+                TtsProvider.MIMO,
+                TtsProvider.DEEPSEEK -> httpTtsEngine.speak(normalized, routedSettings, token)
             }
         } catch (error: Throwable) {
             playbackCoordinator.finish(token)

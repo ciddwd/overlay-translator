@@ -3,6 +3,7 @@ package com.gameocr.app.ui
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import java.util.Base64
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -11,13 +12,25 @@ class MainScreenCommunityLinkTest {
 
     @Test
     fun qqGroupLink_hasExpectedDestinationAndParameters() {
+        assertEquals("1059655926", QQ_GROUP_NUMBER)
+        assertEquals("1092423818", QQ_GROUP_2_NUMBER)
+        checkGroup(QQ_GROUP_URL, QQ_GROUP_NUMBER)
+        checkGroup(QQ_GROUP_2_URL, QQ_GROUP_2_NUMBER)
+    }
+
+    @Test
+    fun telegramLink_opensTheCommunityInvite() {
+        assertEquals("https://t.me/+E6QAxqhVKWUyMjQ5", TELEGRAM_GROUP_URL)
+    }
+
+    private fun checkGroup(url: String, groupNumber: String) {
         data class Case(
             val name: String,
             val actual: String?,
             val expected: String,
         )
 
-        val uri = URI(QQ_GROUP_URL)
+        val uri = URI(url)
         val query = uri.rawQuery
             .split("&")
             .associate { pair ->
@@ -39,6 +52,7 @@ class MainScreenCommunityLinkTest {
         assertTrue("authKey", query["authKey"].orEmpty().isNotBlank())
         assertTrue("business data", query["busi_data"].orEmpty().isNotBlank())
         assertTrue("share data", query["data"].orEmpty().isNotBlank())
-        assertEquals("group number", "1059655926", QQ_GROUP_NUMBER)
+        val data = Base64.getDecoder().decode(query.getValue("busi_data")).toString(Charsets.UTF_8)
+        assertTrue("invitation matches displayed group", data.contains("\"groupCode\":\"$groupNumber\""))
     }
 }

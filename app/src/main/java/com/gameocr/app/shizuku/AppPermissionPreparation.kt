@@ -17,12 +17,12 @@ internal data class AppPermissionState(
 /** Shared by explicit permission actions and capture startup, under the coordinator's mutex. */
 internal suspend fun prepareMissingAppPermissions(
     readState: () -> AppPermissionState,
-    ensureShizukuReady: suspend () -> Boolean,
+    ensureBackendReady: suspend () -> Boolean,
     grantOverlay: suspend () -> Boolean,
     enableAccessibility: suspend () -> Boolean,
     waitForRetry: suspend () -> Unit = { delay(100) },
 ): AppPermissionResult {
-    if (readState().complete || !ensureShizukuReady()) return readState().result()
+    if (readState().complete || !ensureBackendReady()) return readState().result()
 
     // Recheck after authorization and each command. Never rewrite an already-enabled permission.
     // A failed command for one permission must not skip the other permission.

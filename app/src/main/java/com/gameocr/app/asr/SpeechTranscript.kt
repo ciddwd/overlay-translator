@@ -20,10 +20,11 @@ internal data class SpeechRecord(
     val translation: String,
     val state: SpeechRecordState,
     val providerTranslated: Boolean = false,
+    val transcriptionOnly: Boolean = false,
 )
 
 /** What the floating window shows for one record, oldest first. */
-internal data class SpeechDisplayRecord(val id: Long, val source: String, val translation: String)
+internal data class SpeechDisplayRecord(val id: Long, val source: String, val translation: String, val transcriptionOnly: Boolean = false)
 
 /**
  * Display history of recognized speech, in chronological order (older records first). It is
@@ -65,7 +66,7 @@ internal class SpeechTranscript {
     }
 
     /** Shows or revises the utterance being spoken. */
-    fun onPartial(generation: Long, segmentId: Long, text: String) {
+    fun onPartial(generation: Long, segmentId: Long, text: String, transcriptionOnly: Boolean = false) {
         val open = records.lastOrNull()?.takeIf { it.state == SpeechRecordState.LISTENING }
         if (open != null && open.generation == generation && open.segmentId == segmentId) {
             records[records.lastIndex] = open.copy(source = text)
@@ -73,7 +74,7 @@ internal class SpeechTranscript {
         }
         // Any other open utterance was abandoned by the engine (reset, dropped audio, empty final).
         if (open != null) records.removeAt(records.lastIndex)
-        records += SpeechRecord(nextId++, generation, segmentId, text, "", SpeechRecordState.LISTENING)
+        records += SpeechRecord(nextId++, generation, segmentId, text, "", SpeechRecordState.LISTENING, transcriptionOnly = transcriptionOnly)
     }
 
     /** Removes only the matching unconfirmed row when the server retracts an empty result. */
@@ -82,11 +83,12 @@ internal class SpeechTranscript {
     }
 
     /** Finalizes the matching utterance (or appends a new one) and returns it for translation. */
-    fun onFinal(generation: Long, segmentId: Long, text: String): SpeechRecord {
+    fun onFinal(generation: Long, segmentId: Long, text: String, transcriptionOnly: Boolean = false): SpeechRecord {
         val open = records.lastOrNull()?.takeIf { it.state == SpeechRecordState.LISTENING }
         if (open != null) records.removeAt(records.lastIndex)
         val id = if (open != null && open.generation == generation && open.segmentId == segmentId) open.id else nextId++
-        return SpeechRecord(id, generation, segmentId, text, "", SpeechRecordState.QUEUED).also { records += it }
+        return SpeechRecord(id, generation, segmentId, text, "",
+            if (transcriptionOnly) SpeechRecordState.DONE else SpeechRecordState.QUEUED, transcriptionOnly = transcriptionOnly).also { records += it }
     }
 
     /** Applies a (partial or final) translation by id. Returns false when the record is gone. */
@@ -137,13 +139,13 @@ internal class SpeechTranscript {
     }
 
     fun display(): List<SpeechDisplayRecord> = records.map { record ->
-        val translation = when (record.state) {
+        val translation = if (record.transcriptionOnly) "" else when (record.state) {
             SpeechRecordState.LISTENING, SpeechRecordState.QUEUED -> PENDING
             SpeechRecordState.TRANSLATING -> record.translation.ifEmpty { PENDING }
             // A failed or canceled translation leaves the source line on its own.
             SpeechRecordState.DONE, SpeechRecordState.FAILED, SpeechRecordState.CANCELED -> record.translation
         }
-        SpeechDisplayRecord(record.id, record.source, translation)
+        SpeechDisplayRecord(record.id, record.source, translation, record.transcriptionOnly)
     }
 
     companion object {

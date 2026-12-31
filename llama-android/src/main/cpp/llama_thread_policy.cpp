@@ -110,6 +110,9 @@ std::string gameocr_common_chat_format_single(
 namespace {
 
 ggml_backend_dev_t no_offload_devices[] = {nullptr};
+ggml_backend_dev_t offload_devices[] = {nullptr, nullptr};
+std::string backend_directory;
+bool opencl_load_attempted = false;
 std::string initialization_model_path;
 llama_model_params initialization_model_params{};
 llama_context_params initialization_context_params{};
@@ -147,7 +150,7 @@ int thread_value_from_environment(
     return fallback;
 }
 
-bool requests_vulkan() {
+bool requests_gpu() {
     // The typed per-model setting wins; retain the old flag only for old callers.
     if (std::getenv("GAMEOCR_GPU_LAYERS") != nullptr) {
         return sampler_integer_from_environment("GAMEOCR_GPU_LAYERS", 0, -1, 999) != 0;
@@ -156,7 +159,7 @@ bool requests_vulkan() {
     return value != nullptr && std::strcmp(value, "1") == 0;
 }
 
-bool has_vulkan_backend() {
+ggml_backend_dev_t find_gpu(const char * backend_name, const char * required_description = nullptr) {
     for (size_t index = 0; index < ggml_backend_reg_count(); ++index) {
         const ggml_backend_reg_t backend = ggml_backend_reg_get(index);
         const char * raw_name = backend == nullptr ? nullptr : ggml_backend_reg_name(backend);
@@ -166,23 +169,48 @@ bool has_vulkan_backend() {
         std::transform(name.begin(), name.end(), name.begin(), [](const unsigned char ch) {
             return static_cast<char>(std::tolower(ch));
         });
-        if (name.find("vulkan") == std::string::npos) continue;
+        if (name != backend_name) continue;
         for (size_t device_index = 0; device_index < ggml_backend_reg_dev_count(backend); ++device_index) {
             const auto device = ggml_backend_reg_dev_get(backend, device_index);
             if (device == nullptr) continue;
             const auto type = ggml_backend_dev_type(device);
-            if (type == GGML_BACKEND_DEVICE_TYPE_GPU || type == GGML_BACKEND_DEVICE_TYPE_IGPU) return true;
+            if (type != GGML_BACKEND_DEVICE_TYPE_GPU && type != GGML_BACKEND_DEVICE_TYPE_IGPU) continue;
+            if (required_description != nullptr) {
+                std::string description = ggml_backend_dev_description(device);
+                std::transform(description.begin(), description.end(), description.begin(), [](unsigned char ch) {
+                    return static_cast<char>(std::tolower(ch));
+                });
+                if (description.find(required_description) == std::string::npos) continue;
+            }
+            return device;
         }
     }
-    return false;
+    return nullptr;
 }
 
-void configure_model_acceleration(llama_model_params & params, const bool use_vulkan) {
-    params.n_gpu_layers = use_vulkan ? -1 : 0;
-    // llama.cpp treats a null devices pointer as "all available devices". An
-    // explicit empty, null-terminated list is required to keep CPU mode from
-    // adding Vulkan to the context scheduler.
-    params.devices = use_vulkan ? nullptr : no_offload_devices;
+ggml_backend_dev_t select_gpu(const std::string & requested_backend) {
+    if (requested_backend == "vulkan") return find_gpu("vulkan");
+    if (!opencl_load_attempted && !backend_directory.empty()) {
+        // On Adreno 750, the Q6_K dp4a vload4 variant returned zeros for Index-Translate.
+        // Use the scalar activation-load variant of the same GPU kernel.
+        if (setenv("GGML_OPENCL_Q6_K_DP4A_ACT_VLOAD4", "0", 1) != 0) {
+            LOGw("Could not configure the OpenCL Q6_K workaround; using CPU");
+            return nullptr;
+        }
+        opencl_load_attempted = true;
+        ggml_backend_load((backend_directory + "/libgameocr-opencl.so").c_str());
+    }
+    auto adreno = find_gpu("opencl", "adreno");
+    if (adreno != nullptr || requested_backend == "opencl") return adreno;
+    // The Adreno 750 Vulkan driver failed to create quantized compute pipelines in testing.
+    if (find_gpu("vulkan", "adreno (tm) 750") != nullptr) return nullptr;
+    return find_gpu("vulkan");
+}
+
+void configure_model_acceleration(llama_model_params & params, ggml_backend_dev_t device, int layers) {
+    offload_devices[0] = device;
+    params.n_gpu_layers = device == nullptr ? 0 : layers;
+    params.devices = device == nullptr ? no_offload_devices : offload_devices;
 }
 
 float sampler_value_from_environment(
@@ -284,17 +312,22 @@ common_sampler * gameocr_common_sampler_init(
     return common_sampler_init(model, params);
 }
 
+extern "C" void gameocr_load_backends(const char * directory) {
+    backend_directory = directory;
+    ggml_backend_load_all_from_path(directory);
+}
+
 extern "C" llama_model * gameocr_llama_model_load_from_file(
         const char * path_model,
         llama_model_params params) {
-    const bool requested = requests_vulkan();
-    const bool available = requested && has_vulkan_backend();
-    const bool use_vulkan = requested && available;
-    configure_model_acceleration(params, use_vulkan);
-    initialization_safe_fallback = false;
+    const bool requested = requests_gpu();
+    const char * backend = std::getenv("GAMEOCR_GPU_BACKEND");
+    const std::string requested_backend = backend == nullptr ? "auto" : backend;
+    const auto device = requested ? select_gpu(requested_backend) : nullptr;
+    initialization_safe_fallback = requested && device == nullptr;
     initialization_requested_gpu_layers = sampler_integer_from_environment(
             "GAMEOCR_GPU_LAYERS", requested ? -1 : 0, -1, 999);
-    if (use_vulkan) params.n_gpu_layers = initialization_requested_gpu_layers;
+    configure_model_acceleration(params, device, initialization_requested_gpu_layers);
     // llama_load_mode_from_str aborts on an unknown name, so only known names reach it.
     const char * load_mode = std::getenv("GAMEOCR_LOAD_MODE");
     params.load_mode = LLAMA_LOAD_MODE_AUTO;
@@ -310,17 +343,16 @@ extern "C" llama_model * gameocr_llama_model_load_from_file(
     initialization_model_params = params;
 
     LOGi(
-            "acceleration native requestedVulkan=%s backendAvailable=%s nGpuLayers=%d devices=%s",
-            requested ? "true" : "false",
-            available ? "true" : "false",
+            "acceleration native requestedBackend=%s nGpuLayers=%d devices=%s",
+            requested ? requested_backend.c_str() : "cpu",
             params.n_gpu_layers,
-            use_vulkan ? "all" : "none");
+            device == nullptr ? "CPU" : ggml_backend_dev_name(device));
 
     llama_model * model = llama_model_load_from_file(path_model, params);
-    if (model != nullptr || !use_vulkan) return model;
+    if (model != nullptr || device == nullptr) return model;
 
-    LOGw("Vulkan model load failed; retrying on CPU");
-    configure_model_acceleration(params, false);
+    LOGw("GPU model load failed; retrying on CPU");
+    configure_model_acceleration(params, nullptr, 0);
     initialization_safe_fallback = true;
     initialization_model_params = params;
     model = llama_model_load_from_file(path_model, params);

@@ -125,12 +125,14 @@ class FloatingWindowDismissalTest {
         }
 
         assertEquals(
-            "batch, streaming and speech floating windows share the same dismiss handler",
-            3,
+            "translation and speech floating windows share the same dismiss handler",
+            2,
             Regex("floatingWindow\\.show\\(content, onDismiss = ::handleFloatingWindowUserDismiss\\)")
                 .findAll(managerSource)
                 .count(),
         )
+        assertTrue("batch path uses the translation window", managerSource.contains("showFloatingTranslationContent(pairs, streaming = false)"))
+        assertTrue("streaming path uses the translation window", managerSource.contains("showFloatingTranslationContent(placeholder, streaming = true)"))
 
         val clearStart = managerSource.indexOf("fun clear()")
         assertTrue("clear function must exist", clearStart >= 0)

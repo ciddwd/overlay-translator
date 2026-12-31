@@ -15,7 +15,7 @@ class IndexTranslatePromptPolicyTest {
     @Test fun genericPresetUsesBusinessPromptNotChatTokens_tableDriven() {
         for (source in listOf("Hello", "こんにちは\n안녕하세요", "{source_text}", "<think> is a literal tag")) {
             val prompt = GenericLocalPromptPolicy.build(source, com.gameocr.app.data.Settings(
-                translatorEngine = TranslatorEngine.LOCAL_QWEN3, sourceLang = "auto", targetLang = "zh-CN"))
+                translatorEngine = TranslatorEngine.LOCAL_GGUF, sourceLang = "auto", targetLang = "zh-CN"))
             assertTrue(prompt.startsWith("Translate the following text into 简体中文."))
             assertTrue(prompt.endsWith(source))
             assertFalse(prompt.contains("<|im_start|>"))
@@ -60,7 +60,7 @@ class IndexTranslatePromptPolicyTest {
 
     @Test fun enginesRemainIndependentlySelectable_tableDriven() {
         for ((engine, kind) in listOf(
-            TranslatorEngine.LOCAL_QWEN3 to LlmModelKind.QWEN3_0_6B_Q8_0,
+            TranslatorEngine.LOCAL_GGUF to LlmModelKind.QWEN3_0_6B_Q8_0,
             TranslatorEngine.LOCAL_INDEX_TRANSLATE to LlmModelKind.INDEX_TRANSLATE_2B_Q4_K_M,
             TranslatorEngine.LOCAL_HY_MT2 to LlmModelKind.HY_MT2_1_8B_Q4_K_M,
             TranslatorEngine.LOCAL_SAKURA to LlmModelKind.SAKURA_1_5B_Q4)) {

@@ -41,7 +41,7 @@ object OcrLanguageCapability {
     private val PADDLE_V5_KOREAN_LANGS = setOf("ko")
     private val PADDLE_V5_ESLAV_LANGS = setOf("ru", "be", "uk", "en")
 
-    /** Language-specific local default; English keeps its existing Latin recognizer. */
+    /** Download recommendation for languages without a matching ML Kit recognizer. */
     fun preferredPaddleModelVersion(sourceCode: String): PaddleModelVersion? =
         PaddleModelVersion.V5_ESLAV.takeIf { normalize(sourceCode) in setOf("ru", "be", "uk") }
 
@@ -131,6 +131,7 @@ object OcrLanguageCapability {
             OcrEngineKind.LUNA_OCR -> true
             // manga-ocr 仅训练日文，专门处理日漫气泡
             OcrEngineKind.MANGA_OCR_JA -> code == "ja"
+            OcrEngineKind.BABERU_OCR -> supportsBaberuLanguage(code)
         }
     }
 
@@ -150,7 +151,8 @@ object OcrLanguageCapability {
     ): Boolean = when (engine) {
         OcrEngineKind.ML_KIT_AUTO -> true
         OcrEngineKind.PADDLE_ONNX -> true
-        OcrEngineKind.PADDLE_AI_STUDIO -> true
+        OcrEngineKind.PADDLE_AI_STUDIO,
+        OcrEngineKind.BABERU_OCR -> true
         // 有道 OCR 支持 langType=auto，可视作通用模式
         OcrEngineKind.YOUDAO -> true
         OcrEngineKind.UMI_OCR -> true
@@ -238,18 +240,21 @@ object OcrLanguageCapability {
 
     /**
      * 给定源语言，推荐"该用哪个 OCR 引擎 + 配置"。优先级：
-     *  0. 俄语 / 白俄罗斯语 / 乌克兰语优先推荐端侧东斯拉夫语模型。
-     *  1. 用户已在云端 + key 已配 → 保留引擎，只切 language（避免把已经付费的用户推回端侧）
-     *  2. ML Kit 端侧（免费 + 离线）—— 覆盖 ja / ko / zh + 拉丁系
-     *  3. PaddleOCR —— 覆盖 zh/en/ja（如果用户已下载模型）
-     *  4. 百度 accurate_basic（25 种最全）—— 用户在端侧但端侧不支持的语言
-     *  5. 腾讯 GeneralBasicOCR（23 种）
+     *  1. 已安装且支持源语言的 Paddle 模型，优先沿用所选版本。
+     *  2. ML Kit 单语种识别器。
+     *  3. 其它语种沿用专用模型下载建议和云端兜底。
      *
      * 不强制 push 用户切到云端：[current] 用来检查 key 是否填了，没填就不推荐对应云端。
      * 返回 null 表示没有任何引擎能识别这个语言。
      */
-    fun recommendFor(sourceCode: String, current: Settings): Recommendation? = recommendFor(
+    fun recommendFor(
+        sourceCode: String,
+        current: Settings,
+        installedPaddle: Set<PaddleModelVersion> = emptySet(),
+    ): Recommendation? = recommendFor(
         sourceCode = sourceCode,
+        installedPaddle = installedPaddle,
+        selectedPaddle = current.paddleModelVersion,
         currentEngine = current.ocrEngine,
         currentBaiduEndpoint = current.baiduOcrEndpoint,
         currentTencentEndpoint = current.tencentOcrEndpoint,
@@ -269,7 +274,9 @@ object OcrLanguageCapability {
         currentBaiduEndpoint: BaiduOcrEndpoint = BaiduOcrEndpoint.GENERAL,
         currentTencentEndpoint: TencentOcrEndpoint = TencentOcrEndpoint.GENERAL_BASIC,
         hasBaiduKey: Boolean = false,
-        hasTencentKey: Boolean = false
+        hasTencentKey: Boolean = false,
+        installedPaddle: Set<PaddleModelVersion> = emptySet(),
+        selectedPaddle: PaddleModelVersion? = null,
     ): Recommendation? {
         val code = normalize(sourceCode)
         if (code.isEmpty()) return null
@@ -279,14 +286,26 @@ object OcrLanguageCapability {
             currentEngine, currentBaiduEndpoint, currentTencentEndpoint, hasBaiduKey, hasTencentKey
         )
 
+        val candidates = listOfNotNull(selectedPaddle, preferredPaddleModelVersion(code),
+            PaddleModelVersion.V6_SMALL) + PaddleModelVersion.entries
+        candidates.firstOrNull { version ->
+            version in installedPaddle && supports(OcrEngineKind.PADDLE_ONNX, code, paddleModelVersion = version)
+        }?.let { return Recommendation(OcrEngineKind.PADDLE_ONNX, paddleModelVersion = it) }
+
+        when {
+            code == "ja" -> return Recommendation(OcrEngineKind.ML_KIT_JAPANESE)
+            code == "ko" -> return Recommendation(OcrEngineKind.ML_KIT_KOREAN)
+            code.startsWith("zh") -> return Recommendation(OcrEngineKind.ML_KIT_CHINESE)
+            code in ML_KIT_LATIN_LANGS -> return Recommendation(OcrEngineKind.ML_KIT_LATIN)
+            code in setOf("hi", "mr", "ne", "sa") -> return Recommendation(OcrEngineKind.ML_KIT_DEVANAGARI)
+        }
+
         preferredPaddleModelVersion(code)?.let {
             return Recommendation(OcrEngineKind.PADDLE_ONNX, paddleModelVersion = it)
         }
 
-        // 1.a) 当前已在 manga-ocr 且源语言 = ja → 保留（专家模式，避免被推回 ML Kit）
-        //      与百度 / 腾讯保留已配引擎逻辑对称
-        if (currentEngine == OcrEngineKind.MANGA_OCR_JA && code == "ja") {
-            return Recommendation(OcrEngineKind.MANGA_OCR_JA)
+        if (currentEngine == OcrEngineKind.BABERU_OCR && supportsBaberuLanguage(code)) {
+            return Recommendation(OcrEngineKind.BABERU_OCR)
         }
 
         // 1) 优先级最高：用户已在云端 + key 已配 → 保留引擎，只切 language（跟 auto 策略对称，
@@ -315,14 +334,6 @@ object OcrLanguageCapability {
                     tencentLanguage = tencentMatch
                 )
             }
-        }
-
-        // 2) ML Kit 端侧（用户不在云端 / key 未配 / 当前云端不支持该语种）
-        when {
-            code == "ja" -> return Recommendation(OcrEngineKind.ML_KIT_JAPANESE)
-            code == "ko" -> return Recommendation(OcrEngineKind.ML_KIT_KOREAN)
-            code.startsWith("zh") -> return Recommendation(OcrEngineKind.ML_KIT_CHINESE)
-            code in ML_KIT_LATIN_LANGS -> return Recommendation(OcrEngineKind.ML_KIT_LATIN)
         }
 
         // 2) 云端兜底（仅当用户已配 key）：accurate_basic / GeneralBasicOCR
@@ -383,7 +394,8 @@ object OcrLanguageCapability {
         OcrEngineKind.PADDLE_ONNX,
         OcrEngineKind.PADDLE_AI_STUDIO,
         OcrEngineKind.UMI_OCR,
-        OcrEngineKind.LUNA_OCR -> null
+        OcrEngineKind.LUNA_OCR,
+        OcrEngineKind.BABERU_OCR -> null
         // manga-ocr 在 sourceLang=auto 时不合适（仅训练日文），推回 ML_KIT_AUTO
         OcrEngineKind.MANGA_OCR_JA -> Recommendation(OcrEngineKind.ML_KIT_AUTO)
         OcrEngineKind.BAIDU -> if (hasBaiduKey) {
@@ -502,11 +514,15 @@ object OcrLanguageCapability {
         // 有道 OCR 由 sourceLang 反向映射 langType，没有单独的"OCR 内部语种"字段
         OcrEngineKind.YOUDAO,
         OcrEngineKind.UMI_OCR,
-        OcrEngineKind.LUNA_OCR -> null
+        OcrEngineKind.LUNA_OCR,
+        OcrEngineKind.BABERU_OCR -> null
         OcrEngineKind.MANGA_OCR_JA -> "ja"
         OcrEngineKind.BAIDU -> baiduLanguage.bcp47
         OcrEngineKind.TENCENT -> tencentLanguage.bcp47
     }
+
+    private fun supportsBaberuLanguage(code: String): Boolean =
+        code == "ja" || code == "en" || code == "zh" || code.startsWith("zh-")
 
     /** BCP-47 规范化：去 region tag（"ja-JP" → "ja"），保留 zh 的简繁差异。 */
     private fun normalize(code: String): String {

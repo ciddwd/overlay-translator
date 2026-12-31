@@ -175,13 +175,26 @@ class RuntimePerformanceDiagnosticsTest {
             val initMs: Double?,
             val firstTokenMs: Long?,
             val totalMs: Long,
-            val inputTokens: Int?,
-            val outputTokens: Int?,
+            val inputTokens: Long?,
+            val outputTokens: Long?,
             val reportedRate: Double?,
             val expected: RuntimeLlmInferenceMetrics,
         )
 
         listOf(
+            Case(
+                name = "large cloud token counts stay exact",
+                initMs = null,
+                firstTokenMs = 1_000,
+                totalMs = 2_000,
+                inputTokens = 16_000_000_000L,
+                outputTokens = 4_000_000_000L,
+                reportedRate = null,
+                expected = RuntimeLlmInferenceMetrics(
+                    null, 1_000.0, 1_000.0, 2_000.0, 16_000_000_000L, 4_000_000_000L,
+                    16_000_000_000.0, 3_999_999_999.0,
+                ),
+            ),
             Case(
                 name = "streamed decode rate excludes first token",
                 initMs = 0.0,
@@ -295,8 +308,8 @@ class RuntimePerformanceDiagnosticsTest {
         assertEquals(600.0, recorded.translationPrefillMs ?: -1.0, 0.001)
         assertEquals(1_400.0, recorded.translationDecodeMs ?: -1.0, 0.001)
         assertEquals(2_000.0, recorded.translationInferenceTotalMs ?: -1.0, 0.001)
-        assertEquals(30, recorded.translationInputTokens)
-        assertEquals(39, recorded.translationOutputTokens)
+        assertEquals(30L, recorded.translationInputTokens)
+        assertEquals(39L, recorded.translationOutputTokens)
         assertNotNull(recorded.translationPrefillTokensPerSecond)
         assertNotNull(recorded.translationDecodeTokensPerSecond)
 

@@ -45,15 +45,14 @@ class FloatingWindowLoopFlickerTest {
                     """${Regex.escape(case.emptyCondition)}\s*\{\s*clearFloatingWindow\(\)""",
                 ).containsMatchIn(snippet),
             )
-            assertTrue(
-                "${case.name} should replace content on the existing window",
-                "floatingWindow.setContent(content)" in snippet,
-            )
-            assertTrue(
-                "${case.name} should still create the window for its first result",
-                "floatingWindow.show(content, onDismiss = ::handleFloatingWindowUserDismiss)" in snippet,
-            )
+            assertTrue("${case.name} must use the shared window renderer", "showFloatingTranslationContent(" in snippet)
         }
+        val display = functionSnippet(source, "private fun showFloatingTranslationContent(")
+        assertTrue("existing windows replace content in place", "floatingWindow.setContent(content)" in display)
+        assertTrue(
+            "first render creates the window with manual dismissal",
+            "floatingWindow.show(content, onDismiss = ::handleFloatingWindowUserDismiss)" in display,
+        )
     }
 
     @Test
@@ -96,14 +95,26 @@ class FloatingWindowLoopFlickerTest {
                 name = "floating cleanup destroys floating state",
                 signature = "private fun clearFloatingWindow()",
                 requiredMarkers = listOf(
+                    "hideFloatingWindowView()",
+                    "floatingPendingIndexes.clear()",
+                    "lastFloatingPairs = null",
+                ),
+                forbiddenMarkers = listOf("blocksView", "blockViews"),
+            ),
+            Case(
+                name = "view cleanup cancels timeout and destroys only the floating view",
+                signature = "private fun hideFloatingWindowView()",
+                requiredMarkers = listOf(
+                    "floatingWindowIdleTimer.setVisible(false)",
                     "floatingWindow.hide()",
                     "floatingContentView = null",
                     "floatingStreamingUpdateCounts.clear()",
-                    "lastFloatingPairs = null",
                 ),
                 forbiddenMarkers = listOf(
                     "blocksView",
                     "blockViews",
+                    "lastFloatingPairs = null",
+                    "floatingPendingIndexes.clear()",
                 ),
             ),
             Case(

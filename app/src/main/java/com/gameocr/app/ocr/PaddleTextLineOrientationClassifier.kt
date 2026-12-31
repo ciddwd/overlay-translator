@@ -5,6 +5,7 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
+import com.gameocr.app.data.appString
 import com.gameocr.app.R
 import com.gameocr.app.util.CpuThreadPolicy
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -77,7 +78,7 @@ class PaddleTextLineOrientationClassifier @Inject constructor(
     private suspend fun ensureReady() = initLock.withLock {
         if (session != null) return@withLock
         val textLineModel = installer.checkInstalled()?.textLine
-            ?: throw ModelNotReadyException(context.getString(R.string.err_orientation_model_not_ready))
+            ?: throw ModelNotReadyException(context.appString(R.string.err_orientation_model_not_ready))
         val e = env ?: OrtEnvironment.getEnvironment().also { env = it }
         val availableProcessors = CpuThreadPolicy.availableProcessors()
         val threads = CpuThreadPolicy.select(availableProcessors)

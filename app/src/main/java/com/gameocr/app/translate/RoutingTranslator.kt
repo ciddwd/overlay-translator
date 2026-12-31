@@ -4,17 +4,24 @@ import android.graphics.Bitmap
 import android.os.SystemClock
 import com.gameocr.app.data.Settings
 import com.gameocr.app.data.TranslatorEngine
+import com.gameocr.app.textprocessing.BuiltinEncoding
 import com.gameocr.app.data.resolveOpenAiProvider
 import com.gameocr.app.glossary.TranslationContextResolver
 import com.gameocr.app.llm.LlamaEngineHolder
 import com.gameocr.app.llm.LocalModelCatalog
 import com.gameocr.app.llm.LlmModelKind
+import com.gameocr.app.ocr.OcrPerfTrace
 import com.gameocr.app.ocr.TextBlock
+import com.gameocr.app.ocr.measure
+import com.gameocr.app.textprocessing.ProcessingSnapshot
+import com.gameocr.app.textprocessing.TextProcessor
 import com.gameocr.app.util.RuntimePerformanceDiagnostics
 import com.gameocr.app.util.RuntimePerformanceKeyPolicy
 import com.gameocr.app.util.RuntimePerformanceStage
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -44,53 +51,90 @@ class RoutingTranslator @Inject constructor(
     private val translationMemory: TranslationMemoryService,
     private val performanceDiagnostics: RuntimePerformanceDiagnostics,
     private val recentSourceText: RecentSourceText,
+    private val textProcessor: TextProcessor,
 ) : Translator {
+    private suspend fun processingFor(settings: Settings): ProcessingSnapshot =
+        settings.runtimeTextProcessingSnapshot ?: textProcessor.snapshot(
+            allowEncoding = settings.translatorEngine == TranslatorEngine.OPENAI ||
+                settings.translatorEngine == TranslatorEngine.ANTHROPIC,
+        )
+
+    internal suspend fun pinTextProcessing(settings: Settings): Settings =
+        settings.copy(runtimeTextProcessingSnapshot = processingFor(settings))
+
     override suspend fun translate(source: String, settings: Settings): String? {
         recentSourceText.record(listOf(source))
         performanceDiagnostics.beginTranslation()
         translationMemory.recall(source, settings)?.let { memory ->
             return normalizePlain(memory.correctedTranslation, settings)
         }
-        if (shouldPassthroughNumericTranslation(source)) {
-            logNumericPassthrough(stage = "translate", count = 1, total = 1)
-            return source
+        val processing = processingFor(settings)
+        var normalizationSettings = settings
+        return TranslationTextProcessingSteps.translateSingle(
+            source = source,
+            snapshot = processing,
+            normalize = { raw ->
+                normalizeText(text = raw, settings = normalizationSettings, stage = "translate") ?: raw
+            },
+            passthrough = { input ->
+                shouldPassthroughNumericTranslation(input).also { passthrough ->
+                    if (passthrough) logNumericPassthrough(stage = "translate", count = 1, total = 1)
+                }
+            },
+        ) { input ->
+            val enriched = translationContextResolver.enrich(input, localModelSnapshot(processing.requestSettings(settings).resolveOpenAiProvider()))
+            normalizationSettings = enriched
+            val startedAt = SystemClock.elapsedRealtime()
+            val translated = engineFor(enriched).translate(input, enriched)
+            performanceDiagnostics.observe(
+                stage = RuntimePerformanceStage.TRANSLATION,
+                operationKey = RuntimePerformanceKeyPolicy.text(
+                    operation = "${enriched.translatorEngine.name}/${enriched.translationContextMode.name}/single",
+                    itemCount = 1,
+                    characterCount = input.length,
+                ),
+                elapsedMs = (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L),
+            )
+            translated
         }
-        val enriched = translationContextResolver.enrich(source, localModelSnapshot(settings.resolveOpenAiProvider()))
-        val startedAt = SystemClock.elapsedRealtime()
-        val translated = engineFor(enriched).translate(source, enriched)
-        performanceDiagnostics.observe(
-            stage = RuntimePerformanceStage.TRANSLATION,
-            operationKey = RuntimePerformanceKeyPolicy.text(
-                operation = "${enriched.translatorEngine.name}/${enriched.translationContextMode.name}/single",
-                itemCount = 1,
-                characterCount = source.length,
-            ),
-            elapsedMs = (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L),
-        )
-        return normalizeText(
-            text = translated,
-            settings = enriched,
-            stage = "translate"
-        )
     }
 
     override fun translateStream(source: String, settings: Settings): Flow<String> =
         flow {
+            val trace = coroutineContext[TranslationProcessingTrace]
             performanceDiagnostics.beginTranslation()
             translationMemory.recall(source, settings)?.let { memory ->
-                emit(memory.correctedTranslation)
+                emit(normalizePlain(memory.correctedTranslation, settings))
                 return@flow
             }
-            if (shouldPassthroughNumericTranslation(source)) {
+            val processing = processingFor(settings)
+            val input = processing.preProcess(source)
+            trace?.recordSource(input)
+            if (TranslationTextProcessingSteps.clearedByPreProcessing(source, input)) {
+                emit("")
+                return@flow
+            }
+            if (shouldPassthroughNumericTranslation(input)) {
                 logNumericPassthrough(stage = "stream", count = 1, total = 1)
-                emit(source)
+                val normalized = normalizePlain(input, settings)
+                trace?.recordOutput(normalized)
+                emit(processing.postProcess(normalized))
                 return@flow
             }
-            val enriched = translationContextResolver.enrich(source, localModelSnapshot(settings.resolveOpenAiProvider()))
+            val enriched = translationContextResolver.enrich(input, localModelSnapshot(processing.requestSettings(settings).resolveOpenAiProvider()))
             val startedAt = SystemClock.elapsedRealtime()
             var completed = false
             try {
-                emitAll(engineFor(enriched).translateStream(source, enriched))
+                // Each cumulative partial is normalized and then post-processed, so the text on
+                // screen always matches what the finished translation will show.
+                emitAll(
+                    engineFor(enriched).translateStream(input, enriched)
+                        .map { partial ->
+                            val normalized = normalizePlain(partial, settings)
+                            trace?.recordOutput(normalized)
+                            processing.postProcess(normalized)
+                        }
+                )
                 completed = true
             } finally {
                 if (completed) {
@@ -99,14 +143,13 @@ class RoutingTranslator @Inject constructor(
                         operationKey = RuntimePerformanceKeyPolicy.text(
                             operation = "${enriched.translatorEngine.name}/${enriched.translationContextMode.name}/stream",
                             itemCount = 1,
-                            characterCount = source.length,
+                            characterCount = input.length,
                         ),
                         elapsedMs = (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L),
                     )
                 }
             }
         }
-            .map { ChineseScriptNormalizer.normalizeForTarget(it, settings.targetLang) }
 
     /** RoutingTranslator 把 prefersBatch 直接转发到当前 settings 选中的引擎。 */
     override val prefersBatch: Boolean
@@ -143,6 +186,37 @@ class RoutingTranslator @Inject constructor(
     suspend fun deleteMlKitSourceLanguageModel(sourceLang: String, targetLang: String) =
         googleMlKit.deleteSourceLanguageModel(sourceLang, targetLang)
 
+    internal suspend fun benchmarkLocalModel(
+        settings: Settings, progress: (Int, Int) -> Unit, stage: (String) -> Unit,
+    ): LocalBenchmarkResult {
+        val snapshot = localModelSnapshot(settings).copy(
+            developerOptionsEnabled = true, disableTranslationCache = true, translationMemoryEnabled = false,
+        )
+        // Never route benchmark samples through a network fallback.
+        val local = engineFor(snapshot) as? LocalLlamaTranslator ?: error("Local model unavailable")
+        check(local.isPrewarmModelInstalled(snapshot))
+        val id = when (snapshot.translatorEngine) {
+            TranslatorEngine.LOCAL_SAKURA -> LocalModelCatalog.builtInId(LlmModelKind.SAKURA_1_5B_Q4)
+            TranslatorEngine.LOCAL_GGUF -> requireNotNull(snapshot.localModelId)
+            else -> error("Unsupported setup model")
+        }
+        try {
+            return runLocalBenchmark(id, snapshot, local, progress, stage).also {
+                stage("restoring bestTG=${it.best.generationThreads} bestPP=${it.best.promptThreads} medianMs=${it.medianMs}")
+            }
+        } finally {
+            // A cancelled test must not leave the last candidate active in a warm engine.
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                llamaEngineHolder.applyManagedConfiguration(id)
+            }
+        }
+    }
+
+    internal suspend fun applyBenchmark(result: LocalBenchmarkResult) {
+        // The next request reads the saved pair and updates the warm engine without reloading.
+        modelCatalog.applyMeasuredThreads(result.id, result.original, result.best)
+    }
+
     internal suspend fun prewarmLocalModel(settings: Settings): LocalLlmPrewarmResult {
         val snapshot = localModelSnapshot(settings)
         val local = engineFor(snapshot) as? LocalLlamaTranslator
@@ -169,6 +243,17 @@ class RoutingTranslator @Inject constructor(
         sources: List<String>,
         settings: Settings,
         onUpdate: (BatchTranslationUpdate) -> Unit,
+    ): List<String?> = translateBatchInternal(sources, settings, onUpdate)
+
+    /** Gallery treats a blank engine response as missing, while a rule may intentionally clear it. */
+    internal suspend fun translateGalleryBatch(sources: List<String>, settings: Settings): List<String?> =
+        translateBatchInternal(sources, settings, {}, acceptBlankEngineText = false)
+
+    private suspend fun translateBatchInternal(
+        sources: List<String>,
+        settings: Settings,
+        onUpdate: (BatchTranslationUpdate) -> Unit,
+        acceptBlankEngineText: Boolean = true,
     ): List<String?> {
         if (sources.isEmpty()) return emptyList()
         recentSourceText.record(sources)
@@ -183,7 +268,7 @@ class RoutingTranslator @Inject constructor(
             sources.size,
         )
         if (promptScope == BatchPromptScope.SHARED_PAGE) {
-            return translateFullContextBatch(sources, settings, onUpdate)
+            return translateFullContextBatch(sources, settings, onUpdate, acceptBlankEngineText)
         }
         val memoryMatches = translationMemory.recallBatch(sources, settings)
         val mergedResults = MutableList<String?>(sources.size) { null }
@@ -202,7 +287,25 @@ class RoutingTranslator @Inject constructor(
         }
         if (pendingSources.isEmpty()) return mergedResults
 
-        val passthroughPlan = planNumericTranslationPassthrough(pendingSources)
+        val processing = processingFor(settings)
+        val trace = coroutineContext[TranslationProcessingTrace]
+        val processedPending = processing.preProcessAll(pendingSources)
+        val engineIndexes = mutableListOf<Int>()
+        val engineSources = mutableListOf<String>()
+        processedPending.forEachIndexed { pendingIndex, input ->
+            val originalIndex = pendingIndexes[pendingIndex]
+            trace?.recordSource(input, originalIndex)
+            if (TranslationTextProcessingSteps.clearedByPreProcessing(pendingSources[pendingIndex], input)) {
+                mergedResults[originalIndex] = ""
+                onUpdate(BatchTranslationUpdate(index = originalIndex, text = "", elapsedMs = 0L))
+            } else {
+                engineIndexes += originalIndex
+                engineSources += input
+            }
+        }
+        if (engineSources.isEmpty()) return mergedResults
+
+        val passthroughPlan = planNumericTranslationPassthrough(engineSources)
         if (passthroughPlan.passthroughUpdates.isNotEmpty()) {
             logNumericPassthrough(
                 stage = "batch",
@@ -210,9 +313,11 @@ class RoutingTranslator @Inject constructor(
                 total = sources.size,
             )
             passthroughPlan.passthroughUpdates.forEach { update ->
-                val originalIndex = pendingIndexes.getOrNull(update.index) ?: return@forEach
-                mergedResults[originalIndex] = update.text
-                onUpdate(update.copy(index = originalIndex))
+                val originalIndex = engineIndexes.getOrNull(update.index) ?: return@forEach
+                update.text?.let { trace?.recordBatchOutput(originalIndex, it) }
+                val text = update.text?.let { processing.postProcess(it) }
+                mergedResults[originalIndex] = text
+                onUpdate(update.copy(index = originalIndex, text = text))
             }
         }
         if (passthroughPlan.translatableSources.isEmpty()) {
@@ -221,32 +326,41 @@ class RoutingTranslator @Inject constructor(
 
         val enriched = translationContextResolver.enrich(
             passthroughPlan.translatableSources.joinToString("\n"),
-            localModelSnapshot(settings.resolveOpenAiProvider()),
+            localModelSnapshot(processing.requestSettings(settings).resolveOpenAiProvider()),
         )
-        val rawResults = engineFor(enriched).translateBatchIncremental(
-            passthroughPlan.translatableSources,
-            enriched,
-        ) { update ->
-            passthroughPlan.originalIndexFor(update.index)?.let { pendingIndex ->
-                pendingIndexes.getOrNull(pendingIndex)?.let { originalIndex ->
-                onUpdate(
-                    update.copy(
-                        index = originalIndex,
-                        text = update.text?.let { normalizePlain(it, enriched) },
-                    )
-                )
+        val processedResults = coroutineScope {
+            val updates = PostProcessedBatchUpdates(this, processing, onUpdate)
+            val rawResults = try {
+                engineFor(enriched).translateBatchIncremental(
+                    passthroughPlan.translatableSources,
+                    enriched,
+                ) { update ->
+                    passthroughPlan.originalIndexFor(update.index)?.let { engineIndex ->
+                        engineIndexes.getOrNull(engineIndex)?.let { originalIndex ->
+                            updates.dispatch(
+                                update.copy(
+                                    index = originalIndex,
+                                    text = update.text.engineText(acceptBlankEngineText)
+                                        ?.let { normalizePlain(it, enriched) },
+                                )
+                            )
+                        }
+                    }
                 }
+            } finally {
+                updates.close()
+            }
+            val normalized = normalizeBatch(
+                texts = rawResults.map { it.engineText(acceptBlankEngineText) },
+                settings = enriched,
+                stage = "batch"
+            )
+            updates.finish(normalized.take(passthroughPlan.translatableIndexes.size)) { index ->
+                engineIndexes[passthroughPlan.translatableIndexes[index]]
             }
         }
-        val normalizedResults = normalizeBatch(
-            texts = rawResults,
-            settings = enriched,
-            stage = "batch"
-        )
-        passthroughPlan.merge(normalizedResults).forEachIndexed { pendingIndex, text ->
-            pendingIndexes.getOrNull(pendingIndex)?.let { originalIndex ->
-                mergedResults[originalIndex] = text
-            }
+        passthroughPlan.translatableIndexes.forEachIndexed { index, engineIndex ->
+            mergedResults[engineIndexes[engineIndex]] = processedResults.getOrNull(index)
         }
         return mergedResults
     }
@@ -255,8 +369,12 @@ class RoutingTranslator @Inject constructor(
         sources: List<String>,
         settings: Settings,
         onUpdate: (BatchTranslationUpdate) -> Unit,
+        acceptBlankEngineText: Boolean,
     ): List<String?> {
-        val memoryMatches = translationMemory.recallBatch(sources, settings)
+        val perf = coroutineContext[OcrPerfTrace]
+        val memoryMatches = perf.measure("translation.router.memoryRecall") {
+            translationMemory.recallBatch(sources, settings)
+        }
         val overrides = MutableList<String?>(sources.size) { null }
         memoryMatches.forEachIndexed { index, memory ->
             if (memory != null) {
@@ -264,10 +382,21 @@ class RoutingTranslator @Inject constructor(
             }
         }
 
+        // The whole page goes to the engine, so every source is pre-processed; memory hits
+        // still keep their corrected translation.
+        val processing = perf.measure("translation.router.loadProcessing") { processingFor(settings) }
+        val trace = coroutineContext[TranslationProcessingTrace]
+        val inputs = perf.measure("translation.router.preProcess") { processing.preProcessAll(sources) }
         var passthroughCount = 0
         sources.forEachIndexed { index, source ->
-            if (overrides[index] == null && shouldPassthroughNumericTranslation(source)) {
-                overrides[index] = source
+            if (overrides[index] != null) return@forEachIndexed
+            val input = inputs[index]
+            trace?.recordSource(input, index)
+            if (TranslationTextProcessingSteps.clearedByPreProcessing(source, input)) {
+                overrides[index] = ""
+            } else if (shouldPassthroughNumericTranslation(input)) {
+                trace?.recordBatchOutput(index, input)
+                overrides[index] = processing.postProcess(input)
                 passthroughCount += 1
             }
         }
@@ -289,24 +418,51 @@ class RoutingTranslator @Inject constructor(
         }
         if (overrides.all { it != null }) return results
 
-        val enriched = translationContextResolver.enrich(sources.joinToString("\n"), localModelSnapshot(settings.resolveOpenAiProvider()))
-        val rawResults = engineFor(enriched).translateBatchIncremental(
-            sources = sources,
-            settings = enriched,
-        ) { update ->
-            val index = update.index
-            if (index !in sources.indices || !progress.accept(index)) return@translateBatchIncremental
-            val text = overrides[index] ?: update.text?.let { normalizePlain(it, enriched) }
-            results[index] = text
-            onUpdate(update.copy(text = text))
+        val enriched = perf.measure("translation.router.enrichContext") {
+            translationContextResolver.enrich(inputs.joinToString("\n"), localModelSnapshot(processing.requestSettings(settings).resolveOpenAiProvider()))
         }
-        val normalizedResults = normalizeBatch(
-            texts = rawResults,
-            settings = enriched,
-            stage = "full-context-batch",
-        )
+        val processedResults = coroutineScope {
+            val updates = PostProcessedBatchUpdates(this, processing, onUpdate)
+            val rawResults = try {
+                perf?.mark("translation.router.engineStart")
+                engineFor(enriched).translateBatchIncremental(
+                    sources = inputs,
+                    settings = enriched,
+                ) { update ->
+                    val index = update.index
+                    if (index !in sources.indices) return@translateBatchIncremental
+                    if (update.provisional) {
+                        // Display-only preview: it never takes the item's slot, so the validated
+                        // final update for the same index is still accepted afterwards.
+                        if (progress.isEmitted(index)) return@translateBatchIncremental
+                        val previewText = update.text.engineText(acceptBlankEngineText)
+                            ?.let { normalizePlain(it, enriched) }
+                            ?.takeIf(String::isNotBlank)
+                            ?: return@translateBatchIncremental
+                        updates.dispatch(update.copy(text = previewText))
+                        return@translateBatchIncremental
+                    }
+                    if (!progress.accept(index)) return@translateBatchIncremental
+                    val normalizedUpdate = perf.measure("translation.router[$index].normalize") {
+                        update.copy(text = update.text.engineText(acceptBlankEngineText)
+                            ?.let { normalizePlain(it, enriched) })
+                    }
+                    updates.dispatch(normalizedUpdate)
+                }
+            } finally {
+                updates.close()
+            }
+            val normalized = normalizeBatch(
+                texts = sources.indices.map { index ->
+                    if (overrides[index] != null) null else rawResults.getOrNull(index).engineText(acceptBlankEngineText)
+                },
+                settings = enriched,
+                stage = "full-context-batch",
+            )
+            updates.finish(normalized)
+        }
         sources.indices.forEach { index ->
-            val text = overrides[index] ?: normalizedResults.getOrNull(index)
+            val text = overrides[index] ?: processedResults.getOrNull(index)
             results[index] = text
             if (progress.accept(index)) {
                 onUpdate(BatchTranslationUpdate(index = index, text = text))
@@ -315,10 +471,21 @@ class RoutingTranslator @Inject constructor(
         return results
     }
 
+    private fun String?.engineText(acceptBlank: Boolean): String? =
+        if (acceptBlank) this else this?.takeIf(String::isNotBlank)
+
     override suspend fun testConnection(settings: Settings): TestResult {
         val snapshot = localModelSnapshot(settings.resolveOpenAiProvider())
         return engineFor(snapshot).testConnection(snapshot)
     }
+
+    /** A null result means the configured translation engine has no model catalog. */
+    internal suspend fun fetchModelIds(settings: Settings): List<String>? =
+        when (settings.translatorEngine) {
+            TranslatorEngine.OPENAI -> openAi.fetchModelIds(settings.resolveOpenAiProvider())
+            TranslatorEngine.ANTHROPIC -> anthropic.fetchModelIds(settings)
+            else -> null
+        }
 
     override val isEndToEnd: Boolean get() = false
     /** RoutingTranslator 的 isEndToEnd 不能静态判，调用方应用 [isEndToEndFor]。 */
@@ -327,20 +494,39 @@ class RoutingTranslator @Inject constructor(
     override suspend fun ocrAndTranslate(
         bitmap: Bitmap,
         settings: Settings
-    ): List<Pair<TextBlock, String>> {
+    ): List<Pair<TextBlock, String>> =
+        ocrAndTranslateInternal(bitmap, settings, acceptBlankEngineText = true)
+            .map { (block, text) -> block to text.orEmpty() }
+
+    internal suspend fun ocrAndTranslateGallery(
+        bitmap: Bitmap,
+        settings: Settings,
+    ): List<Pair<TextBlock, String?>> =
+        ocrAndTranslateInternal(bitmap, settings, acceptBlankEngineText = false)
+
+    private suspend fun ocrAndTranslateInternal(
+        bitmap: Bitmap,
+        settings: Settings,
+        acceptBlankEngineText: Boolean,
+    ): List<Pair<TextBlock, String?>> {
         performanceDiagnostics.beginTranslation()
-        val normalized = normalizeOcrTranslations(
+        val normalizedRaw = normalizeOcrTranslations(
             results = engineFor(settings).ocrAndTranslate(bitmap, settings),
             settings = settings
         )
+        // The engine reads text from the image itself, so only post-processing applies here.
+        val processing = processingFor(settings)
         val memoryMatches = translationMemory.recallBatch(
-            sources = normalized.map { it.first.text },
+            sources = normalizedRaw.map { it.first.text },
             settings = settings,
         )
-        return normalized.mapIndexed { index, pair ->
+        return normalizedRaw.mapIndexed { index, (block, text) ->
             val memory = memoryMatches.getOrNull(index)
-            if (memory == null) pair
-            else pair.first to normalizePlain(memory.correctedTranslation, settings)
+            block to if (memory == null) {
+                text.engineText(acceptBlankEngineText)?.let { processing.postProcess(it) }
+            } else {
+                normalizePlain(memory.correctedTranslation, settings)
+            }
         }
     }
 
@@ -363,7 +549,7 @@ class RoutingTranslator @Inject constructor(
             TranslatorEngine.LOCAL_SAKURA -> LlmModelKind.SAKURA_1_5B_Q4
             TranslatorEngine.LOCAL_HY_MT2 -> LlmModelKind.HY_MT2_1_8B_Q4_K_M
             TranslatorEngine.LOCAL_INDEX_TRANSLATE -> LlmModelKind.INDEX_TRANSLATE_2B_Q4_K_M
-            TranslatorEngine.LOCAL_QWEN3 -> LlmModelKind.QWEN3_0_6B_Q8_0
+            TranslatorEngine.LOCAL_GGUF -> LlmModelKind.QWEN3_0_6B_Q8_0
             else -> return settings
         }
         val id = if (kind == LlmModelKind.QWEN3_0_6B_Q8_0) settings.localModelId else null
@@ -373,6 +559,8 @@ class RoutingTranslator @Inject constructor(
             localModelId = id,
             localLlmContextSize = config.contextTokens,
             localLlmMaxNewTokens = config.maxNewTokens,
+            // A llama.cpp request gets one attempt. Preserve the setting for online fallback.
+            retryFailedTranslation = settings.retryFailedTranslation && engineFor(settings) !is LocalLlamaTranslator,
             runtimeLocalModelConfig = config,
             runtimeLocalModelName = managed?.name ?: kind.displayName,
         )
@@ -520,7 +708,7 @@ class RoutingTranslator @Inject constructor(
             }
         TranslatorEngine.LOCAL_INDEX_TRANSLATE ->
             if (llamaEngineHolder.isDeviceCapable()) indexTranslate else openAi
-        TranslatorEngine.LOCAL_QWEN3 ->
+        TranslatorEngine.LOCAL_GGUF ->
             if (llamaEngineHolder.isDeviceCapable()) genericLocal else openAi
         TranslatorEngine.LOCAL_HY_MT2 ->
             if (shouldUseLocalHyMt2(llamaEngineHolder.isDeviceCapable())) {
@@ -550,4 +738,20 @@ class RoutingTranslator @Inject constructor(
 
         fun shouldUseLocalHyMt2(deviceCapable: Boolean): Boolean = deviceCapable
     }
+}
+
+internal fun ProcessingSnapshot.requestSettings(settings: Settings): Settings {
+    val format = when (encoding) {
+        BuiltinEncoding.BASE64 -> StructuredSourceEncoding.BASE64_UTF8
+        BuiltinEncoding.UNICODE -> StructuredSourceEncoding.UNICODE_ESCAPES
+        null -> StructuredSourceEncoding.PLAIN
+    }
+    val options = settings.openAiRequestOptions
+    if (encoding == null && !options.encodeUserTextBase64 && !options.encodeUserTextUnicode) return settings
+    val wire = options.withSourceEncoding(format).copy(runtimeSourceTransform = null)
+    return settings.copy(openAiRequestOptions = if (encoding == null) wire else wire.copy(
+        runtimeSourceTransform = { source ->
+            transformSource(source) { OpenAiRequestPolicy.encodeUserText(it, wire) }
+        },
+    ))
 }

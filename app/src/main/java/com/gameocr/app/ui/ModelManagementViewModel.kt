@@ -311,14 +311,14 @@ internal fun localModelTranslatorEngine(kind: LlmModelKind?): TranslatorEngine =
     LlmModelKind.SAKURA_1_5B_Q4 -> TranslatorEngine.LOCAL_SAKURA
     LlmModelKind.HY_MT2_1_8B_Q4_K_M -> TranslatorEngine.LOCAL_HY_MT2
     LlmModelKind.INDEX_TRANSLATE_2B_Q4_K_M -> TranslatorEngine.LOCAL_INDEX_TRANSLATE
-    else -> TranslatorEngine.LOCAL_QWEN3
+    else -> TranslatorEngine.LOCAL_GGUF
 }
 
 internal fun selectedLocalModelId(settings: Settings): String? = when (settings.translatorEngine) {
     TranslatorEngine.LOCAL_SAKURA -> LocalModelCatalog.builtInId(LlmModelKind.SAKURA_1_5B_Q4)
     TranslatorEngine.LOCAL_HY_MT2 -> LocalModelCatalog.builtInId(LlmModelKind.HY_MT2_1_8B_Q4_K_M)
     TranslatorEngine.LOCAL_INDEX_TRANSLATE -> LocalModelCatalog.builtInId(LlmModelKind.INDEX_TRANSLATE_2B_Q4_K_M)
-    TranslatorEngine.LOCAL_QWEN3 -> settings.localModelId
+    TranslatorEngine.LOCAL_GGUF -> settings.localModelId
         ?: LocalModelCatalog.builtInId(LlmModelKind.QWEN3_0_6B_Q8_0)
     else -> null
 }

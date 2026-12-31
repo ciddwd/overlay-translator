@@ -664,6 +664,34 @@ class OpenAiRequestPolicyTest {
     }
 
     @Test
+    fun `localized default suffix preserves custom and explicitly empty suffixes`() {
+        val localizedDefault = "\n\nTarget language: {target}"
+        val customSuffix = "\n\nTranslate into {target_lang} using plain text."
+
+        listOf(
+            OpenAiRequestOptions() to "\n\nTarget language: English",
+            OpenAiRequestOptions(systemPromptSuffix = OpenAiRequestOptions.DEFAULT_SYSTEM_PROMPT_SUFFIX)
+                to "\n\nTarget language: English",
+            OpenAiRequestOptions(systemPromptSuffix = customSuffix)
+                to "\n\nTranslate into English using plain text.",
+            OpenAiRequestOptions(systemPromptSuffix = "") to "",
+        ).forEach { (options, expectedSuffix) ->
+            val request = OpenAiRequestPolicy.resolve(
+                text = "本文",
+                systemPromptTemplate = "Translate.",
+                sourceDisplay = "Japanese",
+                targetDisplay = "English",
+                runtimeContext = "",
+                options = options,
+                networkRequestTimeoutSeconds = 30,
+                defaultSystemPromptSuffix = localizedDefault,
+            )
+
+            assertEquals("Translate.$expectedSuffix", request.systemMessage)
+        }
+    }
+
+    @Test
     fun `invalid request options normalize to safe generic bounds`() {
         val resolved = OpenAiRequestPolicy.resolve(
             text = "text",

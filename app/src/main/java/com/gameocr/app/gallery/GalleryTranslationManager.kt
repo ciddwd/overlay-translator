@@ -8,6 +8,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import com.gameocr.app.data.TranslatorEngine
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -64,7 +65,7 @@ class GalleryTranslationManager @Inject constructor(
                 sourceLang = task.sourceLang,
                 targetLang = task.targetLang,
                 ocrEngine = enumValueOrDefault(task.ocrEngine),
-                translatorEngine = enumValueOrDefault(task.translatorEngine),
+                translatorEngine = TranslatorEngine.fromStoredName(task.translatorEngine) ?: TranslatorEngine.OPENAI,
                 imageCount = task.totalCount,
             )
         )

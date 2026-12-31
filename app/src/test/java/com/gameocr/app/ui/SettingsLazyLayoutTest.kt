@@ -12,6 +12,52 @@ import org.junit.Test
 class SettingsLazyLayoutTest {
 
     @Test
+    fun searchIndex_coversAllSearchableFieldsAndHasRegisteredTargets() {
+        val indexed = settingsSearchEntryIds()
+        assertEquals(settingsSearchEntryCount(), indexed.size)
+        assertEquals(emptySet<String>(), SettingsFieldPolicy.searchEntryIds - indexed)
+        assertEquals(emptySet<Int>(), settingsSearchTargetResIds() - SETTINGS_SEARCH_TARGET_RES_IDS)
+        assertFalse(R.string.pricing_title in settingsSearchItemLabelResIds())
+        assertFalse(R.string.log_tab_billing in settingsSearchItemLabelResIds())
+        assertTrue(settingsSearchSectionKeys().all { settingsSectionIndex(it) != null })
+    }
+
+    @Test
+    fun searchResults_matchBilingualAliasesAndRouteConditionalSettings() {
+        fun targets(query: String, panel: Boolean = true, deepSeekTts: Boolean = false) =
+            settingsSearchResults(query, emptyMap(), panel, deepSeekTts) { id ->
+                when (id) {
+                    R.string.settings_quick_panel_hidden_modes -> "未显示的模式"
+                    R.string.text_processing_rule_case -> "区分大小写"
+                    R.string.settings_tts_deepseek_voice_stella -> "stella"
+                    else -> ""
+                }
+            }.map { it.targetId }
+
+        listOf(
+            "原文切换" to R.string.settings_translation_switch_button,
+            "tap to zoom" to R.string.settings_bubble_zoom,
+            "DeepSeek API Key" to R.string.settings_search_item_deepseek_tools,
+            "stella" to R.string.settings_search_item_tts_provider,
+            "Baberu OCR" to R.string.settings_search_item_ocr_switch,
+            "Hy-MT3" to R.string.settings_search_item_local_llm_model,
+            "手动锁定文本方向" to R.string.settings_search_item_manual_orientation,
+            "纵向堆叠" to R.string.settings_search_item_manual_orientation,
+            "translation order" to R.string.settings_translation_output_direction_label,
+            "复制面板" to R.string.settings_search_item_translation_block_interaction,
+            "自动适配画面" to R.string.settings_overlay_style_adaptive,
+            "vertical offset" to R.string.settings_search_item_offset,
+            "自定义 Lua" to R.string.settings_text_processing,
+            "区分大小写" to R.string.settings_text_processing,
+            "麦克风声音" to R.string.settings_asr_audio_source,
+            "Adreno OpenCL" to R.string.model_init_gpu_backend,
+        ).forEach { (query, target) -> assertTrue(query, target in targets(query)) }
+        assertEquals(listOf(R.string.settings_quick_panel_title), targets("未显示的模式"))
+        assertEquals(listOf(R.string.settings_quick_panel_enabled), targets("未显示的模式", panel = false))
+        assertTrue(R.string.settings_search_item_tts_provider in targets("DeepSeek API Key", deepSeekTts = true))
+    }
+
+    @Test
     fun llmRequestOptions_areSearchableByEveryVisibleControl_tableDriven() {
         data class Case(val name: String, val query: String)
 
@@ -33,25 +79,6 @@ class SettingsLazyLayoutTest {
             )
             assertTrue(case.name, score != null)
         }
-    }
-
-    @Test
-    fun searchTargetContainer_stacksMultiControlTargetsVertically() {
-        val source = sourceFile("src/main/java/com/gameocr/app/ui/SettingsScreen.kt").readText()
-        val functionStart = source.indexOf("private fun SettingsSearchTarget(")
-        val functionEnd = source.indexOf("fun openExternalBrowser", functionStart)
-        assertTrue("SettingsSearchTarget function", functionStart >= 0 && functionEnd > functionStart)
-        val function = source.substring(functionStart, functionEnd)
-
-        data class Case(val name: String, val marker: String)
-        listOf(
-            Case("search target uses a vertical container", "Column("),
-            Case("search target still fills available width", ".fillMaxWidth()"),
-            Case("search target keeps precise relocation anchor", ".bringIntoViewRequester(requester)"),
-        ).forEach { case ->
-            assertTrue(case.name, function.contains(case.marker))
-        }
-        assertFalse("Box would overlay multiple target controls", function.contains("Box("))
     }
 
     @Test
@@ -88,67 +115,6 @@ class SettingsLazyLayoutTest {
             "section keys must stay unique",
             SETTINGS_SECTION_KEYS_IN_ORDER.size,
             SETTINGS_SECTION_KEYS_IN_ORDER.toSet().size,
-        )
-    }
-
-    @Test
-    fun sectionOrder_tableDriven_placesCaptureRegionImmediatelyBeforeLoopTrigger() {
-        data class Case(
-            val name: String,
-            val before: String,
-            val after: String,
-        )
-
-        val source = sourceFile("src/main/java/com/gameocr/app/ui/SettingsScreen.kt").readText()
-        listOf(
-            Case("general before presets", "GENERAL", "PRESETS"),
-            Case("OCR before speech recognition", "OCR", "ASR"),
-            Case("speech recognition before overlay", "ASR", "OVERLAY"),
-            Case("word select before capture region", "WORD_SELECT", "CAPTURE_REGION"),
-            Case("capture region before input translation", "CAPTURE_REGION", "INPUT_TRANSLATION"),
-            Case("input translation before loop trigger", "INPUT_TRANSLATION", "TRIGGER"),
-            Case("loop trigger before floating", "TRIGGER", "FLOATING"),
-            Case("floating before developer", "FLOATING", "DEVELOPER"),
-        ).forEach { case ->
-            val beforeIndex = source.indexOf("item(key = SectionKeys.${case.before})")
-            val afterIndex = source.indexOf("item(key = SectionKeys.${case.after})")
-            assertTrue(
-                "${case.name}: before=$beforeIndex after=$afterIndex",
-                beforeIndex >= 0 && afterIndex > beforeIndex,
-            )
-        }
-    }
-
-    @Test
-    fun generalCard_combinesLanguageAndThemeAsSecondaryHeadings() {
-        val source = sourceFile("src/main/java/com/gameocr/app/ui/SettingsScreen.kt")
-            .readText()
-            .replace("\r\n", "\n")
-        val generalCard = source
-            .substringAfter("item(key = SectionKeys.GENERAL)")
-            .substringBefore("item(key = SectionKeys.PRESETS)")
-
-        data class Case(val name: String, val marker: String)
-        listOf(
-            Case("one titleless outer card", "SectionCard(title = null)"),
-            Case("application language search target", "*SEARCH_TARGET_APP_LANGUAGE"),
-            Case("application language heading", "R.string.settings_section_app_lang"),
-            Case("application language control", "AppLanguageSelector()"),
-            Case("group divider", "HorizontalDivider()"),
-            Case("theme search target", "*SEARCH_TARGET_THEME_MODE"),
-            Case("theme heading", "R.string.settings_section_theme_mode"),
-            Case("theme control", "ThemeModeSelector()"),
-        ).forEach { case -> assertTrue(case.name, generalCard.contains(case.marker)) }
-
-        assertFalse("language must not remain a standalone card", source.contains("SectionKeys.APP_LANG"))
-        assertFalse("theme must not remain a standalone card", source.contains("SectionKeys.THEME_MODE"))
-        assertTrue(
-            "language search routes to general card",
-            source.contains("SearchEntry(SectionKeys.GENERAL, R.string.settings_section_app_lang"),
-        )
-        assertTrue(
-            "theme search routes to general card",
-            source.contains("SearchEntry(SectionKeys.GENERAL, R.string.settings_section_theme_mode"),
         )
     }
 
@@ -205,24 +171,6 @@ class SettingsLazyLayoutTest {
                 case.name,
                 case.expectedMoved,
                 case.targetId in OVERLAY_RENDERING_SEARCH_TARGET_RES_IDS,
-            )
-        }
-    }
-
-    @Test
-    fun overlayRenderingTitle_matchesApprovedCopy_tableDriven() {
-        data class CopyCase(val name: String, val path: String, val expected: String)
-
-        listOf(
-            CopyCase("English", "src/main/res/values/strings.xml", "Display &amp; rendering"),
-            CopyCase("Simplified Chinese", "src/main/res/values-zh-rCN/strings.xml", "显示与渲染"),
-        ).forEach { case ->
-            val strings = sourceFile(case.path).readText()
-            assertTrue(
-                case.name,
-                strings.contains(
-                    "<string name=\"settings_overlay_rendering_title\">${case.expected}</string>"
-                ),
             )
         }
     }

@@ -13,8 +13,16 @@ object LocalModelInitializationPolicy {
             "GAMEOCR_CACHE_TYPE_V" to value.cacheTypeV,
             "GAMEOCR_FLASH_ATTENTION" to value.flashAttention,
             "GAMEOCR_GPU_LAYERS" to value.gpuLayers.toString(),
+            "GAMEOCR_GPU_BACKEND" to value.gpuBackend,
         )
     }
+}
+
+object LocalModelGpuBackend {
+    const val AUTO = "auto"
+    const val OPENCL = "opencl"
+    const val VULKAN = "vulkan"
+    val ALL = listOf(AUTO, OPENCL, VULKAN)
 }
 
 /** llama.cpp `llama_load_mode` names, exactly as `llama_load_mode_from_str` accepts them. */

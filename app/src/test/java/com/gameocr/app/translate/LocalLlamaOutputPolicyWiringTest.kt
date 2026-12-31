@@ -1,10 +1,25 @@
 package com.gameocr.app.translate
 
 import java.io.File
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalLlamaOutputPolicyWiringTest {
+
+    @Test
+    fun localRoutingDisablesRetriesAndNativeFailuresDoNotRestartGeneration() {
+        val routing = source("app/src/main/java/com/gameocr/app/translate/RoutingTranslator.kt")
+        val translator = source("app/src/main/java/com/gameocr/app/translate/LocalLlamaTranslator.kt")
+        val sakura = source("app/src/main/java/com/gameocr/app/translate/SakuraGalTranslator.kt")
+
+        assertTrue(routing.contains(
+            "retryFailedTranslation = settings.retryFailedTranslation && engineFor(settings) !is LocalLlamaTranslator",
+        ))
+        assertTrue(translator.contains("final override fun handlesTranslationFailureRetry(settings: Settings): Boolean = true"))
+        assertFalse(translator.contains("mode = \"native-fallback\""))
+        assertTrue(sakura.contains("?: GenerationResult(text = null, outputPieces = 0, hitTokenLimit = false)"))
+    }
 
     @Test
     fun outputPolicy_tableDriven_guardsEveryDisplayAndCachePath() {

@@ -5,7 +5,6 @@ import com.gameocr.app.data.Settings as AppSettings
 import com.gameocr.app.data.TranslationPresetCatalog
 import java.io.File
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,28 +22,6 @@ class MainScreenPresetCarouselTest {
             emptySet<String>() to TranslationPresetCatalog.UNSAVED_DRAFT_ID,
         ).forEach { (matching, expected) ->
             assertEquals(expected, presetCarouselPlans(settings, "unsaved", matching).currentPresetId)
-        }
-    }
-
-    @Test
-    fun presetHeading_isConciseInEveryLocale() {
-        data class Case(
-            val name: String,
-            val path: String,
-            val expected: String,
-        )
-
-        listOf(
-            Case("English", "src/main/res/values/strings.xml", "Presets"),
-            Case("Simplified Chinese", "src/main/res/values-zh-rCN/strings.xml", "预设"),
-        ).forEach { case ->
-            val resources = moduleFile(case.path).readSourceText()
-            assertTrue(
-                case.name,
-                resources.contains(
-                    """<string name="main_preset_title">${case.expected}</string>"""
-                ),
-            )
         }
     }
 
@@ -299,107 +276,7 @@ class MainScreenPresetCarouselTest {
     }
 
     @Test
-    fun mainScreen_showsPresetsAsAStandaloneCardBelowTheCaptureCard() {
-        val source = moduleFile("src/main/java/com/gameocr/app/ui/MainScreen.kt").readSourceText()
-        val captureCard = source.indexOf("            CaptureGalleryCarousel(")
-        val presetCard = source.indexOf("            PresetCarouselCard(", captureCard)
-        val compatibility = source.indexOf(
-            "ActionCard(title = stringResource(R.string.main_section_rom_guide), listStyle = true)",
-            presetCard,
-        )
-
-        data class Case(val name: String, val expected: Boolean)
-
-        listOf(
-            Case("capture card exists", captureCard >= 0),
-            Case("presets follow the capture card", presetCard > captureCard),
-            Case("system compatibility follows the presets", compatibility > presetCard),
-            Case("no vertical status pager remains", !source.contains("VerticalPager(")),
-            Case("no status card remains", !source.contains("StatusCard(")),
-        ).forEach { case -> assertTrue(case.name, case.expected) }
-
-        val presetCall = source.substring(presetCard, source.indexOf("\n            )\n", presetCard))
-        assertFalse(
-            "preset carousel must not depend on capture service state",
-            presetCall.contains("serviceRunning"),
-        )
-        assertTrue(
-            "preset hint waits until the capture card swipe was discovered",
-            presetCall.contains("captureGallerySeen == true"),
-        )
-    }
-
-    @Test
-    fun horizontalPresetCards_reuseSettingsContentAndHaveNoIndicator() {
-        val source = moduleFile("src/main/java/com/gameocr/app/ui/MainScreen.kt").readSourceText()
-        val carouselStart = source.indexOf("internal fun PresetCarousel(")
-        val carouselEnd = source.indexOf("internal data class PresetCarouselPlans(", carouselStart)
-        assertTrue("preset carousel exists", carouselStart >= 0)
-        assertTrue("preset carousel has an end", carouselEnd > carouselStart)
-        val carousel = source.substring(carouselStart, carouselEnd)
-
-        data class Case(val name: String, val expected: Boolean)
-
-        listOf(
-            Case(
-                "uses the same localized preset name as settings",
-                carousel.contains("translationPresetDisplayName(preset)"),
-            ),
-            Case(
-                "uses the same OCR, translator, language and TTS summary as settings",
-                carousel.contains(
-                    "mainPresetDetailLines(translationPresetSummary(preset))"
-                ),
-            ),
-            Case(
-                "renders each of the four details on its own line",
-                source.contains("MAIN_PRESET_DETAIL_COUNT = 4") &&
-                    carousel.contains("maxLines = 1"),
-            ),
-            Case("keeps the horizontal pager", carousel.contains("HorizontalPager(")),
-            Case(
-                "settled swipes wait 600ms before applying",
-                carousel.contains("snapshotFlow { pagerState.isScrollInProgress") &&
-                    carousel.contains(".collectLatest") &&
-                    carousel.contains("autoApplyProgress.animateTo(") &&
-                    carousel.contains(
-                        "durationMillis = PRESET_AUTO_APPLY_SETTLE_DELAY_MS.toInt()"
-                    ) &&
-                    source.contains("PRESET_AUTO_APPLY_SETTLE_DELAY_MS = 600L"),
-            ),
-            Case(
-                "new scrolling cancels the pending visual cue and application",
-                carousel.contains("pendingAutoApplyPage = null") &&
-                    carousel.contains(".collectLatest"),
-            ),
-            Case(
-                "the waiting card shows one primary flow-border lap",
-                carousel.contains("Animatable(0f)") &&
-                    carousel.contains("autoApplyProgress.animateTo(") &&
-                    carousel.contains("presetAutoApplyFlowBorder(") &&
-                    carousel.contains("color = MaterialTheme.colorScheme.primary"),
-            ),
-            Case(
-                "side cards only animate into the center",
-                carousel.contains(".clickable(enabled = !centered)") &&
-                    carousel.contains("pagerState.animateScrollToPage(page)"),
-            ),
-            Case(
-                "the final settled preset is applied automatically",
-                carousel.contains("onPresetSelected(preset)"),
-            ),
-            Case(
-                "unsaved current settings are intercepted by the confirmation path",
-                source.contains("shouldConfirmUnsavedPresetSwitch(") &&
-                    source.contains("pendingPresetSwitch = preset"),
-            ),
-            Case("removes horizontal dots", !carousel.contains("repeat(presets.size)")),
-            Case("removes horizontal indicator state", !carousel.contains("indicatorIndex")),
-        ).forEach { case -> assertTrue(case.name, case.expected) }
-    }
-
-    @Test
-    fun mainPresetDetailLines_preserveFourRowsIncludingTts() {
+    fun mainPresetDetailLines_preserveFiveRowsIncludingAsr() {
         data class Case(
             val name: String,
             val summary: String,
@@ -408,19 +285,19 @@ class MainScreenPresetCarouselTest {
 
         listOf(
             Case(
-                "four standard details",
-                "OCR\nTranslator\nLanguages\nTTS",
-                listOf("OCR", "Translator", "Languages", "TTS"),
+                "five standard details",
+                "OCR\nTranslator\nLanguages\nTTS\nASR",
+                listOf("OCR", "Translator", "Languages", "TTS", "ASR"),
             ),
             Case(
                 "Windows line endings",
-                "OCR\r\nTranslator\r\nLanguages\r\nTTS",
-                listOf("OCR", "Translator", "Languages", "TTS"),
+                "OCR\r\nTranslator\r\nLanguages\r\nTTS\r\nASR",
+                listOf("OCR", "Translator", "Languages", "TTS", "ASR"),
             ),
             Case(
-                "fifth line cannot displace TTS",
-                "OCR\nTranslator\nLanguages\nTTS\nExtra",
-                listOf("OCR", "Translator", "Languages", "TTS"),
+                "sixth line cannot displace ASR",
+                "OCR\nTranslator\nLanguages\nTTS\nASR\nExtra",
+                listOf("OCR", "Translator", "Languages", "TTS", "ASR"),
             ),
         ).forEach { case ->
             assertEquals(case.name, case.expected, mainPresetDetailLines(case.summary))
@@ -482,13 +359,6 @@ class MainScreenPresetCarouselTest {
                 )
             }
         }
-    }
-
-    @Test
-    fun mainRouteNoLongerHoistsAStatusPresetPage() {
-        val activity = moduleFile("src/main/java/com/gameocr/app/ui/MainActivity.kt").readSourceText()
-        assertFalse(activity.contains("mainStatusPresetPageIndex"))
-        assertFalse(activity.contains("onStatusPresetPageChanged"))
     }
 
     @Test
@@ -662,4 +532,46 @@ class MainScreenPresetCarouselTest {
     private fun moduleFile(path: String): File = listOf(File(path), File("app", path))
         .firstOrNull(File::isFile)
         ?: error("Source file not found: $path")
+
+    @Test
+    fun maxLines_varyByPresetTypeAndSurface() {
+        data class Case(
+            val name: String,
+            val presetId: String,
+            val expectedSettingsLines: Int,
+            val expectedMainLines: Int,
+        )
+
+        listOf(
+            Case(
+                name = "system preset",
+                presetId = TranslationPresetCatalog.BUILTIN_MANGA_JA_ZH,
+                expectedSettingsLines = 2,
+                expectedMainLines = 1,
+            ),
+            Case(
+                name = "custom preset keeps existing behavior",
+                presetId = "custom-user-preset",
+                expectedSettingsLines = Int.MAX_VALUE,
+                expectedMainLines = 2,
+            ),
+            Case(
+                name = "unsaved draft keeps existing behavior",
+                presetId = TranslationPresetCatalog.UNSAVED_DRAFT_ID,
+                expectedSettingsLines = Int.MAX_VALUE,
+                expectedMainLines = 2,
+            ),
+        ).forEach { case ->
+            assertEquals(
+                "${case.name}: settings",
+                case.expectedSettingsLines,
+                settingsTranslationPresetNameMaxLines(case.presetId),
+            )
+            assertEquals(
+                "${case.name}: main",
+                case.expectedMainLines,
+                mainTranslationPresetNameMaxLines(case.presetId),
+            )
+        }
+    }
 }

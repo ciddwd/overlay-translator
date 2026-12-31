@@ -16,5 +16,6 @@ internal fun ttsPresetSummaryLabelRes(
         TtsProvider.VOLCENGINE -> R.string.settings_tts_provider_volc
         TtsProvider.MINIMAX -> R.string.settings_tts_provider_minimax
         TtsProvider.MIMO -> R.string.settings_tts_provider_mimo
+        TtsProvider.DEEPSEEK -> R.string.deepseek_provider_name
     }
 }

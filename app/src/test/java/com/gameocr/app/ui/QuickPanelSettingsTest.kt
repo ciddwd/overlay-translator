@@ -2,7 +2,10 @@ package com.gameocr.app.ui
 
 import com.gameocr.app.data.Settings
 import com.gameocr.app.data.SettingsFieldPolicy
-import java.io.File
+import com.gameocr.app.data.QuickPanelModes
+import com.gameocr.app.data.FloatingSkill.FULL_SCREEN
+import com.gameocr.app.data.FloatingSkill.SPEECH
+import com.gameocr.app.data.FloatingSkill.WORD_SELECT
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.*
@@ -25,7 +28,7 @@ class QuickPanelSettingsTest {
     @Test fun rapidSwitchesStayOrderedAndLeavingUiDoesNotCancelPendingWrites() = runBlocking {
         val release = CompletableDeferred<Unit>()
         val writes = mutableListOf<Boolean>()
-        val saver = QuickPanelSettingsSaver(this) { value ->
+        val saver = QuickPanelSettingsSaver<Boolean>(this) { value ->
             if (writes.isEmpty()) release.await()
             writes += value
         }
@@ -43,7 +46,7 @@ class QuickPanelSettingsTest {
         val supervisor = SupervisorJob(coroutineContext[Job])
         val owner = CoroutineScope(coroutineContext + supervisor)
         var attempts = 0
-        val saver = QuickPanelSettingsSaver(owner) { if (++attempts == 1) error("disk unavailable") }
+        val saver = QuickPanelSettingsSaver<Boolean>(owner) { if (++attempts == 1) error("disk unavailable") }
         val failed = saver.save(true)
         val next = saver.save(false)
         assertTrue(runCatching { failed.await() }.isFailure)
@@ -51,25 +54,33 @@ class QuickPanelSettingsTest {
         supervisor.cancelAndJoin()
     }
 
-    @Test fun switchAndPanelReuseExistingUiAndDoNotExecuteTranslation() {
-        assertTrue(com.gameocr.app.R.string.settings_quick_panel_enabled in SETTINGS_SEARCH_TARGET_RES_IDS)
-        fun source(path: String) = File("src/main/java/com/gameocr/app/$path").readText()
-        val ui = source("ui/QuickPanelSettingsSection.kt")
-        val manager = source("overlay/FloatingButtonManager.kt")
-        val panel = manager.substringAfter("private fun openQuickPanel() {").substringBefore("private fun openArcMenuPage(")
-        assertTrue(ui.contains("SettingsChoiceRow("))
-        assertTrue("An old failure must not revert a newer choice", ui.contains("if (request == revision)"))
-        assertTrue(ui.contains("R.string.settings_quick_panel_title else R.string.settings_section_arc_menu"))
-        assertTrue(panel.contains("onSwitchToLoop = { selectMode(FloatingSkill.LOOP) }"))
-        listOf("onSingleTap()", "triggerOnce()", "toggleLoopMode()", "onDoubleTap()").forEach {
-            assertFalse("Selecting a mode must not execute $it", panel.contains(it))
+    @Test fun emptySlotCanHideAVisibleModeWithoutAddingARow() {
+        val slots = QuickPanelModes.defaultSlots
+        val moved = swapQuickPanelPreviewSlots(slots, QuickPanelModes.VISIBLE_SLOT_COUNT, from = 5, to = 6)
+
+        assertEquals(QuickPanelModes.defaults.take(5), QuickPanelModes.visible(moved))
+        assertEquals(SPEECH, moved[6])
+        assertEquals(slots.size, moved.size)
+        assertEquals(moved, QuickPanelModes.normalize(moved))
+    }
+
+    @Test fun swapsAndMovesModesWhileKeepingAtLeastOneVisible() {
+        val twoVisible = listOf(FULL_SCREEN, WORD_SELECT, null, SPEECH, null, null)
+        val oneVisible = listOf(FULL_SCREEN, null, null, SPEECH, WORD_SELECT, null)
+        val cases = listOf(
+            Triple(twoVisible, 0 to 1, listOf(WORD_SELECT, FULL_SCREEN, null, SPEECH, null, null)),
+            Triple(twoVisible, 1 to 4, oneVisible),
+            Triple(oneVisible, 0 to 5, oneVisible),
+            Triple(oneVisible, 0 to 3, listOf(SPEECH, null, null, FULL_SCREEN, WORD_SELECT, null)),
+            Triple(oneVisible, 4 to 1, twoVisible),
+            Triple(oneVisible, 4 to 5, listOf(FULL_SCREEN, null, null, SPEECH, null, WORD_SELECT)),
+            Triple(oneVisible, 1 to 0, oneVisible),
+            Triple(oneVisible, 0 to -1, oneVisible),
+            Triple(oneVisible, 0 to 6, oneVisible),
+            Triple(oneVisible, 0 to 0, oneVisible),
+        )
+        for ((slots, move, expected) in cases) {
+            assertEquals("$slots / $move", expected, swapQuickPanelPreviewSlots(slots, 3, move.first, move.second))
         }
-        assertTrue(manager.contains("arcMenuView?.visibility = if (hidden) View.INVISIBLE else View.VISIBLE"))
-        assertTrue(manager.contains("if (panel) showArcMenu() else openArcMenuPage(page)"))
-        assertTrue(manager.contains("val reopenPanel = quickPanelOpen"))
-        val gestures = source("ui/GestureSettingsEditor.kt")
-        assertFalse(gestures.contains("gesture_main_function"))
-        assertFalse(gestures.contains("gesture_enable"))
-        assertTrue(source("ui/FloatingSettingsPages.kt").contains("BINDINGS(R.string.gesture_binding_title)"))
     }
 }

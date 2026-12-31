@@ -34,6 +34,13 @@
 # Timber
 -dontwarn org.jetbrains.annotations.**
 
+# R8 8.7.18 rewrites null coroutine arguments in this large composable to its
+# nullable String navigation argument. Keep its method body intact; the APK must
+# still pass null when constructing SettingsScreen's LaunchedEffect lambdas.
+-keepclassmembers,allowshrinking,allowobfuscation class com.gameocr.app.ui.SettingsScreenKt {
+    public static void SettingsScreen(...);
+}
+
 # Release has no planted Timber tree. Remove log calls and their side-effect-free argument work
 # during R8 optimization so diagnostics cannot consume hot-path time or write to logcat.
 -assumenosideeffects class timber.log.Timber {
@@ -79,3 +86,8 @@
 
 # sherpa-onnx: native code reads config fields and calls constructors by name through JNI.
 -keep class com.k2fsa.sherpa.onnx.** { *; }
+
+# Translation pre/post-processing: JNI entry point of the embedded Lua sandbox (lua_sandbox.c).
+-keep class com.gameocr.app.textprocessing.NativeLuaBridge {
+    native <methods>;
+}

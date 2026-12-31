@@ -23,12 +23,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -147,8 +146,6 @@ internal fun HomeDoneChip(label: String) {
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Default.Check, null, tint = HomeStatusColors.ok(), modifier = Modifier.size(13.dp))
-        Spacer(Modifier.width(4.dp))
         Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
             color = HomeStatusColors.ok())
     }
@@ -161,6 +158,7 @@ internal fun HomeSectionCard(
     contentPadding: PaddingValues = PaddingValues(16.dp),
     horizontalInset: Dp = 16.dp,
     fillContentHeight: Boolean = false,
+    onNaturalHeightChanged: ((Int) -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Card(
@@ -175,6 +173,15 @@ internal fun HomeSectionCard(
     ) {
         Column(
             Modifier
+                .then(
+                    if (onNaturalHeightChanged != null) Modifier.layout { measurable, constraints ->
+                        // Include all rows and padding before the carousel constrains their height.
+                        // Measuring the stretched result instead would prevent the card shrinking.
+                        onNaturalHeightChanged(measurable.minIntrinsicHeight(constraints.maxWidth))
+                        val placeable = measurable.measure(constraints)
+                        layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+                    } else Modifier
+                )
                 .then(
                     if (fillContentHeight) Modifier.fillMaxHeight() else Modifier
                 )

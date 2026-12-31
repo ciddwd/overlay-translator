@@ -2,6 +2,7 @@ package com.gameocr.app.translate
 
 import android.os.SystemClock
 import com.gameocr.app.data.LogRepository
+import com.gameocr.app.billing.TokenUsageRecorder
 import com.gameocr.app.data.Settings
 import com.gameocr.app.data.TranslationContextMode
 import com.gameocr.app.llm.LlamaEngineHolder
@@ -27,8 +28,9 @@ class SakuraGalTranslator @Inject constructor(
     holder: LlamaEngineHolder,
     cache: TranslationCache,
     performanceDiagnostics: RuntimePerformanceDiagnostics,
+    tokenUsageRecorder: TokenUsageRecorder,
     private val logRepository: LogRepository,
-) : LocalLlamaTranslator(holder, cache, performanceDiagnostics) {
+) : LocalLlamaTranslator(holder, cache, performanceDiagnostics, tokenUsageRecorder) {
 
     override val modelKind = LlmModelKind.SAKURA_1_5B_Q4
 
@@ -185,13 +187,7 @@ class SakuraGalTranslator @Inject constructor(
     ) {
         val prepared = prepareGroups(listOf(group), settings, stage).single()
         val generation = generatePreparedGroups(listOf(prepared), settings)?.singleOrNull()
-            ?: generateUncachedResult(
-                userPrompt = prepared.userPrompt,
-                sourceForLog = group.joinedSource,
-                settings = settings,
-                mode = prepared.mode,
-                predictLength = prepared.generationBudget.effectiveMaxNewTokens,
-            )
+            ?: GenerationResult(text = null, outputPieces = 0, hitTokenLimit = false)
         processGeneratedGroup(
             prepared = prepared,
             generation = generation,

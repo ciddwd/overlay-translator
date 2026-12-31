@@ -1,5 +1,7 @@
 package com.gameocr.app.data
 
+import com.gameocr.app.ui.withFormControls
+import com.gameocr.app.ui.withImmediateSpeechOptions
 import kotlinx.coroutines.async
 
 import android.content.Context
@@ -12,9 +14,106 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.asCoroutineDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 class SettingsRepositoryBehaviorTest {
+    @Test fun captureDirectionsSurviveReopenAndPresetSwitches() = runBlocking {
+        val root = Files.createTempDirectory("capture-direction").toFile()
+        val repo = fileBackedRepository(root)
+        for (direction in CaptureContentOrientation.entries) {
+            repo.update { it.copy(captureContentOrientation = direction, sourceLang = "ko") }
+            val saved = fileBackedRepository(root).get()
+            assertEquals(direction, saved.captureContentOrientation)
+            val preset = TranslationPresetCatalog.fromSettings("orientation", "Direction", "Dir", saved)
+            val applied = preset.applyTo(Settings())
+            assertEquals(direction, applied.captureContentOrientation)
+            assertEquals("ko", applied.sourceLang)
+        }
+    }
+
+    @Test fun quickPanelSlotsSurviveReopenAndOtherSettingsWrites() = runBlocking {
+        val root = Files.createTempDirectory("quick-panel-slots").toFile()
+        val repository = fileBackedRepository(root)
+        assertEquals(null, repository.get().quickPanelModeSlots)
+
+        val defaults = QuickPanelModes.defaults
+        val custom = listOf(defaults[5], null, defaults[2], null, null, null,
+            null, defaults[4], defaults[0], defaults[3], null, defaults[1])
+        val expandedDefault = defaults + List(8) { null }
+        val expandedCustom = expandedDefault.toMutableList().apply {
+            this[1] = null
+            this[13] = defaults[1]
+        }
+        val migratedCustom = QuickPanelModes.defaultSlots.toMutableList().apply {
+            this[1] = null
+            this[6] = defaults[1]
+        }
+        val allHidden = List(6) { null } + defaults
+        for ((input, expected) in listOf(
+            custom to custom,
+            expandedDefault to QuickPanelModes.defaultSlots,
+            expandedCustom to migratedCustom,
+            allHidden to QuickPanelModes.defaultSlots,
+        )) {
+            repository.update { it.copy(quickPanelModeSlots = input) }
+            repository.update { it.copy(apiTimeoutSeconds = 43) }
+            assertEquals(expected, fileBackedRepository(root).get().quickPanelModeSlots)
+        }
+        assertEquals(listOf(defaults[5], defaults[2]), QuickPanelModes.visible(custom))
+    }
+
+    @Test fun floatingWindowAutoCloseDefaultsToOffAndSurvivesReopen() = runBlocking {
+        val root = Files.createTempDirectory("floating-window-auto-close").toFile()
+        val repository = fileBackedRepository(root)
+        assertEquals(0, repository.get().floatingWindowAutoCloseSeconds)
+
+        for ((input, expected) in listOf(7 to 7, Int.MAX_VALUE to Int.MAX_VALUE, 0 to 0, -1 to 0)) {
+            repository.update { it.copy(floatingWindowAutoCloseSeconds = input) }
+            repository.update { it.copy(apiTimeoutSeconds = 43) }
+            assertEquals(expected, fileBackedRepository(root).get().floatingWindowAutoCloseSeconds)
+        }
+    }
+
+    @Test fun speechPresetsSurviveReopenAndSwitchWithoutLosingCredentials() = runBlocking {
+        val root = Files.createTempDirectory("speech-presets").toFile()
+        val repo = fileBackedRepository(root)
+        val base = repo.get().copy(asrDashScopeApiKey = "speech-secret",
+            asrCloudConnections = AsrCloudConnections(openAiBaseUrl = "https://speech.test/v1",
+                openAiApiKey = "openai-secret", openAiModel = "remote-model"))
+        repo.update { base }
+        val sources = listOf(base.copy(asrEngine = AsrEngineKind.WHISPER, asrWhisperVariant = AsrWhisperVariant.BASE,
+            asrAudioSource = AsrAudioSource.MICROPHONE, asrTranscriptionOnly = true),
+            base.copy(asrEngine = AsrEngineKind.PARAFORMER_CLOUD, asrCloudProvider = AsrCloudProvider.OPENAI_COMPATIBLE))
+        sources.forEachIndexed { index, source ->
+            val p = TranslationPresetCatalog.fromSettings("speech-$index", "Speech $index", "Speech", source)
+            repo.saveTranslationPreset(p, source)
+        }
+        val reopened = fileBackedRepository(root)
+        for (index in listOf(1, 0, 1)) {
+            val applied = requireNotNull(reopened.applyTranslationPreset("speech-$index"))
+            assertEquals(AsrPresetSettings.fromSettings(sources[index]), AsrPresetSettings.fromSettings(applied))
+            assertEquals("speech-secret", applied.asrDashScopeApiKey)
+            assertEquals("openai-secret", applied.asrCloudConnections.openAiApiKey)
+            assertEquals("https://speech.test/v1", applied.asrCloudConnections.openAiBaseUrl)
+        }
+    }
+
+    @Test fun speechInputOptionsSurviveReopenAndUnrelatedSaves() = runBlocking {
+        val root = Files.createTempDirectory("speech-input-options").toFile()
+        val repository = fileBackedRepository(root)
+        assertEquals(AsrAudioSource.SYSTEM_AUDIO, repository.get().asrAudioSource)
+        assertEquals(false, repository.get().asrTranscriptionOnly)
+        for (source in AsrAudioSource.entries) for (only in listOf(false, true)) {
+            repository.update { it.copy(asrAudioSource = source, asrTranscriptionOnly = only) }
+            repository.update { it.copy(apiTimeoutSeconds = 43) }
+            val restored = fileBackedRepository(root).get()
+            assertEquals(source, restored.asrAudioSource)
+            assertEquals(only, restored.asrTranscriptionOnly)
+            assertEquals(43, restored.apiTimeoutSeconds)
+        }
+    }
+
     @Test fun speechHintsAndCredentialsSurviveReopeningWithoutChangingOtherSettings() = runBlocking {
         val root = Files.createTempDirectory("speech-hints-settings").toFile()
         val repository = fileBackedRepository(root)
@@ -296,13 +395,16 @@ class SettingsRepositoryBehaviorTest {
     }
 
     @Test
-    fun floatingButtonAutoSavePersistsOnlyItsFiveFields_tableDriven() = runBlocking {
+    fun floatingButtonSliderSaveLeavesSwitchesAlone_tableDriven() = runBlocking {
         val repository = fileBackedRepository(Files.createTempDirectory("floating-button-save-test").toFile())
-        repository.update { it.copy(promptTemplate = "keep prompt", apiTimeoutSeconds = 43, floatingButtonX = 101) }
+        repository.update { it.copy(
+            promptTemplate = "keep prompt", apiTimeoutSeconds = 43, floatingButtonX = 101,
+            floatingButtonSnapToEdge = false, floatingButtonAutoDock = true,
+        ) }
         val values = listOf(
-            com.gameocr.app.ui.FloatingButtonSettings(32, 0.1f, false, true, 0),
-            com.gameocr.app.ui.FloatingButtonSettings(64, 0.55f, true, false, 22),
-            com.gameocr.app.ui.FloatingButtonSettings(96, 1f, true, true, 40),
+            com.gameocr.app.ui.FloatingButtonSettings(32, 0.1f, 0),
+            com.gameocr.app.ui.FloatingButtonSettings(64, 0.55f, 22),
+            com.gameocr.app.ui.FloatingButtonSettings(96, 1f, 40),
         )
         val saver = com.gameocr.app.ui.FloatingButtonSettingsSaver(this) { value -> repository.update(value::applyTo) }
         for (value in values) {
@@ -312,7 +414,31 @@ class SettingsRepositoryBehaviorTest {
             assertEquals("keep prompt", repository.get().promptTemplate)
             assertEquals(43, repository.get().apiTimeoutSeconds)
             assertEquals(101, repository.get().floatingButtonX)
+            assertEquals(false, repository.get().floatingButtonSnapToEdge)
+            assertEquals(true, repository.get().floatingButtonAutoDock)
         }
+    }
+
+    @Test
+    fun speechAndGestureDraftsDoNotLeakIntoOtherWrites() = runBlocking {
+        val repository = fileBackedRepository(Files.createTempDirectory("settings-controls").toFile())
+        val initial = repository.get()
+        val draft = initial.copy(
+            asrAudioSource = AsrAudioSource.MICROPHONE,
+            asrTranscriptionOnly = !initial.asrTranscriptionOnly,
+            asrHints = initial.asrHints.copy(useGlossary = !initial.asrHints.useGlossary),
+            gestureGlobalEnabled = !initial.gestureGlobalEnabled,
+            gestureEdgeRight = !initial.gestureEdgeRight,
+            quickPanelEnabled = !initial.quickPanelEnabled,
+            translationOutputFollowRecognition = !initial.translationOutputFollowRecognition,
+        )
+        repository.update {
+            it.withImmediateSpeechOptions(draft).copy(gestureEdgeHeightPercent = 34, apiKey = "keep")
+        }
+        val beforeSave = repository.get()
+        assertEquals(initial.copy(gestureEdgeHeightPercent = 34, apiKey = "keep"), beforeSave)
+        repository.update { it.withFormControls(draft) }
+        assertEquals(draft.copy(gestureEdgeHeightPercent = 34, apiKey = "keep"), repository.get())
     }
 
     @Test
@@ -337,6 +463,25 @@ class SettingsRepositoryBehaviorTest {
         }
         org.junit.Assert.assertTrue(decryptThreads.isNotEmpty())
         org.junit.Assert.assertTrue(decryptThreads.none { it == "settings-ui-collector" })
+    }
+
+    @Test
+    fun settingsReadsReuseCurrentSnapshotAndSeeCommittedChanges() = runBlocking {
+        val repository = fileBackedRepository(Files.createTempDirectory("settings-read-cache").toFile())
+        repository.update { it.copy(apiKey = "initial-test-value") }
+        val initial = repository.get()
+        assertSame(initial, repository.get())
+
+        val region = CaptureRegion(10, 20, 100, 200)
+        repository.setCaptureRegion(region, 400, 800)
+        val withRegion = repository.get()
+        assertEquals(region, withRegion.captureRegion)
+        assertEquals(400, withRegion.captureRegionSavedScreenW)
+        assertEquals(800, withRegion.captureRegionSavedScreenH)
+        assertSame(withRegion, repository.get())
+
+        repository.update { it.copy(apiKey = "updated-test-value") }
+        assertEquals("updated-test-value", repository.get().apiKey)
     }
 
     @Test

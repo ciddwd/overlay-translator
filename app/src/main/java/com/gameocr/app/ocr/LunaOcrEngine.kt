@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.util.Base64
+import com.gameocr.app.data.appString
 import com.gameocr.app.R
 import com.gameocr.app.data.OcrEngineKind
 import com.gameocr.app.data.SettingsRepository
@@ -143,7 +144,7 @@ class LunaOcrEngine @Inject constructor(
         settings: com.gameocr.app.data.Settings,
     ): List<TextBlock> {
         val endpoint = lunaOcrEndpointUrlOrNull(settings.lunaOcrBaseUrl)
-            ?: throw IllegalStateException(appContext.getString(R.string.err_luna_ocr_no_url))
+            ?: throw IllegalStateException(appContext.appString(R.string.err_luna_ocr_no_url))
         val encoded = withContext(Dispatchers.Default) { encodePng(bitmap) }
         val requestBody = buildJsonObject {
             put("image", encoded.base64)

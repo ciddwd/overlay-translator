@@ -35,10 +35,11 @@ internal object SpeechScrollPolicy {
 internal fun floatingWindowPairStartOffsets(
     pairs: List<Pair<String, String>>,
     mode: FloatingWindowContentMode,
+    sourceOnly: Boolean = false,
 ): IntArray {
     val starts = IntArray(pairs.size) { -1 }
     var offset = 0
-    floatingWindowTextSegments(pairs, mode).forEach { segment ->
+    floatingWindowTextSegments(pairs, mode, sourceOnly).forEach { segment ->
         if (starts[segment.pairIndex] < 0) starts[segment.pairIndex] = offset
         offset += segment.text.length
     }

@@ -128,6 +128,7 @@ class LocalTextBackgroundRepairerTest {
         data class Case(
             val name: String,
             val masks: List<TextPixelMaskBuilder.BlockMask>,
+            val recognizedAttempts: Int = 0,
         )
 
         val erase = centeredMask()
@@ -135,6 +136,13 @@ class LocalTextBackgroundRepairerTest {
             Case("no text masks", emptyList()),
             Case("single text mask", listOf(blockMask(erase))),
             Case("multiple text masks", listOf(blockMask(erase), blockMask(erase))),
+            Case("recognized and fallback masks", listOf(
+                blockMask(erase).copy(
+                    recognizedBoxPixels = erase,
+                    recognizedSourceBoxes = listOf(IntRect(5, 5, 28, 28)),
+                ),
+                blockMask(erase),
+            ), recognizedAttempts = 1),
         )
 
         cases.forEach { case ->
@@ -154,6 +162,9 @@ class LocalTextBackgroundRepairerTest {
             assertTrue(case.name, timing.measuredStageUs >= 0L)
             assertTrue(case.name, timing.otherUs >= 0L)
             assertEquals(case.name, timing.totalUs, timing.measuredStageUs + timing.otherUs)
+            assertEquals(case.name, case.recognizedAttempts, timing.recognizedBoxesAttempts)
+            assertTrue(case.name, timing.recognizedBoxesAccepted in 0..case.recognizedAttempts)
+            assertTrue(case.name, timing.toLogString().contains("supportMasks="))
             assertTrue(case.name, timing.toLogString().startsWith("total="))
         }
     }

@@ -6,6 +6,7 @@ import android.system.Os
 import com.arm.aichat.AiChat
 import com.arm.aichat.InferenceEngine
 import com.arm.aichat.UnsupportedArchitectureException
+import com.gameocr.app.data.appString
 import com.gameocr.app.BuildConfig
 import com.gameocr.app.R
 import com.gameocr.app.data.Settings
@@ -106,7 +107,7 @@ class LlamaEngineHolder @Inject constructor(
         config: LocalModelConfig? = null): InferenceEngine = initLock.withLock {
         if (!isDeviceCapable()) {
             throw LlmModelNotReadyException(
-                context.getString(R.string.err_llm_device_unsupported)
+                context.appString(R.string.err_llm_device_unsupported)
             )
         }
 
@@ -120,6 +121,7 @@ class LlamaEngineHolder @Inject constructor(
         val threadConfig = LocalLlmThreadPolicy.configured(
             CpuThreadPolicy.availableProcessors(), BuildConfig.LOCAL_LLM_GENERATION_THREADS, value,
         )
+        diagnostics.requested(if (imported) "imported" else kind.name, threadConfig)
         val runtimeEnvironment = LocalLlmSamplingPolicy.nativeEnvironment(kind, value, imported) +
             LocalLlmThreadPolicy.nativeEnvironment(threadConfig)
         val runtimeFingerprint = runtimeEnvironment.entries.joinToString { "${it.key}=${it.value}" }
@@ -143,8 +145,8 @@ class LlamaEngineHolder @Inject constructor(
 
         val modelFile = (if (managed != null) managed.file?.takeIf { it.isFile } else installer.checkInstalled(kind))
             ?: throw LlmModelNotReadyException(
-                if (imported) context.getString(R.string.err_llm_imported_missing, displayName)
-                else context.getString(R.string.err_llm_not_ready, displayName)
+                if (imported) context.appString(R.string.err_llm_imported_missing, displayName)
+                else context.appString(R.string.err_llm_not_ready, displayName)
             )
 
         val availableProcessors = CpuThreadPolicy.availableProcessors()
@@ -158,16 +160,19 @@ class LlamaEngineHolder @Inject constructor(
         )
         val totalStartedAt = SystemClock.elapsedRealtime()
         val engineStartedAt = SystemClock.elapsedRealtime()
-        val requestedVulkan = value?.gpuLayers?.let { it != 0 } ?: LocalLlmAccelerationPolicy.requestsVulkan(kind)
+        val requestedGpu = value?.gpuLayers?.let { it != 0 } ?: LocalLlmAccelerationPolicy.requestsVulkan(kind)
         val samplingConfig = LocalLlmSamplingPolicy.configured(kind, config, imported)
         runCatching {
             LocalModelInitializationPolicy.nativeEnvironment(value ?: LocalModelConfig()).forEach { (name, setting) ->
                 Os.setenv(name, setting, true)
             }
             Os.setenv("GAMEOCR_CONTEXT_TOKENS", (contextTokens ?: value?.contextTokens ?: 0).toString(), true)
+            if (requestedGpu) {
+                Os.setenv("GGML_OPENCL_KERNEL_CACHE_DIR", context.cacheDir.resolve("llama-opencl").path, true)
+            }
             Os.setenv(
                 LocalLlmAccelerationPolicy.VULKAN_OFFLOAD_ENV,
-                if (requestedVulkan) "1" else "0",
+                if (requestedGpu) "1" else "0",
                 true,
             )
             runtimeEnvironment.forEach { (name, value) ->
@@ -178,10 +183,10 @@ class LlamaEngineHolder @Inject constructor(
             throw it
         }
         Timber.tag(PERF_TAG).i(
-            "native policy kind=%s requestedVulkan=%s temperature=%.2f topP=%.2f " +
+            "native policy kind=%s requestedGpu=%s temperature=%.2f topP=%.2f " +
                 "topK=%d repeatPenalty=%.2f frequencyPenalty=%.2f",
             kind.name,
-            requestedVulkan,
+            requestedGpu,
             samplingConfig.temperature,
             samplingConfig.topP,
             samplingConfig.topK,
@@ -219,7 +224,7 @@ class LlamaEngineHolder @Inject constructor(
             if (kind.usesGgufTemplate) {
                 val metadata = LlamaTemplateGeneration.inspectFile(modelFile.absolutePath)
                 if (metadata.size != 3 || metadata[0].isBlank() || metadata[2].isBlank()) {
-                    throw LlmModelNotReadyException(context.getString(R.string.err_llm_load_failed,
+                    throw LlmModelNotReadyException(context.appString(R.string.err_llm_load_failed,
                         displayName, modelFile.length() / 1024 / 1024))
                 }
                 Timber.tag(PERF_TAG).i("GGUF header architecture=%s quantization=%s templateChars=%d",
@@ -239,7 +244,7 @@ class LlamaEngineHolder @Inject constructor(
             }
             Timber.tag(PERF_TAG).i(
                 "model load kind=%s totalMs=%d engineAcquireMs=%d modelLoadMs=%d systemPromptMs=%d " +
-                    "fileMb=%d reusedEngine=%s TG=%d PP=%d requestedVulkan=%s",
+                    "fileMb=%d reusedEngine=%s TG=%d PP=%d requestedGpu=%s",
                 kind.name,
                 InferenceTiming.elapsedMs(totalStartedAt, SystemClock.elapsedRealtime()),
                 engineAcquireMs,
@@ -249,7 +254,7 @@ class LlamaEngineHolder @Inject constructor(
                 current != null,
                 threadConfig.generationThreads,
                 threadConfig.promptThreads,
-                requestedVulkan,
+                requestedGpu,
             )
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) {
@@ -269,7 +274,7 @@ class LlamaEngineHolder @Inject constructor(
                     "binding 拒识 GGUF —— 可能是文件损坏、量化格式不支持、架构白名单不含此模型，或设备内存不足。"
             )
             throw LlmModelNotReadyException(
-                context.getString(R.string.err_llm_load_failed, displayName, modelFile.length() / 1024 / 1024)
+                context.appString(R.string.err_llm_load_failed, displayName, modelFile.length() / 1024 / 1024)
             )
         } catch (failure: Exception) {
             runCatching { e.cleanUp() }.onFailure { Timber.w(it, "native cleanup after failed initialization") }
@@ -332,7 +337,7 @@ class LlamaEngineHolder @Inject constructor(
         else isModelInstalled(kind)
 
     suspend fun managedEntry(id: String): LocalModelEntry = modelCatalog.entry(id)
-        ?: throw LlmModelNotReadyException(context.getString(R.string.err_llm_imported_removed))
+        ?: throw LlmModelNotReadyException(context.appString(R.string.err_llm_imported_removed))
 
     /** Saving waits for native work; allocation changes are applied by the next request. */
     suspend fun applyManagedConfiguration(id: String) = lifecycleGate.withSession {
@@ -350,6 +355,7 @@ class LlamaEngineHolder @Inject constructor(
                     LocalLlmThreadPolicy.nativeEnvironment(threads)
                 val runtimeFingerprint = runtime.entries.joinToString { "${it.key}=${it.value}" }
                 if (loadedRuntimeFingerprint != runtimeFingerprint) {
+                    diagnostics.requested(if (entry.kind == null) "imported" else kind.name, threads)
                     configureEnvironment(runtime)
                     Timber.tag(PERF_TAG).i("saved runtime policy: %s", LlamaTemplateGeneration.configureRuntime().joinToString(" "))
                     loadedRuntimeFingerprint = runtimeFingerprint
@@ -358,6 +364,8 @@ class LlamaEngineHolder @Inject constructor(
             touchInternal()
         }
     }
+
+    private val diagnostics by lazy { com.gameocr.app.data.BenchmarkDiagnostics(context) }
 
     private fun configureEnvironment(values: Map<String, String>) {
         values.forEach { (name, value) -> Os.setenv(name, value, true) }

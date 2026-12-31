@@ -300,10 +300,11 @@ class OrientationCoordinator @Inject constructor(
     suspend fun classifyPostOcr(
         bitmap: Bitmap,
         blocks: List<TextBlock>,
-        prelim: OrientationResult = OrientationResult(TextOrientation.UNKNOWN, 0f, 0, "post-ocr")
+        prelim: OrientationResult = OrientationResult(TextOrientation.UNKNOWN, 0f, 0, "post-ocr"),
+        allowHalfTurn: Boolean = true,
     ): OrientationResult {
         val geometry = heuristic.refineWithBoxes(prelim, blocks, bitmap.width, bitmap.height)
-        if (geometry.orientation == TextOrientation.VERTICAL_RTL ||
+        if (!allowHalfTurn || geometry.orientation == TextOrientation.VERTICAL_RTL ||
             geometry.orientation == TextOrientation.VERTICAL_LTR
         ) {
             return geometry

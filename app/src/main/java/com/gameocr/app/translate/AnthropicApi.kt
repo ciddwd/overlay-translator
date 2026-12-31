@@ -41,8 +41,11 @@ private data class AnthropicMessageResponse(
 
 @Serializable
 internal data class AnthropicUsage(
-    @SerialName("input_tokens") val inputTokens: Int? = null,
-    @SerialName("output_tokens") val outputTokens: Int? = null,
+    /** Uncached input only; cache reads and writes are reported separately. */
+    @SerialName("input_tokens") val inputTokens: Long? = null,
+    @SerialName("output_tokens") val outputTokens: Long? = null,
+    @SerialName("cache_read_input_tokens") val cacheReadInputTokens: Long? = null,
+    @SerialName("cache_creation_input_tokens") val cacheCreationInputTokens: Long? = null,
 )
 
 internal fun mergeAnthropicUsage(
@@ -51,7 +54,30 @@ internal fun mergeAnthropicUsage(
 ): AnthropicUsage = AnthropicUsage(
     inputTokens = next.inputTokens ?: previous?.inputTokens,
     outputTokens = next.outputTokens ?: previous?.outputTokens,
+    cacheReadInputTokens = next.cacheReadInputTokens ?: previous?.cacheReadInputTokens,
+    cacheCreationInputTokens = next.cacheCreationInputTokens ?: previous?.cacheCreationInputTokens,
 )
+
+/**
+ * Normalised so input includes cache reads (billed at the cached price) and cache writes (billed
+ * as normal input here; Anthropic's write premium is not modelled).
+ */
+internal fun AnthropicUsage.toTokenUsage(): com.gameocr.app.billing.TokenUsage? {
+    if (inputTokens == null && outputTokens == null) return null
+    val cacheRead = (cacheReadInputTokens ?: 0L).coerceAtLeast(0L)
+    val cacheWrite = (cacheCreationInputTokens ?: 0L).coerceAtLeast(0L)
+    val uncached = (inputTokens ?: 0L).coerceAtLeast(0L)
+    val output = (outputTokens ?: 0L).coerceAtLeast(0L)
+    // Ignore an unrepresentable usage report without failing the translation.
+    if (cacheRead > Long.MAX_VALUE - uncached || cacheWrite > Long.MAX_VALUE - uncached - cacheRead) return null
+    val input = uncached + cacheRead + cacheWrite
+    if (input > Long.MAX_VALUE - output) return null
+    return com.gameocr.app.billing.TokenUsage(
+        inputTokens = input,
+        cachedInputTokens = cacheRead,
+        outputTokens = output,
+    )
+}
 
 internal data class ParsedAnthropicResponse(
     val text: String,

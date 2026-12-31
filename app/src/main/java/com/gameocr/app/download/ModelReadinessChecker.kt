@@ -7,6 +7,7 @@ import com.gameocr.app.data.PaddleModelVersion
 import com.gameocr.app.llm.LlmModelInstaller
 import com.gameocr.app.llm.LlmModelKind
 import com.gameocr.app.llm.LocalLlmDeviceCapability
+import com.gameocr.app.ocr.BaberuOcrModelInstaller
 import com.gameocr.app.ocr.MangaOcrModelInstaller
 import com.gameocr.app.ocr.OrientationModelInstaller
 import com.gameocr.app.ocr.PaddleModelInstaller
@@ -53,6 +54,7 @@ data class ModelReadiness(
 class ModelReadinessChecker @Inject constructor(
     private val paddleInstaller: PaddleModelInstaller,
     private val mangaOcrInstaller: MangaOcrModelInstaller,
+    private val baberuOcrInstaller: BaberuOcrModelInstaller,
     private val orientationModelInstaller: OrientationModelInstaller,
     private val llmInstaller: LlmModelInstaller,
     private val localLlmDeviceCapability: LocalLlmDeviceCapability,
@@ -71,6 +73,11 @@ class ModelReadinessChecker @Inject constructor(
                 supported = true,
                 totalBytes = files?.totalBytes ?: 0L,
             )
+        }
+        ModelDownloadType.BABERU_OCR -> {
+            val files = baberuOcrInstaller.checkInstalled()
+            ModelReadiness(spec, files != null, supported = true,
+                totalBytes = files?.totalBytes ?: 0L, upgradeAvailable = files?.upgradeAvailable == true)
         }
         ModelDownloadType.MANGA_OCR -> {
             val files = mangaOcrInstaller.checkInstalled()
@@ -112,6 +119,8 @@ class ModelReadinessChecker @Inject constructor(
         }
     }
 
+    fun baberuOcr() = check(ModelDownloadSpec.baberuOcr())
+
     fun asr(model: AsrModelId): ModelReadiness = check(ModelDownloadSpec.asr(model))
 
     fun paddle(version: PaddleModelVersion): ModelReadiness =
@@ -120,6 +129,7 @@ class ModelReadinessChecker @Inject constructor(
     fun mangaOcr(): ModelReadiness = check(ModelDownloadSpec.mangaOcr())
 
     fun orientation(): ModelReadiness = check(ModelDownloadSpec.orientation())
+
 
     fun llm(kind: LlmModelKind): ModelReadiness = check(ModelDownloadSpec.llm(kind))
 

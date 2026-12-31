@@ -52,6 +52,7 @@ class AutomaticOcrRecognizer @Inject constructor(
                     when (choice.engine) {
                         OcrEngineKind.PADDLE_ONNX -> readiness.paddle(choice.paddleVersion).ready
                         OcrEngineKind.MANGA_OCR_JA -> readiness.mangaOcr().ready
+                        OcrEngineKind.BABERU_OCR -> readiness.baberuOcr().ready
                         OcrEngineKind.ML_KIT_DEVANAGARI -> devanagariReady
                         else -> true
                     }
@@ -140,7 +141,8 @@ class AutomaticOcrRecognizer @Inject constructor(
                 val replaced = replaceAutoOcrRegions(result, usable, language, { it.recognizedLanguage }, ::overlaps)
                 if (replaced != result) {
                     result = replaced
-                    usedManga = usedManga || selected.engine == OcrEngineKind.MANGA_OCR_JA
+                    usedManga = usedManga || selected.engine == OcrEngineKind.MANGA_OCR_JA ||
+                        selected.engine == OcrEngineKind.BABERU_OCR
                 }
             }
             Timber.tag("AutoOCR").i("bootstrap=regions passes=%d languages=%s blocks=%d", passes.size, groups.keys, result.size)

@@ -1,6 +1,7 @@
 package com.gameocr.app.translate
 
 import android.content.Context
+import com.gameocr.app.data.appString
 import com.gameocr.app.R
 import com.gameocr.app.data.DeeplProtocol
 import com.gameocr.app.data.Settings
@@ -193,7 +194,7 @@ class DeepLTranslator @Inject constructor(
                 runCatching { json.decodeFromString<DeepLResponse>(raw) }
                     .getOrElse {
                         throw TranslationException(
-                            appContext.getString(R.string.err_deepl_parse_failed_format, raw.take(200)),
+                            appContext.appString(R.string.err_deepl_parse_failed_format, raw.take(200)),
                             it
                         )
                     }
@@ -217,7 +218,7 @@ class DeepLTranslator @Inject constructor(
         return when (settings.deeplProtocol) {
             DeeplProtocol.OFFICIAL -> {
                 if (settings.deeplApiKey.isBlank()) {
-                    TestResult(false, appContext.getString(R.string.err_deepl_no_api_key))
+                    TestResult(false, appContext.appString(R.string.err_deepl_no_api_key))
                 } else testOfficialUsage(settings)
             }
             DeeplProtocol.DEEPLX -> {
@@ -256,7 +257,7 @@ class DeepLTranslator @Inject constructor(
                     val raw = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
                         val hint = if (resp.code == 403) {
-                            " (" + appContext.getString(R.string.settings_test_deepl_403_hint) + ")"
+                            " (" + appContext.appString(R.string.settings_test_deepl_403_hint) + ")"
                         } else ""
                         val msg = parseError(raw) ?: raw.take(200)
                         return@use TestResult(false, "HTTP ${resp.code}: $msg$hint")
@@ -265,7 +266,7 @@ class DeepLTranslator @Inject constructor(
                         .getOrElse {
                             return@use TestResult(
                                 false,
-                                appContext.getString(R.string.err_deepl_parse_failed_format, raw.take(200))
+                                appContext.appString(R.string.err_deepl_parse_failed_format, raw.take(200))
                             )
                         }
                     val used = usage.characterCount
@@ -273,7 +274,7 @@ class DeepLTranslator @Inject constructor(
                     val remainPct = if (limit > 0) ((limit - used) * 100 / limit).toInt() else 0
                     TestResult(
                         true,
-                        appContext.getString(
+                        appContext.appString(
                             R.string.settings_test_ok_deepl_format,
                             formatNumber(used),
                             formatNumber(limit),
@@ -308,7 +309,7 @@ class DeepLTranslator @Inject constructor(
                     }
                     TestResult(
                         true,
-                        appContext.getString(R.string.settings_test_ok_deepl_custom_format, sample.take(40))
+                        appContext.appString(R.string.settings_test_ok_deepl_custom_format, sample.take(40))
                     )
                 }
             }
@@ -364,7 +365,7 @@ class DeepLTranslator @Inject constructor(
 
     private fun requireOfficialKey(settings: Settings) {
         if (settings.deeplApiKey.isBlank()) {
-            throw TranslationException(appContext.getString(R.string.err_deepl_no_api_key))
+            throw TranslationException(appContext.appString(R.string.err_deepl_no_api_key))
         }
     }
 
@@ -378,19 +379,19 @@ class DeepLTranslator @Inject constructor(
         val parsed = runCatching { json.decodeFromString<DeepLResponse>(raw) }
             .getOrElse {
                 throw TranslationException(
-                    appContext.getString(R.string.err_deepl_parse_failed_format, raw.take(200)),
+                    appContext.appString(R.string.err_deepl_parse_failed_format, raw.take(200)),
                     it
                 )
             }
         return parsed.translations.firstOrNull()?.text?.trim()
-            ?: throw TranslationException(appContext.getString(R.string.err_deepl_no_translation))
+            ?: throw TranslationException(appContext.appString(R.string.err_deepl_no_translation))
     }
 
     private fun parseDeeplxBody(raw: String): String {
         val parsed = runCatching { json.decodeFromString<DeeplxResponse>(raw) }
             .getOrElse {
                 throw TranslationException(
-                    appContext.getString(R.string.err_deepl_parse_failed_format, raw.take(200)),
+                    appContext.appString(R.string.err_deepl_parse_failed_format, raw.take(200)),
                     it
                 )
             }
@@ -400,7 +401,7 @@ class DeepLTranslator @Inject constructor(
             )
         }
         return parsed.data?.trim()
-            ?: throw TranslationException(appContext.getString(R.string.err_deepl_no_translation))
+            ?: throw TranslationException(appContext.appString(R.string.err_deepl_no_translation))
     }
 
     private fun formatNumber(n: Long): String = "%,d".format(n)

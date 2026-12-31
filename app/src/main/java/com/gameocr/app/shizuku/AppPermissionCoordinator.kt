@@ -3,6 +3,7 @@ package com.gameocr.app.shizuku
 import android.content.Context
 import android.os.Process
 import android.provider.Settings
+import com.gameocr.app.capture.RootShell
 import com.gameocr.app.trigger.AccessibilityServiceStatus
 import com.gameocr.app.trigger.GameOcrAccessibilityService
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -17,6 +18,7 @@ import timber.log.Timber
 class AppPermissionCoordinator @Inject constructor(
     @ApplicationContext private val context: Context,
     private val shizuku: ShizukuManager,
+    private val rootShell: RootShell,
 ) {
     private val mutex = Mutex()
 
@@ -31,7 +33,20 @@ class AppPermissionCoordinator @Inject constructor(
         )
     }
 
-    /** Manual accessibility entries must open Settings immediately if Shizuku is not ready. */
+    /** A tap on an accessibility entry reuses existing authorization only. */
+    suspend fun enableAccessibilityIfReady(): Boolean {
+        val result = if (rootShell.isGranted) configureRootIfReady() else configureIfReady()
+        return result.accessibilityConnected
+    }
+
+    suspend fun configureRootIfReady(): AppPermissionResult = configureUsing(
+        ensureReady = { rootShell.isGranted },
+        grantOverlay = { user ->
+            rootShell.runPermissionIfGranted(overlayPermissionAppOpsCommand(context.packageName, user)) != null
+        },
+        settingsCommand = rootShell::runPermissionIfGranted,
+    )
+
     suspend fun configureIfReady(): AppPermissionResult {
         // Do not wait behind another grant operation when Shizuku is already unavailable.
         if (!hasReadyShizuku()) return currentState().result()
@@ -41,33 +56,36 @@ class AppPermissionCoordinator @Inject constructor(
     private fun hasReadyShizuku() =
         shizuku.isServiceRunning() && shizuku.hasPermission() && shizuku.shellPrivilegeOk.value
 
-    private suspend fun configure(requireAlreadyReady: Boolean): AppPermissionResult = mutex.withLock {
+    private suspend fun configure(requireAlreadyReady: Boolean) = configureUsing(
+        ensureReady = {
+            if (requireAlreadyReady) {
+                shizuku.verifyShellPrivilegeAsync()
+                hasReadyShizuku()
+            } else {
+                shizuku.ensureReady()
+            }
+        },
+        grantOverlay = { user -> shizuku.grantOverlayPermission(context.packageName, user) },
+        settingsCommand = shizuku::executeSettingsCommand,
+    )
+
+    private suspend fun configureUsing(
+        ensureReady: suspend () -> Boolean,
+        grantOverlay: suspend (String) -> Boolean,
+        settingsCommand: suspend (Array<String>) -> String?,
+    ): AppPermissionResult = mutex.withLock {
         val userId = Process.myUid() / 100_000
         prepareMissingAppPermissions(
             readState = ::currentState,
-            ensureShizukuReady = {
-                if (requireAlreadyReady) {
-                    shizuku.verifyShellPrivilegeAsync()
-                    hasReadyShizuku()
-                } else {
-                    shizuku.ensureReady()
-                }
-            },
-            grantOverlay = {
-                shizuku.grantOverlayPermission(context.packageName, userId.toString())
-            },
+            ensureBackendReady = ensureReady,
+            grantOverlay = { grantOverlay(userId.toString()) },
             enableAccessibility = {
-                val previous = shizuku.executeSettingsCommand(accessibilitySettingsCommand(userId))
-                if (previous != null) {
-                    val merged = withAccessibilityService(previous, context.packageName,
-                        GameOcrAccessibilityService::class.java.name)
-                    shizuku.executeSettingsCommand(accessibilitySettingsCommand(userId, merged)) != null
-                } else {
-                    false
-                }
+                ensureAccessibilityServiceListed(
+                    userId, context.packageName, GameOcrAccessibilityService::class.java.name, settingsCommand,
+                )
             },
         ).also {
-            Timber.i("[shizuku-permissions] overlay=%s accessibilityConnected=%s",
+            Timber.i("[app-permissions] overlay=%s accessibilityConnected=%s",
                 it.overlayGranted, it.accessibilityConnected)
         }
     }

@@ -2,7 +2,6 @@ package com.gameocr.app.ocr
 
 import java.security.MessageDigest
 import kotlin.random.Random
-import kotlin.system.measureNanoTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -43,7 +42,6 @@ class MangaTextMaskEquivalenceTest {
         cases.forEach { case ->
             val analysis = analyze(case, 164, 112)
             val hash = hash(analysis.textEraseMask)
-            println("MASK_GOLDEN ${case.name} $hash pixels=${analysis.textEraseMask.count { it }}")
             assertEquals(case.name, 164 * 112, analysis.textEraseMask.size)
             assertEquals(case.name, GOLDEN_HASHES.getValue(case.name), hash)
             assertTrue(case.name, analysis.bubbles.isEmpty())
@@ -51,20 +49,20 @@ class MangaTextMaskEquivalenceTest {
     }
 
     @Test
-    fun maskAnalysis_boundedDiagnosticBenchmark() {
+    fun largeMaskMatchesGoldenPixels() {
+        assertEquals(
+            "cbd37af0e1af4f7fc0e4407ccd815fd33b94b4b3018061b2c3bf8e0fa8f3c181",
+            largeMaskHash(),
+        )
+    }
+
+    internal fun largeMaskHash(): String {
         val case = Case("large", 0xFFE8E8E8.toInt(), 0xFF232323.toInt(), polygons = listOf(
             rect(40f, 45f, 440f, 200f), rect(460f, 45f, 950f, 200f),
             rect(50f, 250f, 240f, 370f), rect(270f, 250f, 540f, 370f),
             rect(550f, 250f, 790f, 370f), rect(130f, 410f, 790f, 690f),
         ))
-        repeat(3) { analyze(case, 1019, 765) }
-        val hashes = mutableSetOf<String>()
-        val samples = List(7) {
-            measureNanoTime { hashes += hash(analyze(case, 1019, 765).textEraseMask) } / 1_000_000.0
-        }.sorted()
-        assertEquals(1, hashes.size)
-        assertEquals("cbd37af0e1af4f7fc0e4407ccd815fd33b94b4b3018061b2c3bf8e0fa8f3c181", hashes.single())
-        println("MASK_BENCH medianMs=${samples[samples.size / 2]} samples=$samples hash=${hashes.single()}")
+        return hash(analyze(case, 1019, 765).textEraseMask)
     }
 
     private fun analyze(case: Case, width: Int, height: Int): MangaMaskDebugAnalyzer.Analysis {

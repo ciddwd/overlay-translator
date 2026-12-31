@@ -2,12 +2,10 @@ package com.gameocr.app.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -17,18 +15,13 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.CenterFocusWeak
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -144,7 +137,6 @@ internal fun CaptureMethodRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CaptureMethodSheet(
     selected: CaptureStartMode?,
@@ -157,62 +149,36 @@ internal fun CaptureMethodSheet(
     onSelect: (CaptureStartMode?) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface,
+    HomeOptionSheet(
+        title = stringResource(R.string.main_capture_method),
+        onDismiss = onDismiss,
+        hint = if (locked) stringResource(R.string.main_capture_method_locked) else null,
+        optionsModifier = Modifier.selectableGroup(),
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    stringResource(R.string.main_capture_method),
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleLarge,
-                )
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, stringResource(R.string.common_close))
-                }
-            }
-            if (locked) {
-                Text(
-                    stringResource(R.string.main_capture_method_locked),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 12.dp),
-                )
-            } else {
-                Spacer(Modifier.height(12.dp))
-            }
-            Column(
-                modifier = Modifier.selectableGroup(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                captureMethodSheetOptions.forEach { option ->
-                    val enabled = !locked && captureMethodOptionEnabled(option, shizukuAvailability, sdk, rootAccess)
-                    CaptureMethodOption(
-                        title = when (option) {
-                            null -> stringResource(R.string.main_capture_auto)
-                            else -> captureStartModeLabel(option)
-                        },
-                        detail = when (option) {
-                            null -> stringResource(R.string.main_capture_auto_desc) + " " +
-                                stringResource(R.string.main_capture_auto_now, captureStartModeLabel(autoResolved))
-                            CaptureStartMode.ACCESSIBILITY ->
-                                if (sdk < 30) stringResource(R.string.main_capture_a11y_unsupported)
-                                else stringResource(
-                                    captureStartModeHintRes(option, false, shizukuAvailability, accessibilityEnabled, rootAccess)
-                                )
-                            else -> stringResource(
-                                captureStartModeHintRes(option, false, shizukuAvailability, accessibilityEnabled, rootAccess)
-                            )
-                        },
-                        recommended = option == null,
-                        selected = option == selected,
-                        enabled = enabled,
-                        onClick = { onSelect(option) },
+        captureMethodSheetOptions.forEach { option ->
+            val enabled = !locked && captureMethodOptionEnabled(option, shizukuAvailability, sdk, rootAccess)
+            CaptureMethodOption(
+                title = when (option) {
+                    null -> stringResource(R.string.main_capture_auto)
+                    else -> captureStartModeLabel(option)
+                },
+                detail = when (option) {
+                    null -> stringResource(R.string.main_capture_auto_desc) + " " +
+                        stringResource(R.string.main_capture_auto_now, captureStartModeLabel(autoResolved))
+                    CaptureStartMode.ACCESSIBILITY ->
+                        if (sdk < 30) stringResource(R.string.main_capture_a11y_unsupported)
+                        else stringResource(
+                            captureStartModeHintRes(option, false, shizukuAvailability, accessibilityEnabled, rootAccess)
+                        )
+                    else -> stringResource(
+                        captureStartModeHintRes(option, false, shizukuAvailability, accessibilityEnabled, rootAccess)
                     )
-                }
-            }
+                },
+                recommended = option == null,
+                selected = option == selected,
+                enabled = enabled,
+                onClick = { onSelect(option) },
+            )
         }
     }
 }
@@ -227,15 +193,7 @@ private fun CaptureMethodOption(
     onClick: () -> Unit,
 ) {
     val alpha = if (enabled || selected) 1f else 0.45f
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = if (selected) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            if (selected) 2.dp else 1.dp,
-            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-        ),
-    ) {
+    HomeOptionCard(selected = selected) {
         Row(
             modifier = Modifier
                 .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)

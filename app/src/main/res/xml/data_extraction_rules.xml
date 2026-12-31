@@ -2,8 +2,11 @@
 <data-extraction-rules>
     <cloud-backup>
         <include domain="sharedpref" path="." />
+        <!-- Token usage history (Logs > Billing). Single-file DB: journal mode TRUNCATE. -->
+        <include domain="database" path="token-usage.db" />
     </cloud-backup>
     <device-transfer>
         <include domain="sharedpref" path="." />
+        <include domain="database" path="token-usage.db" />
     </device-transfer>
 </data-extraction-rules>

@@ -9,6 +9,8 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
 import com.gameocr.app.R
+import com.gameocr.app.data.DeepSeekTools
+import com.gameocr.app.data.DeepSeekTtsVoice
 import com.gameocr.app.data.MimoTtsModel
 import com.gameocr.app.data.Settings
 import com.gameocr.app.data.TtsHttpResponseMode
@@ -18,6 +20,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -28,6 +32,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -188,6 +194,18 @@ class HttpTtsEngine @Inject constructor(
                     readBodyBytes(body, MAX_TTS_JSON_BYTES).toString(Charsets.UTF_8),
                     json,
                 )
+                // The service streams WAV while synthesizing and cuts the stream on failure, so a
+                // read error or short body after HTTP 200 is a synthesis failure, never playable audio.
+                TtsResponseKind.DEEPSEEK_WAV -> {
+                    val bytes = try {
+                        readBodyBytes(body, MAX_TTS_AUDIO_BYTES)
+                    } catch (error: java.io.IOException) {
+                        throw DeepSeekTtsInterruptedException(appContext.getString(R.string.err_deepseek_tts_interrupted), error)
+                    }
+                    val wav = finalizeDeepSeekWav(bytes)
+                        ?: throw DeepSeekTtsInterruptedException(appContext.getString(R.string.err_deepseek_tts_interrupted))
+                    TtsAudioPayload(bytes = wav, mimeType = "audio/wav")
+                }
             }
             if (payload.bytes.isEmpty()) throw RuntimeException("TTS audio response is empty")
             if (payload.bytes.size > MAX_TTS_AUDIO_BYTES) {
@@ -254,6 +272,23 @@ class HttpTtsEngine @Inject constructor(
             accept = "application/json",
             responseKind = TtsResponseKind.MIMO_JSON_BASE64,
         )
+        TtsProvider.DEEPSEEK -> {
+            val apiKey = settings.deepSeekToolsApiKey.trim().ifBlank {
+                throw IllegalStateException(appContext.getString(R.string.err_deepseek_tools_no_key))
+            }
+            val body = buildDeepSeekTtsPayload(text, settings.ttsDeepSeekVoice)
+            if (deepSeekTtsBilledChars(text) > DeepSeekTools.TTS_MAX_BILLED_CHARS ||
+                body.toByteArray(Charsets.UTF_8).size > DeepSeekTools.TTS_MAX_BODY_BYTES) {
+                throw IllegalStateException(appContext.getString(R.string.err_deepseek_tts_text_too_long))
+            }
+            TtsRequestSpec(
+                endpoint = DeepSeekTools.TTS_URL,
+                bearerToken = apiKey,
+                body = body,
+                accept = "audio/wav",
+                responseKind = TtsResponseKind.DEEPSEEK_WAV,
+            )
+        }
         TtsProvider.SYSTEM -> throw IllegalArgumentException("System TTS is not an HTTP provider")
     }
 
@@ -316,7 +351,7 @@ class HttpTtsEngine @Inject constructor(
                 stopPlayerOnMain()
                 val nextPlayer = MediaPlayer()
                 try {
-                    nextPlayer.setDataSource(file.absolutePath)
+                    file.inputStream().use { input -> nextPlayer.setDataSource(input.fd) }
                     nextPlayer.setOnCompletionListener { completed ->
                         if (player === completed) {
                             runCatching { playerLoudnessEnhancer?.release() }
@@ -448,6 +483,56 @@ private enum class TtsResponseKind {
     VOLCENGINE_JSON_CHUNKS,
     MINIMAX_JSON_HEX,
     MIMO_JSON_BASE64,
+    DEEPSEEK_WAV,
+}
+
+internal class DeepSeekTtsInterruptedException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+
+internal fun buildDeepSeekTtsPayload(text: String, voice: DeepSeekTtsVoice): String = buildJsonObject {
+    put("text", text)
+    put("voice_id", voice.apiId)
+    put("format", "wav")
+}.toString()
+
+/** DeepSeek bills a Chinese (Han) character as 2 and every other character as 1. */
+internal fun deepSeekTtsBilledChars(text: String): Int {
+    var total = 0
+    var i = 0
+    while (i < text.length) {
+        val cp = text.codePointAt(i)
+        total += if (Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN) 2 else 1
+        i += Character.charCount(cp)
+    }
+    return total
+}
+
+/**
+ * Finalize RIFF sizes in-place after a successful HTTP body read. A streamed header may
+ * contain placeholder lengths that a file-based Android decoder cannot use.
+ */
+internal fun finalizeDeepSeekWav(bytes: ByteArray): ByteArray? {
+    fun tag(at: Int, value: String) = String(bytes, at, 4, Charsets.US_ASCII) == value
+    if (bytes.size < 12 || !tag(0, "RIFF") || !tag(8, "WAVE")) return null
+    val header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+    var offset = 12
+    var hasFormat = false
+    while (offset + 8 <= bytes.size) {
+        val size = header.getInt(offset + 4).toLong() and 0xFFFFFFFFL
+        val start = offset + 8
+        if (tag(offset, "data")) {
+            val available = bytes.size - start
+            val dataSize = if (size == 0L || size == 0xFFFFFFFFL) available.toLong() else size
+            if (!hasFormat || dataSize <= 0 || dataSize > available) return null
+            header.putInt(4, bytes.size - 8)
+            header.putInt(offset + 4, dataSize.toInt())
+            return bytes
+        }
+        val next = start + size + (size and 1)
+        if (next > bytes.size) return null
+        if (tag(offset, "fmt ") && size >= 16L) hasFormat = true
+        offset = next.toInt()
+    }
+    return null
 }
 
 private fun readBodyBytes(body: ResponseBody, maxBytes: Long): ByteArray {

@@ -1,8 +1,10 @@
 package com.gameocr.app.translate
 
+import com.gameocr.app.billing.TokenUsageRecorder
 import com.gameocr.app.data.Settings
 import com.gameocr.app.data.RuntimeTranslationPromptContext
 import com.gameocr.app.BuildConfig
+import com.gameocr.app.llm.LlamaMultiSequence
 import com.gameocr.app.llm.LlamaTemplateGeneration
 import com.gameocr.app.llm.LlamaPromptMetrics
 import com.gameocr.app.llm.LocalLlmSamplingPolicy
@@ -22,8 +24,9 @@ import timber.log.Timber
 abstract class GgufLocalTranslator(
     holder: LlamaEngineHolder,
     private val translationCache: TranslationCache,
-    performanceDiagnostics: RuntimePerformanceDiagnostics,
-) : LocalLlamaTranslator(holder, translationCache, performanceDiagnostics) {
+    private val performanceDiagnostics: RuntimePerformanceDiagnostics,
+    tokenUsageRecorder: TokenUsageRecorder,
+) : LocalLlamaTranslator(holder, translationCache, performanceDiagnostics, tokenUsageRecorder) {
     override val systemPrompt: String? = null
     override val bufferGeneratedOutputUntilValidated = true
     override fun nativeContextSize(settings: Settings): Int = settings.localLlmContextSize.coerceIn(512, 4096)
@@ -78,10 +81,14 @@ abstract class GgufLocalTranslator(
         holder.withManagedEngineSession(modelKind, snapshot, systemPrompt, nativeContextSize(snapshot)) {
             val metadata = LlamaTemplateGeneration.metadata()
             check(metadata.chatTemplate.isNotBlank())
-            Timber.tag("LocalLlmPerf").i("GGUF architecture=%s quantization=%s recurrent=%s hybrid=%s sequences=%d",
-                metadata.architecture, metadata.quantization, metadata.recurrent, metadata.hybrid, metadata.sequenceCapacity)
+            Timber.tag("LocalLlmPerf").i("GGUF model=%s architecture=%s quantization=%s recurrent=%s hybrid=%s sequences=%d",
+                snapshot.runtimeLocalModelName ?: modelKind.displayName, metadata.architecture, metadata.quantization,
+                metadata.recurrent, metadata.hybrid, metadata.sequenceCapacity)
             val work = pending.values.map { it.first() }
-            val plans = LocalLlmNativeBatchPolicy.plan(work,
+            val width = LocalLlmNativeBatchPolicy.selectedBatchSize(
+                BuildConfig.LOCAL_LLM_BATCH_SIZE, metadata.sequenceCapacity)
+            val plans = LocalLlmNativeBatchPolicy.plan(
+                items = groupLocalPrompts(work, width) { sources[it].length },
                 requestedBatchSize = BuildConfig.LOCAL_LLM_BATCH_SIZE,
                 configuredContextTokens = snapshot.localLlmContextSize,
                 engineContextTokens = LlamaPromptMetrics.contextSizeTokens(),
@@ -89,49 +96,86 @@ abstract class GgufLocalTranslator(
                 nativeSequenceCapacity = metadata.sequenceCapacity,
                 maxNewTokensPerItem = snapshot.localLlmMaxNewTokens,
                 promptTokenCount = { LlamaPromptMetrics.countUserPromptTokens(prompts[it]) })
+            var accumulatedMetrics: LlamaMultiSequence.Metrics? = null
+            suspend fun generate(
+                prompts: List<String>, maxTokens: Int,
+                onComplete: ((Int, LlamaTemplateGeneration.Result) -> Unit)? = null,
+            ): List<LlamaTemplateGeneration.Result> {
+                val startedAt = SystemClock.elapsedRealtime()
+                val batch = LlamaTemplateGeneration.generate(
+                    prompts, maxTokens, snapshot.localLlmContextSize,
+                    collectMetrics = true,
+                    onComplete = onComplete,
+                )
+                batch.metrics?.let { metrics ->
+                    recordLocalUsage(snapshot, startedAt, metrics.inputTokens, metrics.outputTokens)
+                    if (!performanceDiagnostics.isPerformanceOverlayEnabled()) return@let
+                    val total = accumulatedMetrics?.plus(metrics) ?: metrics
+                    accumulatedMetrics = total
+                    performanceDiagnostics.recordLlmInferencePhases(
+                        initMs = total.initMs,
+                        prefillMs = total.prefillMs,
+                        decodeMs = total.decodeMs,
+                        totalMs = total.totalMs,
+                        inputTokens = total.inputTokens,
+                        outputTokens = total.outputTokens,
+                    )
+                }
+                return batch.outputs
+            }
+            data class PendingRecovery(val index: Int, val initial: LlamaTemplateGeneration.Result, val started: Long)
+            val recoveries = mutableListOf<PendingRecovery>()
+            fun publishResult(index: Int, output: LlamaTemplateGeneration.Result, started: Long, recovered: Boolean) {
+                // A still-truncated answer is shown with an ellipsis but never cached as complete.
+                val truncated = !output.successful && output.finish == "output_limit"
+                val text = if (truncated) GgufOutputLimitPolicy.partialText(output.text)
+                    else output.text.trim().takeIf { output.successful && it.isNotEmpty() }
+                if (truncated) Timber.tag("LocalLlmPerf").w(
+                    "GGUF output truncated at %d tokens; raise the model's max output to translate long text", output.tokens)
+                if (text != null && !recovered && !truncated) translationCache.put(keys[index], text, snapshot)
+                Timber.tag("LocalLlmPerf").i("GGUF result finish=%s tokens=%d elapsedMs=%d",
+                    output.finish, output.tokens, SystemClock.elapsedRealtime() - started)
+                pending.getValue(keys[index]).forEach { publish(it, text, SystemClock.elapsedRealtime() - started) }
+            }
             for (plan in plans) {
                 currentCoroutineContext().ensureActive()
                 val started = SystemClock.elapsedRealtime()
-                val generated = LlamaTemplateGeneration.generate(plan.items.map { prompts[it] },
-                    snapshot.localLlmMaxNewTokens, snapshot.localLlmContextSize)
-                for ((offset, index) in plan.items.withIndex()) {
-                    currentCoroutineContext().ensureActive()
-                    var output = generated[offset]
-                    var recovered = false
-                    // Output budget hit: one retry with a larger budget while the context has room.
-                    if (output.finish == "output_limit" && snapshot.retryFailedTranslation) {
-                        GgufOutputLimitPolicy.extendedBudget(snapshot.localLlmMaxNewTokens, snapshot.localLlmContextSize,
-                            LlamaPromptMetrics.countUserPromptTokens(prompts[index]))?.let { budget ->
-                            output = LlamaTemplateGeneration.generate(listOf(prompts[index]), budget,
-                                snapshot.localLlmContextSize).single()
-                        }
+                val delivery = SequenceDelivery(plan.items)
+                fun accept(offset: Int, output: LlamaTemplateGeneration.Result) {
+                    delivery.once(offset) { index ->
+                        if (output.successful) publishResult(index, output, started, recovered = false)
+                        else recoveries += PendingRecovery(index, output, started)
                     }
-                    // One bounded retry; never cache an incomplete or cancelled result. Preserve
-                    // hard constraints, but omit optional background on the recovery attempt.
-                    if (!output.successful && snapshot.retryFailedTranslation &&
-                        output.finish in setOf("empty", "parse_error", "unexpected_tool", "error", "input_limit")) {
-                        val recoverySettings = snapshot.copy(
-                            runtimeTranslationPromptContext = snapshot.runtimeTranslationPromptContext.copy(
-                                currentApplication = null, currentPage = emptyList(), previousFrame = emptyList()))
-                        val recovery = managedRuntimePrompt(buildUserPrompt(sources[index], recoverySettings), recoverySettings, sources[index])
-                        if (output.finish != "input_limit" || recovery != prompts[index]) {
-                            recovered = true
-                            output = LlamaTemplateGeneration.generate(listOf(recovery), snapshot.localLlmMaxNewTokens,
-                                snapshot.localLlmContextSize).single()
-                        }
-                    }
-                    currentCoroutineContext().ensureActive()
-                    // A still-truncated answer is shown with an ellipsis but never cached as complete.
-                    val truncated = !output.successful && output.finish == "output_limit"
-                    val text = if (truncated) GgufOutputLimitPolicy.partialText(output.text)
-                        else output.text.trim().takeIf { output.successful && it.isNotEmpty() }
-                    if (truncated) Timber.tag("LocalLlmPerf").w(
-                        "GGUF output truncated at %d tokens; raise the model's max output to translate long text", output.tokens)
-                    if (text != null && !recovered && !truncated) translationCache.put(keys[index], text, snapshot)
-                    Timber.tag("LocalLlmPerf").i("GGUF result finish=%s tokens=%d elapsedMs=%d",
-                        output.finish, output.tokens, SystemClock.elapsedRealtime() - started)
-                    pending.getValue(keys[index]).forEach { publish(it, text, SystemClock.elapsedRealtime() - started) }
                 }
+                val generated = generate(plan.items.map { prompts[it] }, snapshot.localLlmMaxNewTokens, ::accept)
+                generated.forEachIndexed(::accept)
+            }
+            for ((index, initial, started) in recoveries) {
+                currentCoroutineContext().ensureActive()
+                var output = initial
+                var recovered = false
+                // Output budget hit: one retry with a larger budget while the context has room.
+                if (output.finish == "output_limit" && snapshot.retryFailedTranslation) {
+                    GgufOutputLimitPolicy.extendedBudget(snapshot.localLlmMaxNewTokens, snapshot.localLlmContextSize,
+                        LlamaPromptMetrics.countUserPromptTokens(prompts[index]))?.let { budget ->
+                        output = generate(listOf(prompts[index]), budget).single()
+                    }
+                }
+                // One bounded retry; never cache an incomplete or cancelled result. Preserve
+                // hard constraints, but omit optional background on the recovery attempt.
+                if (!output.successful && snapshot.retryFailedTranslation &&
+                    output.finish in setOf("empty", "parse_error", "unexpected_tool", "error", "input_limit")) {
+                    val recoverySettings = snapshot.copy(
+                        runtimeTranslationPromptContext = snapshot.runtimeTranslationPromptContext.copy(
+                            currentApplication = null, currentPage = emptyList(), previousFrame = emptyList()))
+                    val recovery = managedRuntimePrompt(buildUserPrompt(sources[index], recoverySettings), recoverySettings, sources[index])
+                    if (output.finish != "input_limit" || recovery != prompts[index]) {
+                        recovered = true
+                        output = generate(listOf(recovery), snapshot.localLlmMaxNewTokens).single()
+                    }
+                }
+                currentCoroutineContext().ensureActive()
+                publishResult(index, output, started, recovered)
             }
         }
         holder.touch()
@@ -141,7 +185,8 @@ abstract class GgufLocalTranslator(
 
 @Singleton
 class IndexTranslateTranslator @Inject constructor(holder: LlamaEngineHolder, cache: TranslationCache,
-    diagnostics: RuntimePerformanceDiagnostics) : GgufLocalTranslator(holder, cache, diagnostics) {
+    diagnostics: RuntimePerformanceDiagnostics, tokenUsageRecorder: TokenUsageRecorder,
+) : GgufLocalTranslator(holder, cache, diagnostics, tokenUsageRecorder) {
     override val modelKind = LlmModelKind.INDEX_TRANSLATE_2B_Q4_K_M
     override fun buildUserPrompt(source: String, settings: Settings): String =
         IndexTranslatePromptPolicy.build(source, settings.targetLang, settings.sourceLang,
@@ -165,11 +210,14 @@ internal object GgufOutputLimitPolicy {
 class GenericLocalTranslator @Inject constructor(holder: LlamaEngineHolder, cache: TranslationCache,
     diagnostics: RuntimePerformanceDiagnostics,
     private val languageIdentifier: com.gameocr.app.ocr.OcrTextLanguageIdentifier,
-) : GgufLocalTranslator(holder, cache, diagnostics) {
+    tokenUsageRecorder: TokenUsageRecorder,
+) : GgufLocalTranslator(holder, cache, diagnostics, tokenUsageRecorder) {
     override val modelKind = LlmModelKind.QWEN3_0_6B_Q8_0
-    override fun buildUserPrompt(source: String, settings: Settings): String =
-        if (runtimeModelKind(settings) == LlmModelKind.TRANSLATEGEMMA_4B_Q4_K_M)
-            TranslateGemmaPromptPolicy.build(source, settings) else GenericLocalPromptPolicy.build(source, settings)
+    override fun buildUserPrompt(source: String, settings: Settings): String = when (runtimeModelKind(settings)) {
+        LlmModelKind.TRANSLATEGEMMA_4B_Q4_K_M -> TranslateGemmaPromptPolicy.build(source, settings)
+        LlmModelKind.HY_MT3_1_8B_Q4_K_M -> GenericLocalPromptPolicy.buildHyMt3(source, settings)
+        else -> GenericLocalPromptPolicy.build(source, settings)
+    }
 
     override fun managedRuntimePrompt(basePrompt: String, settings: Settings, source: String?): String =
         if (runtimeModelKind(settings) == LlmModelKind.TRANSLATEGEMMA_4B_Q4_K_M) basePrompt
@@ -208,6 +256,12 @@ class GenericLocalTranslator @Inject constructor(holder: LlamaEngineHolder, cach
 }
 
 internal object GenericLocalPromptPolicy {
+    fun buildHyMt3(source: String, settings: Settings): String {
+        val target = IndexTranslatePromptPolicy.languageName(settings.targetLang)
+        return contextSection(source, settings) +
+            "将以下文本翻译为${target}，注意只需要输出翻译后的结果，不要额外解释：\n$source"
+    }
+
     fun build(source: String, settings: Settings): String = buildString {
         append("Translate the following text into ")
         append(IndexTranslatePromptPolicy.languageName(settings.targetLang)).append(".\n")

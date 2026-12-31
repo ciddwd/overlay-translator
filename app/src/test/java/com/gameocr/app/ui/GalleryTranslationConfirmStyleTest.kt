@@ -1,7 +1,6 @@
 package com.gameocr.app.ui
 
 import java.io.File
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -36,7 +35,7 @@ class GalleryTranslationConfirmStyleTest {
             ),
             OrderCase(
                 "add image tile follows selected thumbnails",
-                "previewUris.forEachIndexed",
+                "itemsIndexed(previewUris",
                 "GalleryAddImageTile(",
             ),
         ).forEach { case ->
@@ -51,14 +50,6 @@ class GalleryTranslationConfirmStyleTest {
         )
 
         listOf(
-            RemovedCase(
-                "image ordering toggle is removed",
-                "GalleryImportOrderToggle(",
-            ),
-            RemovedCase(
-                "image selection is never reordered",
-                "sortEntries(",
-            ),
             RemovedCase(
                 "obsolete export-only translated image hint is removed",
                 "R.string.gallery_confirm_output",
@@ -121,35 +112,7 @@ class GalleryTranslationConfirmStyleTest {
     }
 
     @Test
-    fun `selected image grid fills phone and tablet widths then wraps`() {
-        data class Case(
-            val name: String,
-            val availableWidthDp: Float,
-            val expectedColumns: Int,
-            val expectedItemWidthDp: Float,
-        )
-
-        listOf(
-            Case("narrow phone", 280f, 2, 136f),
-            Case("regular phone", 328f, 3, 104f),
-            Case("large phone", 400f, 3, 128f),
-            Case("small tablet", 600f, 5, 113.6f),
-            Case("large tablet", 840f, 8, 98f),
-            Case("invalid width", 0f, 1, 0f),
-        ).forEach { case ->
-            val columns = galleryThumbnailColumnCount(case.availableWidthDp)
-            assertEquals(case.name, case.expectedColumns, columns)
-            assertEquals(
-                case.name,
-                case.expectedItemWidthDp,
-                galleryThumbnailWidthDp(case.availableWidthDp, columns),
-                0.001f,
-            )
-        }
-    }
-
-    @Test
-    fun `selected image grid uses a full width wrapping flow layout`() {
+    fun `selected image grid scrolls every image and supports reordering before submission`() {
         val source = sourceFile(
             "src/main/java/com/gameocr/app/ui/GalleryTranslationScreens.kt"
         ).readText()
@@ -165,12 +128,17 @@ class GalleryTranslationConfirmStyleTest {
 
         listOf(
             Case("reads the available width", "BoxWithConstraints("),
-            Case("wraps thumbnails onto more rows", "FlowRow("),
-            Case("fills the available row width", "Modifier.fillMaxWidth()"),
-            Case("limits each row to the calculated columns", "maxItemsInEachRow = columnCount"),
+            Case("lazily wraps thumbnails onto more rows", "LazyVerticalGrid("),
+            Case("uses equal-width columns", "GridCells.Fixed(columnCount)"),
             Case("calculates responsive columns", "galleryThumbnailColumnCount(maxWidth.value)"),
-            Case("calculates an equal item width", "galleryThumbnailWidthDp("),
-            Case("keeps stable thumbnail identity", "key(uri)"),
+            Case("shows images beyond the per-task limit", "previewUris = remember(selectedUris) { selectedUris.distinct() }"),
+            Case("keeps stable thumbnail identity", "key = { _, uri -> uri }"),
+            Case("offers a sort menu", "GalleryImportSortMenu("),
+            Case("shows the menu for any source with multiple images", "if (previewUris.size > 1)"),
+            Case("enables file sorting based on metadata", "hasNames = sortEntries.any { it.name.isNotBlank() }"),
+            Case("enables time sorting based on metadata", "hasDates = sortEntries.any { it.dateMs > 0 }"),
+            Case("starts dragging from a long press", "awaitLongPressOrCancellation(down.id)"),
+            Case("applies the moved order to the task selection", "onSelectionChanged(moved)"),
             Case("keeps add images after thumbnails", "GalleryAddImageTile("),
         ).forEach { case ->
             assertTrue(case.name, screen.contains(case.marker))
@@ -200,7 +168,6 @@ class GalleryTranslationConfirmStyleTest {
             assertTrue(case.name, tile.contains(case.marker))
         }
     }
-
 
     private fun sourceFile(path: String): File =
         listOf(File(path), File("app", path)).firstOrNull(File::isFile)

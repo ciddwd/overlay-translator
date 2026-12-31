@@ -98,6 +98,37 @@ class PresetCredentialRepositoryTest {
     }
 
     @Test
+    fun switchingBackToInitialPresetRestoresTtsAndMatchesTheCommittedSettings() = runBlocking {
+        val repo = Fixture().repo()
+        val initial = Settings(ttsEnabled = false, translatorEngine = TranslatorEngine.LOCAL_SAKURA)
+        val voice = initial.copy(
+            ttsEnabled = true,
+            ttsProvider = TtsProvider.GENERIC_HTTP,
+            ttsHttpBaseUrl = "https://speech.example",
+            ttsHttpBearerToken = "test-voice",
+        )
+        val first = preset("custom_onboarding_initial", initial)
+        val second = preset("voice", voice)
+        repo.saveSetupPreset(transform = { initial }, create = { first })
+        repo.update { it.copy(ttsHttpBaseUrl = voice.ttsHttpBaseUrl) }
+        repo.saveTranslationPreset(second, voice)
+        for (target in listOf(first, second, first)) {
+            val before = repo.get()
+            val applied = requireNotNull(repo.applyTranslationPreset(target.id))
+            assertEquals(target.id, applied.activeTranslationPresetId)
+            assertEquals(target.ttsEnabled, applied.ttsEnabled)
+            assertTrue(TranslationPresetCatalog.matchesSettings(target, applied))
+            assertTrue(target.id in repo.matchingCredentialPresetIds(applied))
+            assertFalse(TranslationPresetCatalog.matchesSettings(target, applied.copy(ttsEnabled = before.ttsEnabled)))
+            if (applied.ttsEnabled) {
+                assertEquals(TtsProvider.GENERIC_HTTP, applied.ttsProvider)
+                val edited = applied.copy(ttsHttpBearerToken = "other")
+                assertFalse(target.id in repo.matchingCredentialPresetIds(edited))
+            }
+        }
+    }
+
+    @Test
     fun encryptionFailure_abortsTheWholePresetSaveAndKeepsOriginalCredentials() = runBlocking {
         val fixture = Fixture()
         val repo = fixture.repo()
@@ -256,6 +287,41 @@ class PresetCredentialRepositoryTest {
         assertEquals(cloud.anthropicBaseUrl, repo.get().anthropicBaseUrl)
         assertEquals(cloud.anthropicApiKey, repo.get().anthropicApiKey)
     }
+
+    @Test
+    fun deletingBuiltInPresetPersistsAndClearsOnlyItsSelection() = runBlocking {
+        val fixture = Fixture()
+        val repo = fixture.repo()
+        val builtInId = TranslationPresetCatalog.BUILTIN_MANGA_JA_ZH
+        val ownSettings = Settings(sourceLang = "en", targetLang = "zh-CN")
+        val custom = preset("my-preset", ownSettings)
+        repo.saveTranslationPreset(custom, ownSettings)
+        assertNotNull(TranslationPresetCatalog.find(repo.get(), builtInId))
+
+        val applied = requireNotNull(repo.applyTranslationPreset(builtInId))
+        repeat(2) { repo.update { TranslationPresetCatalog.delete(it, builtInId) } }
+
+        val reopened = fixture.repo()
+        val restored = reopened.get()
+        assertTrue(restored.builtInMangaPresetDeleted)
+        assertEquals("", restored.activeTranslationPresetId)
+        assertEquals(applied.translatorEngine, restored.translatorEngine)
+        assertEquals(applied.sourceLang, restored.sourceLang)
+        assertEquals(applied.targetLang, restored.targetLang)
+        assertEquals(listOf(custom.id), TranslationPresetCatalog.all(restored).map { it.id })
+        assertNull(reopened.applyTranslationPreset(builtInId))
+
+        reopened.update { it.copy(activeTranslationPresetId = builtInId) }
+        assertEquals("", reopened.get().activeTranslationPresetId)
+        val imported = SettingsFieldPolicy.applyPortable(restored, Settings())
+        assertTrue(imported.builtInMangaPresetDeleted)
+        assertFalse(SettingsFieldPolicy.encodePortable(restored).containsKey("builtInMangaPresetDeleted"))
+
+        assertNotNull(reopened.applyTranslationPreset(custom.id))
+        reopened.update { TranslationPresetCatalog.delete(it, builtInId) }
+        assertEquals(custom.id, reopened.get().activeTranslationPresetId)
+    }
+
 
     private fun preset(id: String, source: Settings) = TranslationPresetCatalog.fromSettings(id, id, id, source)
 

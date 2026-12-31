@@ -80,7 +80,7 @@ class ProcessTextTranslateActivity : ComponentActivity() {
         val translatingLabel = getString(R.string.process_text_translating)
         val failedLabel = getString(R.string.process_text_translate_failed)
         val engineFailedFmt = getString(R.string.log_msg_translate_failed_format)
-        appScope.launch {
+        logRepository.launchTask(appScope, LogRepository.TaskKind.PROCESS_TEXT) {
             val settings = settingsRepository.get()
             val speechEngine = ttsEngine
             val speechLogRepository = logRepository

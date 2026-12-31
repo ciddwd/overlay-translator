@@ -16,7 +16,7 @@ class TranslationRequestAuditWiringTest {
 
         data class Case(val name: String, val content: String, val marker: String)
         listOf(
-            Case("release builds are excluded", audit, "!BuildConfig.DEBUG"),
+            Case("release builds are excluded", audit, "!BuildConfig.DEV_BUILD"),
             Case("audit has one count header", audit, "outbound request=%s engine=%s kind=%s stream=%s"),
             Case("audit logs ordered body parts", audit, "bodyPart=%d/%d body=%s"),
             Case("response audit has one count header", audit, "inbound request=%s engine=%s kind=translation_batch bodyChars=%d"),

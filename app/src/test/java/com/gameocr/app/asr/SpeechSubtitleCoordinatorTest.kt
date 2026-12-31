@@ -23,6 +23,80 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SpeechSubtitleCoordinatorTest {
+    @Test fun runtimeLogKeepsSentenceIdentityWhenSecondTranslationFailsFirst() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val h = Harness(FakeTranslator(mapOf("first" to gate)))
+        val session = h.logs.beginSession(LogRepository.TaskKind.SPEECH)
+        try {
+            h.coordinator.onEvent(1, SpeechEvent(0, "first", true))
+            h.coordinator.onEvent(1, SpeechEvent(1, "boom", true))
+            withTimeout(5_000) {
+                while (h.logs.entries.value.none { it.level == LogRepository.Level.ERROR }) delay(10)
+            }
+            val failure = h.logs.entries.value.single { it.level == LogRepository.Level.ERROR }
+            val asr = h.logs.entries.value.filter { it.category == LogRepository.Category.SPEECH }
+            assertEquals(2, asr.size)
+            assertEquals(asr.single { it.source == "boom" }.segmentId, failure.segmentId)
+            assertTrue(asr.all { it.segmentId != null })
+            assertEquals(2, asr.map { it.segmentId }.distinct().size)
+            gate.complete(Unit)
+            withTimeout(5_000) {
+                while (h.logs.entries.value.none { it.translated != null }) delay(10)
+            }
+            val result = h.logs.entries.value.single { it.translated != null }
+            assertEquals(asr.single { it.source == "first" }.segmentId, result.segmentId)
+            assertEquals(session, result.task)
+            val summary = com.gameocr.app.ui.summarizeLogTask(h.logs.entries.value, live = false, nowMs = 0)
+            assertEquals(listOf("first", "boom"), summary.segments.map { it.source })
+            assertEquals(listOf(false, true), summary.segments.map { it.failed })
+            assertEquals(listOf("T:first", null), summary.segments.map { it.translated })
+        } finally { h.scope.cancel() }
+    }
+
+    @Test fun transcriptionOnlyShowsPartialAndFinalWithoutCallingTranslator() = runBlocking {
+        for (source in com.gameocr.app.data.AsrAudioSource.entries) {
+            val translator = FakeTranslator()
+            val h = Harness(translator, Settings(asrAudioSource = source, asrTranscriptionOnly = true))
+            try {
+                h.coordinator.onEvent(1, SpeechEvent(0, "hel", false))
+                h.awaitPairs(listOf("hel" to ""))
+                val id = h.renders.last().single().id
+                h.coordinator.onEvent(1, SpeechEvent(0, "hello", true))
+                h.coordinator.onEvent(1, SpeechEvent(1, "", true))
+                h.awaitPairs(listOf("hello" to ""))
+                assertEquals(id, h.renders.last().single().id)
+                assertTrue(h.renders.last().single().transcriptionOnly)
+                assertTrue(translator.requests.isEmpty())
+                assertTrue(h.logs.entries.value.none { it.category == LogRepository.Category.TRANSLATE })
+                assertTrue(h.logs.entries.value.any { it.message.endsWith("hello") })
+            } finally { h.scope.cancel() }
+        }
+    }
+
+    @Test fun modeChangeCancelsPendingTranslationAndCanReturnToTranslation() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val translator = FakeTranslator(mapOf("old" to gate))
+        val h = Harness(translator)
+        try {
+            h.coordinator.onEvent(1, SpeechEvent(0, "old", true))
+            withTimeout(5_000) { while (translator.requests.isEmpty()) delay(10) }
+            h.currentSettings = Settings(asrTranscriptionOnly = true)
+            h.nextGeneration()
+            h.coordinator.reset()
+            h.coordinator.onEvent(1, SpeechEvent(1, "stale", true))
+            h.coordinator.onEvent(2, SpeechEvent(0, "source only", true))
+            h.awaitPairs(listOf("source only" to ""))
+            gate.complete(Unit)
+            assertEquals(listOf("old"), translator.requests.toList())
+            h.currentSettings = Settings()
+            h.nextGeneration()
+            h.coordinator.reset()
+            h.coordinator.onEvent(3, SpeechEvent(0, "next", true))
+            h.awaitPairs(listOf("next" to "T:next"))
+            assertEquals(listOf("old", "next"), translator.requests.toList())
+        } finally { h.scope.cancel() }
+    }
+
     @Test fun emptyFinalRetractsPartialWithoutTranslationOrAnEmptyLogEntry() = runBlocking {
         val translator = FakeTranslator()
         val h = Harness(translator)
@@ -71,6 +145,7 @@ class SpeechSubtitleCoordinatorTest {
     }
 
     private class Harness(translator: Translator, settings: Settings = Settings()) {
+        @Volatile var currentSettings = settings
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         @Volatile var generation = 1L
         val metrics = SpeechMetrics()
@@ -79,7 +154,7 @@ class SpeechSubtitleCoordinatorTest {
         val coordinator = SpeechSubtitleCoordinator(
             scope = scope,
             translator = translator,
-            settings = { settings },
+            settings = { currentSettings },
             currentGeneration = { generation },
             metrics = { metrics },
             render = { renders += it },
@@ -118,6 +193,8 @@ class SpeechSubtitleCoordinatorTest {
                 assertTrue(logs.any { it.category == LogRepository.Category.SPEECH && it.message == "识别结果：$source" })
                 assertTrue(logs.none { it.category == LogRepository.Category.CAPTURE || it.message.contains("[asr") })
                 val result = logs.single { it.category == LogRepository.Category.TRANSLATE }
+                assertEquals(logs.single { it.category == LogRepository.Category.SPEECH }.segmentId, result.segmentId)
+                assertTrue(result.segmentId != null)
                 if (source == "boom") assertEquals(LogRepository.Level.ERROR, result.level)
                 else {
                     assertEquals(source, result.source)

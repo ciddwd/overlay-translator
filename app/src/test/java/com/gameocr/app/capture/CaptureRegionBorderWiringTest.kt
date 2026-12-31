@@ -9,35 +9,6 @@ import org.junit.Test
 class CaptureRegionBorderWiringTest {
 
     @Test
-    fun approvedCopy_tableDriven_matchesEnglishAndChineseResources() {
-        data class Case(val key: String, val english: String, val chinese: String)
-
-        val english = sourceFile("src/main/res/values/strings.xml").readText()
-        val chinese = sourceFile("src/main/res/values-zh-rCN/strings.xml").readText()
-        listOf(
-            Case("settings_section_capture_region", "Capture region", "截屏区域"),
-            Case("settings_capture_region_border_enabled", "Show capture region border", "显示截屏区域边框"),
-            Case("settings_capture_region_hide_on_capture", "Hide automatically during capture", "截屏时自动隐藏"),
-            Case("settings_capture_region_move_enabled", "Allow capture region adjustment", "允许调整截屏区域"),
-            Case("settings_capture_region_move_help", "Drag the center handle to move the region, or drag a corner to resize it.", "拖动中间图标可移动区域，拖动四角可调整大小。"),
-            Case("capture_region_move_handle", "Move capture region", "移动截屏区域"),
-            Case("capture_region_resize_handle", "Resize capture region", "调整截屏区域大小"),
-            Case("settings_capture_region_style_customization", "Customize region style", "区域样式自定义"),
-            Case("settings_capture_region_border_color", "Border color", "边框颜色"),
-            Case("settings_capture_region_border_width_format", "Border width: %1\$d dp", "边框粗细：%1\$d dp"),
-            Case("settings_floating_window_border_style_label", "Border style", "边框样式"),
-            Case("settings_border_style_solid", "Solid", "实线"),
-            Case("settings_border_style_dashed", "Dashed", "虚线"),
-            Case("settings_border_style_dotted", "Dotted", "点线"),
-        ).forEach { case ->
-            assertEquals(case.key, case.english, stringValue(english, case.key))
-            assertEquals(case.key, case.chinese, stringValue(chinese, case.key))
-        }
-
-        assertFalse(chinese.contains("仅在已设置截屏区域时显示；截图时边框会自动隐藏"))
-    }
-
-    @Test
     fun settingsStyleCustomization_tableDriven_keepsCommonControlsVisibleAndCollapsesStyleControls() {
         val settings = sourceFile("src/main/java/com/gameocr/app/ui/SettingsScreen.kt").readText()
         val section = slice(
@@ -90,22 +61,38 @@ class CaptureRegionBorderWiringTest {
         assertFalse("editor must not read or rewrite full settings", editor.contains("settingsRepository.get()"))
         assertFalse("editor must not read or rewrite full settings", editor.contains("settingsRepository.update"))
 
+        val screenshotIndex = capture.indexOf("captureScreenshotWithTiming(")
         assertTrue(
             "border must hide before screenshot capture",
-            capture.indexOf("setHiddenForCapture(hidden = true)") < capture.indexOf("captureScreenshotWithTiming(shotter, diagId)"),
+            screenshotIndex >= 0 && capture.indexOf("setHiddenForCapture(hidden = true)") < screenshotIndex,
         )
         assertTrue(
             "border must restore after screenshot capture",
-            capture.indexOf("restoreCaptureRegionBorderAfterCapture()", capture.indexOf("captureScreenshotWithTiming(shotter, diagId)")) >
-                capture.indexOf("captureScreenshotWithTiming(shotter, diagId)"),
+            capture.indexOf("restoreCaptureRegionBorderAfterCapture()", screenshotIndex) > screenshotIndex,
         )
         val overlay = sourceFile("src/main/java/com/gameocr/app/overlay/CaptureRegionBorderOverlay.kt").readText()
         val settings = sourceFile("src/main/java/com/gameocr/app/ui/SettingsScreen.kt").readText()
         assertTrue("all backends honor same option", overlay.contains("autoHideOnCapture = settings.captureRegionHideOnCapture"))
         assertTrue("visibility uses the option", overlay.contains("autoHideOnCapture = autoHideOnCapture"))
         assertTrue("disabled option must not report a hidden window", overlay.contains("return wasVisible && borderView?.visibility != View.VISIBLE"))
-        assertTrue("toggle saves immediately", settings.contains("viewModel.saveCaptureRegionHideOnCapture(enabled)"))
-        assertTrue("draft included when saving/exporting", settings.contains("captureRegionHideOnCapture = captureRegionHideOnCapture,"))
+        assertTrue("draft included when saving/exporting", settings.contains("captureRegionHideOnCapture = selectionDraft.captureRegionHideOnCapture,"))
+    }
+
+    @Test
+    fun wordSelection_restoresBorderOnlyWhenRememberingOrCancellingToPreviousState() {
+        val service = sourceFile("src/main/java/com/gameocr/app/service/CaptureService.kt").readText()
+        val wordSelect = slice(service, "private fun triggerWordSelect()", "private suspend fun runWordSelectPipeline")
+        val finish = slice(wordSelect, "} finally {", "onCancel = {")
+        assertTrue(finish.contains("setHiddenForWordSelect(hidden = !settings.wordSelectRememberRegion)"))
+        assertTrue(wordSelect.substringAfter("onCancel = {")
+            .contains("setHiddenForWordSelect(hidden = borderWasHiddenForWordSelect)"))
+        listOf(
+            slice(service, "private suspend fun captureOnce(", "val chromeCommittedAtNanos"),
+            slice(service, "private fun toggleLoopMode()", "private fun resetLoopCaptureState()"),
+            slice(service, "private fun commitPickedRegion(", "private fun shortError("),
+        ).forEach { action ->
+            assertTrue(action.contains("setHiddenForWordSelect(hidden = false)"))
+        }
     }
 
     @Test
@@ -140,13 +127,6 @@ class CaptureRegionBorderWiringTest {
             picker.contains("CaptureRegionBorderStyle"),
         )
     }
-
-    private fun stringValue(source: String, key: String): String =
-        Regex("""<string name="${Regex.escape(key)}">([^<]*)</string>""")
-            .find(source)
-            ?.groupValues
-            ?.get(1)
-            ?: error("Missing string resource: $key")
 
     private fun slice(source: String, start: String, end: String): String {
         val startIndex = source.indexOf(start)

@@ -6,6 +6,7 @@ import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import com.gameocr.app.data.appString
 import com.gameocr.app.service.CaptureService
 import com.gameocr.app.service.CaptureServiceState
 import com.gameocr.app.R
@@ -94,27 +95,19 @@ class CaptureStartCoordinator @Inject constructor(
         return CaptureStartDecision.Ready(backend)
     }
 
-    /** Root is granted: grant the overlay through root when it is missing, then start. */
+    /** As with Shizuku, accessibility is optional for capture, even if binding fails. */
     private suspend fun prepareRoot(): CaptureStartDecision {
-        // Root-only path: grant the overlay ourselves; the shared Shizuku/system checks are not involved.
-        val overlayMissing = !Settings.canDrawOverlays(context)
-        if (overlayMissing) {
-            rootShell.run("appops set ${context.packageName} SYSTEM_ALERT_WINDOW allow")
-            for (attempt in 0 until 10) {
-                if (Settings.canDrawOverlays(context)) break
-                delay(100)
-            }
-        }
-        if (!Settings.canDrawOverlays(context)) return CaptureStartDecision.OpenOverlaySettings
+        val result = permissions.configureRootIfReady()
+        if (!result.overlayGranted) return CaptureStartDecision.OpenOverlaySettings
         if (CaptureServiceState.running.value) return CaptureStartDecision.AlreadyRunning
         return CaptureStartDecision.Ready(CaptureBackend.ROOT)
     }
 
-    internal fun start(backend: CaptureBackend, resultCode: Int = 0, data: Intent? = null) {
-        if (CaptureServiceState.running.value) return
+    internal fun start(backend: CaptureBackend, resultCode: Int = 0, data: Intent? = null): Boolean {
+        if (CaptureServiceState.running.value) return true
         require(backend != CaptureBackend.MEDIA_PROJECTION || data != null)
         Timber.i("[capture-start] backend=%s", backend)
-        try {
+        return try {
             ContextCompat.startForegroundService(context, Intent(context, CaptureService::class.java).apply {
                 action = CaptureService.ACTION_START
                 putExtra(CaptureService.EXTRA_CAPTURE_BACKEND, backend.name)
@@ -123,13 +116,15 @@ class CaptureStartCoordinator @Inject constructor(
                     putExtra(CaptureService.EXTRA_RESULT_DATA, data)
                 }
             })
+            true
         } catch (error: Exception) {
-            logs.error(LogRepository.Category.CAPTURE, context.getString(R.string.log_msg_capture_failed), error)
+            logs.error(LogRepository.Category.CAPTURE, context.appString(R.string.log_msg_capture_failed), error)
             showStartFailure()
+            false
         }
     }
 
     private fun showStartFailure() {
-        Toast.makeText(context, R.string.toast_capture_failed, Toast.LENGTH_LONG).show()
+        Toast.makeText(context, context.appString(R.string.toast_capture_failed), Toast.LENGTH_LONG).show()
     }
 }

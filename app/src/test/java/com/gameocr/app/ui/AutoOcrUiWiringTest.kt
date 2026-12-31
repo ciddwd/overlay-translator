@@ -222,12 +222,14 @@ class AutoOcrUiWiringTest {
 
     @Test fun allOcrBackendsReceiveTheEffectiveSettingsSnapshot_tableDriven() {
         val routing = source("ocr/RoutingOcrEngine.kt")
-        listOf("baidu", "tencent", "youdao", "umi", "luna", "paddleAiStudio", "paddle", "manga", "mlKit").forEach {
+        listOf("baidu", "tencent", "youdao", "umi", "luna", "paddleAiStudio", "mlKit").forEach {
             assertTrue(it, routing.contains("$it.recognize(bitmap, kind, settings)"))
         }
         assertTrue(routing.contains("if (kind == OcrEngineKind.ML_KIT_AUTO)"))
-        assertTrue(routing.contains("automatic.recognize(bitmap, settings, ::recognizeRaw)"))
-        val capture = source("service/CaptureService.kt")
+        // The traced Paddle and Manga paths are covered by OcrSettingsSnapshotWiringTest.
+        assertTrue(routing.contains("automatic.recognize(bitmap, settings)"))
+        assertTrue(routing.contains("recognizeRaw(input, engine, snapshot, trace)"))
+        val capture = source("ocr/PageOcrPipeline.kt")
         listOf("preEngine", "newEngine").forEach {
             val condition = capture.substringAfter("val $it = if (")
                 .substringBefore(") null else OrientationRouting.resolveEngine(")

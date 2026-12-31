@@ -33,6 +33,8 @@ class AsrSegmentationTest {
             val settings = Settings(asrEngine = AsrEngineKind.PARAFORMER_CLOUD, asrCloudProvider = provider,
                 asrCloudConnections = AsrCloudConnections(openAiTransport = transport))
             val expected = when {
+                // DeepSeek file transcription is segmented on the client like OpenAI HTTP.
+                provider == AsrCloudProvider.DEEPSEEK -> AsrSegmentationProfile.HTTP
                 provider != AsrCloudProvider.OPENAI_COMPATIBLE -> null
                 transport == OpenAiAsrTransport.HTTP_TRANSCRIPTION -> AsrSegmentationProfile.HTTP
                 else -> AsrSegmentationProfile.REALTIME

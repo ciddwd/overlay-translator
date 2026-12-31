@@ -16,6 +16,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import com.gameocr.app.R
 import com.gameocr.app.capture.RegionPickerView
+import com.gameocr.app.capture.RegionPickerViewportPolicy
 
 /**
  * 划词翻译用的悬浮窗框选层。复用 [RegionPickerView] 的双阶段拖框 / handle 微调能力，但与
@@ -248,7 +249,7 @@ class WordSelectOverlay(context: Context) {
             if (top < safe) {
                 top = parentH - safe - tbH
             }
-            val left = (rect.centerX() - tbW / 2).coerceIn(safe, parentW - tbW - safe)
+            val left = RegionPickerViewportPolicy.toolbarLeft(rect.centerX(), parentW, tbW, safe)
             lp.gravity = Gravity.TOP or Gravity.START
             lp.leftMargin = left
             lp.topMargin = top

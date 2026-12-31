@@ -3,4 +3,7 @@
     <locale android:name="zh-CN" />
     <locale android:name="en" />
     <locale android:name="ar" />
+    <locale android:name="ru" />
+    <locale android:name="es" />
+    <locale android:name="zh-Hant" />
 </locale-config>

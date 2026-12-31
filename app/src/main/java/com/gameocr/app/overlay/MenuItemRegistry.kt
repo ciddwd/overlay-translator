@@ -14,54 +14,45 @@ data class MenuItem(
     val onTap: () -> Unit
 )
 
+data class MenuItemPresentation(
+    @DrawableRes val iconRes: Int,
+    @StringRes val labelRes: Int,
+)
+
 object MenuItemRegistry {
 
-    fun targetSkill(id: MenuItemId, currentSkill: FloatingSkill): FloatingSkill? = when (id) {
-        MenuItemId.LOOP -> if (currentSkill == FloatingSkill.LOOP) {
-            FloatingSkill.FULL_SCREEN
-        } else {
-            FloatingSkill.LOOP
+    fun targetSkill(id: MenuItemId, currentSkill: FloatingSkill): FloatingSkill? {
+        val skill = id.skill ?: return null
+        return when (skill) {
+            FloatingSkill.LOOP -> if (currentSkill == skill) FloatingSkill.FULL_SCREEN else skill
+            FloatingSkill.FULL_SCREEN -> if (
+                currentSkill == FloatingSkill.FULL_SCREEN || currentSkill == FloatingSkill.LOOP
+            ) FloatingSkill.WORD_SELECT else skill
+            else -> if (currentSkill == skill) FloatingSkill.WORD_SELECT else skill
         }
-        MenuItemId.FULL_SCREEN_SKILL -> when (currentSkill) {
-            FloatingSkill.FULL_SCREEN -> FloatingSkill.WORD_SELECT
-            FloatingSkill.WORD_SELECT -> FloatingSkill.FULL_SCREEN
-            FloatingSkill.LOOP -> FloatingSkill.WORD_SELECT
-            FloatingSkill.INPUT_TRANSLATE -> FloatingSkill.FULL_SCREEN
-            FloatingSkill.GESTURE -> FloatingSkill.FULL_SCREEN
-            FloatingSkill.SPEECH -> FloatingSkill.FULL_SCREEN
-        }
-        MenuItemId.INPUT_TRANSLATE_SKILL -> when (currentSkill) {
-            FloatingSkill.INPUT_TRANSLATE -> FloatingSkill.WORD_SELECT
-            FloatingSkill.FULL_SCREEN,
-            FloatingSkill.WORD_SELECT,
-            FloatingSkill.LOOP,
-            FloatingSkill.GESTURE,
-            FloatingSkill.SPEECH -> FloatingSkill.INPUT_TRANSLATE
-        }
-        MenuItemId.GESTURE_SKILL -> if (currentSkill == FloatingSkill.GESTURE) {
-            FloatingSkill.WORD_SELECT
-        } else FloatingSkill.GESTURE
-        MenuItemId.SPEECH_SKILL -> if (currentSkill == FloatingSkill.SPEECH) {
-            FloatingSkill.WORD_SELECT
-        } else FloatingSkill.SPEECH
-        else -> null
     }
 
-    /**
-     * The speech slot is never saved in the user's order; it always follows the last mode slot
-     * (or ends the list).
-     */
-    fun withSpeechSlot(order: List<MenuItemId>): List<MenuItemId> {
-        val base = order.filterNot { it == MenuItemId.SPEECH_SKILL }
-        val anchor = base.indexOfLast { it in SKILL_SLOTS }
-        return base.toMutableList().apply { add(if (anchor >= 0) anchor + 1 else size, MenuItemId.SPEECH_SKILL) }
+    /** Shared by the settings preview, arc menu and quick panel. */
+    fun skillPresentation(skill: FloatingSkill): MenuItemPresentation = when (skill) {
+        FloatingSkill.FULL_SCREEN -> MenuItemPresentation(R.drawable.ic_menu_full_screen, R.string.menu_full_screen_skill)
+        FloatingSkill.WORD_SELECT -> MenuItemPresentation(R.drawable.ic_menu_word_select, R.string.menu_word_select)
+        FloatingSkill.LOOP -> MenuItemPresentation(R.drawable.ic_menu_loop, R.string.menu_loop_translate)
+        FloatingSkill.INPUT_TRANSLATE -> MenuItemPresentation(R.drawable.ic_menu_input_translate, R.string.menu_input_translate)
+        FloatingSkill.GESTURE -> MenuItemPresentation(R.drawable.ic_gesture_ball, R.string.gesture_mode)
+        FloatingSkill.SPEECH -> MenuItemPresentation(R.drawable.ic_menu_speech, R.string.menu_speech_recognition)
     }
 
-    private val SKILL_SLOTS = setOf(
-        MenuItemId.FULL_SCREEN_SKILL,
-        MenuItemId.INPUT_TRANSLATE_SKILL,
-        MenuItemId.GESTURE_SKILL,
-    )
+    fun presentation(id: MenuItemId, currentSkill: FloatingSkill): MenuItemPresentation {
+        targetSkill(id, currentSkill)?.let { return skillPresentation(it) }
+        return when (id) {
+            MenuItemId.REGION -> MenuItemPresentation(R.drawable.ic_menu_region, R.string.menu_pick_region)
+            MenuItemId.LANGUAGE_PAIR -> MenuItemPresentation(R.drawable.ic_menu_language_pair, R.string.menu_language_pair)
+            MenuItemId.PRESET_SWITCH -> MenuItemPresentation(R.drawable.ic_menu_preset, R.string.menu_preset_switch)
+            MenuItemId.SETTINGS -> MenuItemPresentation(R.drawable.ic_menu_settings, R.string.menu_open_settings)
+            MenuItemId.HOME -> MenuItemPresentation(R.drawable.ic_menu_home, R.string.menu_open_main)
+            else -> error("Mode slot $id must have a target skill")
+        }
+    }
 
     fun buildNextPageItem(onTap: () -> Unit): MenuItem = MenuItem(
         iconRes = R.drawable.ic_menu_next_page,
@@ -74,90 +65,45 @@ object MenuItemRegistry {
         ids: List<MenuItemId>,
         currentSkill: FloatingSkill,
         callbacks: Callbacks
-    ): List<MenuItem> = ids.flatMap { id ->
-        when (id) {
-            MenuItemId.LOOP,
-            MenuItemId.FULL_SCREEN_SKILL,
-            MenuItemId.INPUT_TRANSLATE_SKILL,
-            MenuItemId.GESTURE_SKILL,
-            MenuItemId.SPEECH_SKILL -> listOf(
-                buildSkillItem(
-                    targetSkill = checkNotNull(targetSkill(id, currentSkill)),
-                    callbacks = callbacks,
-                )
+    ): List<MenuItem> = ids.map { id ->
+        val target = targetSkill(id, currentSkill)
+        if (target != null) {
+            buildSkillItem(target, callbacks)
+        } else {
+            val presentation = presentation(id, currentSkill)
+            MenuItem(
+                iconRes = presentation.iconRes,
+                bgRes = R.drawable.bg_arc_menu_item,
+                labelRes = presentation.labelRes,
+                onTap = when (id) {
+                    MenuItemId.REGION -> callbacks.onRegion
+                    MenuItemId.LANGUAGE_PAIR -> callbacks.onLanguagePair
+                    MenuItemId.PRESET_SWITCH -> callbacks.onPresetSwitch
+                    MenuItemId.SETTINGS -> callbacks.onOpenSettings
+                    MenuItemId.HOME -> callbacks.onOpenMain
+                    else -> error("Mode slot $id must have a target skill")
+                },
             )
-            MenuItemId.REGION -> listOf(MenuItem(
-                iconRes = R.drawable.ic_menu_region,
-                bgRes = R.drawable.bg_arc_menu_item,
-                labelRes = R.string.menu_pick_region,
-                onTap = callbacks.onRegion
-            ))
-            MenuItemId.LANGUAGE_PAIR -> listOf(MenuItem(
-                iconRes = R.drawable.ic_menu_language_pair,
-                bgRes = R.drawable.bg_arc_menu_item,
-                labelRes = R.string.menu_language_pair,
-                onTap = callbacks.onLanguagePair
-            ))
-            MenuItemId.PRESET_SWITCH -> listOf(MenuItem(
-                iconRes = R.drawable.ic_menu_preset,
-                bgRes = R.drawable.bg_arc_menu_item,
-                labelRes = R.string.menu_preset_switch,
-                onTap = callbacks.onPresetSwitch
-            ))
-            MenuItemId.SETTINGS -> listOf(MenuItem(
-                iconRes = R.drawable.ic_menu_settings,
-                bgRes = R.drawable.bg_arc_menu_item,
-                labelRes = R.string.menu_open_settings,
-                onTap = callbacks.onOpenSettings
-            ))
-            MenuItemId.HOME -> listOf(MenuItem(
-                iconRes = R.drawable.ic_menu_home,
-                bgRes = R.drawable.bg_arc_menu_item,
-                labelRes = R.string.menu_open_main,
-                onTap = callbacks.onOpenMain
-            ))
         }
     }
 
     internal fun buildSkillItem(
         targetSkill: FloatingSkill,
         callbacks: Callbacks,
-    ): MenuItem = when (targetSkill) {
-        FloatingSkill.FULL_SCREEN -> MenuItem(
-            iconRes = R.drawable.ic_menu_full_screen,
+    ): MenuItem {
+        val presentation = skillPresentation(targetSkill)
+        return MenuItem(
+            iconRes = presentation.iconRes,
             bgRes = R.drawable.bg_arc_menu_item,
-            labelRes = R.string.menu_full_screen_skill,
-            onTap = callbacks.onSwitchToFullScreen,
-        )
-        FloatingSkill.WORD_SELECT -> MenuItem(
-            iconRes = R.drawable.ic_menu_word_select,
-            bgRes = R.drawable.bg_arc_menu_item,
-            labelRes = R.string.menu_word_select,
-            onTap = callbacks.onSwitchToWordSelect,
-        )
-        FloatingSkill.LOOP -> MenuItem(
-            iconRes = R.drawable.ic_menu_loop,
-            bgRes = R.drawable.bg_arc_menu_item,
-            labelRes = R.string.menu_loop_translate,
-            onTap = callbacks.onSwitchToLoop,
-        )
-        FloatingSkill.INPUT_TRANSLATE -> MenuItem(
-            iconRes = R.drawable.ic_menu_input_translate,
-            bgRes = R.drawable.bg_arc_menu_item,
-            labelRes = R.string.menu_input_translate,
-            onTap = callbacks.onSwitchToInputTranslate,
-        )
-        FloatingSkill.GESTURE -> MenuItem(
-            iconRes = R.drawable.ic_gesture_ball,
-            bgRes = R.drawable.bg_arc_menu_item,
-            labelRes = R.string.gesture_mode,
-            onTap = callbacks.onSwitchToGesture,
-        )
-        FloatingSkill.SPEECH -> MenuItem(
-            iconRes = R.drawable.ic_menu_speech,
-            bgRes = R.drawable.bg_arc_menu_item,
-            labelRes = R.string.menu_speech_recognition,
-            onTap = callbacks.onSwitchToSpeech,
+            labelRes = presentation.labelRes,
+            onTap = when (targetSkill) {
+                FloatingSkill.FULL_SCREEN -> callbacks.onSwitchToFullScreen
+                FloatingSkill.WORD_SELECT -> callbacks.onSwitchToWordSelect
+                FloatingSkill.LOOP -> callbacks.onSwitchToLoop
+                FloatingSkill.INPUT_TRANSLATE -> callbacks.onSwitchToInputTranslate
+                FloatingSkill.GESTURE -> callbacks.onSwitchToGesture
+                FloatingSkill.SPEECH -> callbacks.onSwitchToSpeech
+            },
         )
     }
 

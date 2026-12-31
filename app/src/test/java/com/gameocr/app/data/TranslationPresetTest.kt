@@ -514,6 +514,12 @@ class TranslationPresetTest {
         val destination = Settings()
         fields.forEach { presetField ->
             presetField.isAccessible = true
+            if (presetField.name == "asr") {
+                val expectedSpeech = preset.asr ?: AsrPresetSettings.fromSettings(destination)
+                assertEquals("applyTo asr", expectedSpeech, AsrPresetSettings.fromSettings(applied))
+                assertEquals("fromSettings asr", expectedSpeech, rebuilt.asr)
+                return@forEach
+            }
             val settingsField = Settings::class.java.getDeclaredField(presetField.name).apply {
                 isAccessible = true
             }

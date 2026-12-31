@@ -55,6 +55,14 @@ string(REPLACE
         "#include \"gameocr_logging.h\""
         GAMEOCR_AI_CHAT_SOURCE "${GAMEOCR_AI_CHAT_SOURCE}")
 
+set(GAMEOCR_BACKEND_LOAD_ORIGINAL "ggml_backend_load_all_from_path(path_to_backend);")
+string(FIND "${GAMEOCR_AI_CHAT_SOURCE}" "${GAMEOCR_BACKEND_LOAD_ORIGINAL}" GAMEOCR_BACKEND_LOAD_INDEX)
+if(GAMEOCR_BACKEND_LOAD_INDEX EQUAL -1)
+    message(FATAL_ERROR "GameOCR backend discovery patch no longer matches upstream")
+endif()
+string(REPLACE "${GAMEOCR_BACKEND_LOAD_ORIGINAL}" "gameocr_load_backends(path_to_backend);"
+        GAMEOCR_AI_CHAT_SOURCE "${GAMEOCR_AI_CHAT_SOURCE}")
+
 # Resources can exist while the binding is in Error (e.g. model loaded, context failed).
 # Keep cleanup idempotent and safe for every partially initialized ownership state.
 set(GAMEOCR_OWNERSHIP_ORIGINAL "static common_sampler                   * g_sampler;")
@@ -65,6 +73,7 @@ static void reset_long_term_states(const bool clear_kv_cache);
 static void reset_short_term_states();
 extern "C" llama_model * gameocr_retry_cpu_f16_model(llama_model * previous);
 extern "C" void gameocr_configure_runtime_threads(llama_context * context);
+extern "C" void gameocr_load_backends(const char * directory);
 std::vector<std::string> gameocr_native_initialization_info(const llama_context * context);
 std::vector<std::string> gameocr_native_runtime_info(llama_context * context);
 
@@ -259,6 +268,8 @@ set(GAMEOCR_STOP_POSITION_ORIGINAL [=[
 ]=])
 set(GAMEOCR_STOP_POSITION_PATCHED [=[
     current_position += (int) user_tokens.size();
+    gameocr_prompt_tokens = current_position;
+    gameocr_output_tokens = 0;
     stop_generation_position = current_position + n_predict;
 ]=])
 string(FIND "${GAMEOCR_AI_CHAT_SOURCE}" "${GAMEOCR_STOP_POSITION_ORIGINAL}" GAMEOCR_STOP_POSITION_INDEX)
@@ -283,6 +294,8 @@ static std::ostringstream assistant_ss;
 static int64_t gameocr_request_started_us = 0;
 static double gameocr_request_init_ms = 0.0;
 static bool gameocr_perf_logged = false;
+static jint gameocr_prompt_tokens = 0;
+static jint gameocr_output_tokens = 0;
 
 static void gameocr_log_request_stats(const char *reason) {
     if (gameocr_perf_logged || g_context == nullptr || gameocr_request_started_us == 0) {
@@ -402,6 +415,8 @@ set(GAMEOCR_EOG_PERF_ORIGINAL [=[
     }
 ]=])
 set(GAMEOCR_EOG_PERF_PATCHED [=[
+    // Count sampled tokens before UTF-8 buffering, including EOG as in multi-sequence decoding.
+    ++gameocr_output_tokens;
     if (llama_vocab_is_eog(llama_model_get_vocab(g_model), new_token_id)) {
         LOGd("id: %d,\tIS EOG!\nSTOP.", new_token_id);
         chat_add_and_format(ROLE_ASSISTANT, assistant_ss.str());
@@ -441,6 +456,18 @@ Java_com_gameocr_app_llm_LlamaPromptMetrics_countTextTokens(
 
 extern "C"
 JNIEXPORT jint JNICALL
+Java_com_gameocr_app_llm_LlamaPromptMetrics_lastPromptTokens(
+        JNIEnv *, jobject) {
+    return gameocr_prompt_tokens;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_gameocr_app_llm_LlamaPromptMetrics_lastOutputTokens(
+        JNIEnv *, jobject) {
+    return gameocr_output_tokens;
+}
+
+extern "C" JNIEXPORT jint JNICALL
 Java_com_gameocr_app_llm_LlamaPromptMetrics_countUserPromptTokens(
         JNIEnv *env,
         jobject /*unused*/,
@@ -543,6 +570,9 @@ file(WRITE "${GAMEOCR_AI_CHAT_CPP}" "${GAMEOCR_AI_CHAT_SOURCE}")
 # Android NDK 已携带 glslc 与 Shaderc 使用的 Khronos SPIR-V headers，但不像桌面版
 # Vulkan SDK 那样附带 SPIRV-HeadersConfig.cmake。显式桥接 NDK 自带依赖，使上游
 # ggml-vulkan 的 find_package 调用可复现，且不要求每台开发机另装 LunarG SDK。
+if(ANDROID)
+    include(cmake/android-opencl.cmake)
+endif()
 if(ANDROID AND GGML_VULKAN)
     set(SPIRV_HEADERS_INCLUDE_DIR
             "${ANDROID_NDK}/sources/third_party/shaderc/third_party/spirv-tools/external/spirv-headers/include")
@@ -619,6 +649,10 @@ if(ANDROID AND GGML_VULKAN)
 endif()
 
 add_subdirectory(${LLAMA_SRC} build-llama)
+if(TARGET ggml-opencl)
+    # Keep OpenCL out of ggml's startup scan. Load it when a GPU request needs it.
+    set_target_properties(ggml-opencl PROPERTIES OUTPUT_NAME gameocr-opencl)
+endif()
 
 add_library(${CMAKE_PROJECT_NAME} SHARED
         ${GAMEOCR_AI_CHAT_CPP}

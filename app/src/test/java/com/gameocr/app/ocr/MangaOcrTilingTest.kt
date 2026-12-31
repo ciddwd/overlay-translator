@@ -112,6 +112,17 @@ class MangaOcrTilingTest {
     }
 
     @Test
+    fun full_pass_is_skipped_only_for_heavily_downsampled_strips_with_tiling() {
+        val accurate = PaddleDetectionProfile.ACCURATE
+        assertTrue(MangaOcrTiling.shouldSkipFullPass(720, 9470, accurate))
+        assertTrue(MangaOcrTiling.shouldSkipFullPass(9470, 720, accurate))
+        assertTrue(MangaOcrTiling.shouldSkipFullPass(1920, 5760, accurate))
+        assertFalse(MangaOcrTiling.shouldSkipFullPass(720, 5759, accurate))
+        assertFalse(MangaOcrTiling.shouldSkipFullPass(3000, 7200, accurate))
+        assertFalse(MangaOcrTiling.shouldSkipFullPass(720, 9470, PaddleDetectionProfile.FAST))
+    }
+
+    @Test
     fun profile_controls_tiling_for_table_driven_cases() {
         data class Case(
             val name: String,

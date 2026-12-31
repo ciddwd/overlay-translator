@@ -9,7 +9,7 @@ internal fun sortTextBlocksForReading(
 ): List<TextBlock> {
     if (blocks.size <= 1) return blocks
     val orientation = resolveTextBlockReadingOrientation(blocks, orientationHint)
-    return when (orientation) {
+    val ordered = when (orientation) {
         TextOrientation.VERTICAL_RTL -> if (blocks.hasMangaRegionSemantics()) {
             sortMangaVerticalRtl(blocks)
         } else {
@@ -18,6 +18,17 @@ internal fun sortTextBlocksForReading(
         TextOrientation.VERTICAL_LTR -> sortVertical(blocks, leftToRight = true)
         TextOrientation.HORIZONTAL_RTL -> sortHorizontal(blocks, leftToRight = false)
         else -> sortHorizontal(blocks, leftToRight = true)
+    }
+    val compounds = ordered.filter { it.compoundBubbleId != null }.groupBy { it.compoundBubbleId }
+    if (compounds.isEmpty()) return ordered
+    val emitted = mutableSetOf<Int>()
+    return ordered.flatMap { block ->
+        val id = block.compoundBubbleId
+        when {
+            id == null -> listOf(block)
+            emitted.add(id) -> compounds.getValue(id).sortedByDescending { it.boundingBox.rectCenterX() }
+            else -> emptyList()
+        }
     }
 }
 

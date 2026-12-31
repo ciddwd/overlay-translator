@@ -40,6 +40,7 @@ internal object SpeechStartPolicy {
             AsrCloudProvider.TENCENT -> it.tencentAppId.trim().matches(Regex("[0-9]+")) &&
                 settings.tencentSecretId.isNotBlank() && settings.tencentSecretKey.isNotBlank()
             AsrCloudProvider.VOLCENGINE -> it.volcApiKey.isNotBlank()
+            AsrCloudProvider.DEEPSEEK -> settings.deepSeekToolsApiKey.isNotBlank()
             AsrCloudProvider.OPENAI_COMPATIBLE -> it.openAiApiKey.isNotBlank() && it.openAiModel.isNotBlank() &&
                 (if (it.openAiTransport == com.gameocr.app.data.OpenAiAsrTransport.REALTIME_TRANSCRIPTION)
                     OpenAiRealtimeAsrProtocol.endpoint(it.openAiBaseUrl) else OpenAiAsrProtocol.endpoint(it.openAiBaseUrl)) != null
@@ -59,6 +60,7 @@ internal object SpeechStartPolicy {
                 AsrCloudProvider.TENCENT -> listOf(connection.tencentAppId.trim(), settings.tencentSecretId.trim(), settings.tencentSecretKey.trim(), connection.tencentModel.modelId,
                     if (connection.tencentModel.translatesSpeech) com.gameocr.app.data.TencentSpeechLanguagePolicy.target(settings.targetLang) else "")
                 AsrCloudProvider.VOLCENGINE -> listOf(connection.volcApiKey.trim(), connection.volcResource.resourceId)
+                AsrCloudProvider.DEEPSEEK -> listOf(settings.deepSeekToolsApiKey.trim())
                 AsrCloudProvider.OPENAI_COMPATIBLE -> listOf(connection.openAiBaseUrl.trim(), connection.openAiApiKey.trim(), connection.openAiModel.trim(), connection.openAiTransport.name)
                 else -> emptyList()
             }

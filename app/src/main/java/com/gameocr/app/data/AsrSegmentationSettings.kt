@@ -53,7 +53,9 @@ object AsrSegmentationPolicy {
     fun profile(settings: Settings): AsrSegmentationProfile? = when (settings.asrEngine) {
         AsrEngineKind.SENSE_VOICE, AsrEngineKind.WHISPER -> AsrSegmentationProfile.ON_DEVICE
         AsrEngineKind.ZIPFORMER -> AsrSegmentationProfile.ZIPFORMER
-        AsrEngineKind.PARAFORMER_CLOUD -> if (settings.asrCloudProvider == AsrCloudProvider.OPENAI_COMPATIBLE) {
+        AsrEngineKind.PARAFORMER_CLOUD -> if (settings.asrCloudProvider == AsrCloudProvider.DEEPSEEK) {
+            AsrSegmentationProfile.HTTP
+        } else if (settings.asrCloudProvider == AsrCloudProvider.OPENAI_COMPATIBLE) {
             when (settings.asrCloudConnections.openAiTransport) {
                 OpenAiAsrTransport.HTTP_TRANSCRIPTION -> AsrSegmentationProfile.HTTP
                 OpenAiAsrTransport.REALTIME_TRANSCRIPTION -> AsrSegmentationProfile.REALTIME

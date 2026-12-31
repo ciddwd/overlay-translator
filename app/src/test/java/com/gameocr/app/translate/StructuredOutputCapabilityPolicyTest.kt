@@ -174,10 +174,16 @@ class StructuredOutputCapabilityPolicyTest {
             val active = AtomicInteger(0)
             val peak = AtomicInteger(0)
             val updatedIndexes = mutableListOf<Int>()
+            val failures = mutableMapOf<Int, String>()
             val results = translateStructuredFallbackIndividually(
                 sources = sources,
                 settings = Settings(),
-                onUpdate = { update -> synchronized(updatedIndexes) { updatedIndexes += update.index } },
+                onUpdate = { update ->
+                    synchronized(updatedIndexes) {
+                        updatedIndexes += update.index
+                        update.failureDetail?.let { failures[update.index] = it }
+                    }
+                },
                 maxConcurrency = case.maxConcurrency,
             ) { source, _ ->
                 val current = active.incrementAndGet()
@@ -195,6 +201,8 @@ class StructuredOutputCapabilityPolicyTest {
             val effectiveLimit = case.maxConcurrency.coerceAtLeast(1)
             assertEquals(case.name, minOf(case.sourceCount, effectiveLimit), peak.get())
             assertEquals(case.name, sources.indices.toList(), synchronized(updatedIndexes) { updatedIndexes.sorted() })
+            assertEquals(case.name, listOfNotNull(case.failedIndex), failures.keys.toList())
+            case.failedIndex?.let { assertEquals("IllegalStateException: expected test failure", failures[it]) }
             assertEquals(
                 case.name,
                 sources.indices.map { index ->

@@ -6,6 +6,7 @@ import com.gameocr.app.capture.CaptureRegion
 import com.gameocr.app.capture.CaptureRegionBorderStyle
 import com.gameocr.app.capture.DEFAULT_CAPTURE_REGION_BORDER_COLOR
 import com.gameocr.app.capture.DEFAULT_CAPTURE_REGION_BORDER_WIDTH_DP
+import com.gameocr.app.textprocessing.ProcessingSnapshot
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonNames
 import kotlinx.serialization.KSerializer
@@ -57,7 +58,6 @@ data class Settings(
     val ocrScreenshotSavingEnabled: Boolean = false,
     val disableTranslationCache: Boolean = false,
     val hideOcrNoTextHint: Boolean = false,
-    val batchCumulativeCompletionTimeEnabled: Boolean = false,
     val shareEntireScreen: Boolean = false,
     val translationContextMode: TranslationContextMode = TranslationContextMode.FAST_PER_SEGMENT,
     val ocrRedBoxModeEnabled: Boolean = false,
@@ -119,9 +119,13 @@ data class Settings(
     val ttsMimoVoiceDesignPrompt: String = "",
     val ttsMimoVoiceCloneInstruction: String = "",
     val ttsMimoVoiceSampleUri: String = "builtin:mimo_voice_reference_1",
+    val ttsDeepSeekVoice: DeepSeekTtsVoice = DeepSeekTtsVoice.STELLA,
     val renderMode: RenderMode = RenderMode.BLOCKS,
     val translationBlockInteractionMode: TranslationBlockInteractionMode =
         TranslationBlockInteractionMode.COPY_BUTTON,
+    /** Floating button on block results that flips between the translation and the original screen. */
+    val translationSwitchButtonEnabled: Boolean = false,
+    val bubbleZoomEnabled: Boolean = false,
     val overlayPlacement: OverlayPlacement = OverlayPlacement.OVERLAP,
     val overlayTheme: OverlayTheme = OverlayTheme.CLASSIC_DARK,
     /** CUSTOM 主题用：ARGB int，比如 0xE6000000.toInt() 半透明黑。 */
@@ -145,8 +149,8 @@ data class Settings(
      */
     val textOrientationAutoDetect: Boolean = true,
     /**
-     * 截图中实际内容的方向。AUTO 保持截图原样；横屏/竖屏仅在截图宽高与指定方向不一致时，
-     * 使用整图方向模型决定顺/逆时针并校正 OCR 输入。它与日文横排/竖排等文字排版相互独立。
+     * 截图中文字的朝向。固定方向先将画面转正再识别，独立于横排/竖排等文字排版。
+     * AUTO 保留自动判向，旧预设的横屏/竖屏提示仍按宽高比生效。
      */
     val captureContentOrientation: CaptureContentOrientation = CaptureContentOrientation.AUTO,
     /**
@@ -174,6 +178,11 @@ data class Settings(
     val paddleAiStudioToken: String = "",
     val tencentSecretId: String = "",
     val tencentSecretKey: String = "",
+    /**
+     * App-level DeepSeek tools key shared by ASR and TTS. Device-local credential:
+     * never part of presets, exports, or diagnostics. Translation keeps its own [apiKey].
+     */
+    val deepSeekToolsApiKey: String = "",
     val tencentRegion: String = "ap-guangzhou",
     /** 腾讯云 OCR 接口类型。三种选择各自有独立配额、价格、识别能力。 */
     val tencentOcrEndpoint: TencentOcrEndpoint = TencentOcrEndpoint.GENERAL_BASIC,
@@ -202,6 +211,11 @@ data class Settings(
     val translationGlossaryEnabled: Boolean = true,
     /** Master gate for source-preservation matching; individual entry states remain untouched. */
     val sourcePreservationEnabled: Boolean = true,
+    /**
+     * Leaves text outside speech bubbles ([com.gameocr.app.ocr.TextRegionGranularity.FREE_TEXT],
+     * e.g. sound effects and signs) untranslated, undrawn and unerased, like source preservation.
+     */
+    val skipFreeTextTranslation: Boolean = false,
     val translationMemoryEnabled: Boolean = true,
     val foregroundAppDetectionMode: ForegroundAppDetectionMode = ForegroundAppDetectionMode.AUTO,
     val sendAppNameToTranslator: Boolean = false,
@@ -251,6 +265,7 @@ data class Settings(
     val floatingButtonSizeDp: Int = 40,
     /** Operation button opacity; independent of translation windows and arc-menu buttons. */
     val floatingButtonAlpha: Float = 1f,
+    val floatingButtonAccessibilityOverlay: Boolean = false,
     /**
      * 悬浮按钮 X 坐标（px，gravity=TOP|START 参考左上角）。-1 表示未保存过，按代码默认值
      * `(16dp, screenH/4)` 初始化。松手吸边后由 [FloatingButtonManager] 写回。
@@ -281,6 +296,8 @@ data class Settings(
     val floatingWindowContentMode: FloatingWindowContentMode = FloatingWindowContentMode.SRC_AND_DST,
     /** 锁定悬浮窗口位置/大小：true 时不可拖拽 / 不可缩放（避免游戏中误触）。 */
     val floatingWindowLocked: Boolean = false,
+    /** Idle timeout for the translation floating window. Zero disables auto-close. */
+    val floatingWindowAutoCloseSeconds: Int = 0,
     /** 截图区域与悬浮窗口重叠时，是否在截图瞬间临时隐藏窗口。默认关闭以避免闪烁。 */
     val floatingWindowAutoHideWhenObstructing: Boolean = false,
     /**
@@ -329,17 +346,20 @@ data class Settings(
      * 自动在每页末位插入「下一组」翻页项，最后一页循环回第一页。新装用户 / 未自定义的旧默认顺序迁移到
      * [FloatingMenu.DEFAULT_ORDER]。
      *
-     * 四个稳定模式槽位在展开时显示当前模式之外的四种主球；旧配置读取时自动补齐新增槽位。
+     * 模式槽位在展开时显示当前模式之外的主球；旧配置读取时自动补齐新增槽位。
      */
     val floatingMenuItemOrder: List<MenuItemId> = FloatingMenu.DEFAULT_ORDER,
     val arcMenuPageSize: Int = FloatingMenu.DEFAULT_PAGE_SIZE,
     val quickPanelEnabled: Boolean = false,
+    val quickPanelModeSlots: List<FloatingSkill?>? = null,
     /**
      * 主球单击触发的「技能」。FULL_SCREEN 走全屏 OCR+翻译；WORD_SELECT 进入划词框选；
      * LOOP 切换循环任务的启动/停止；INPUT_TRANSLATE 翻译当前获得焦点的输入框；GESTURE 打开手势输入。
      * 模式会持久化，循环运行状态不会跨 Service 重启恢复。
      */
     val floatingButtonSkill: FloatingSkill = FloatingSkill.FULL_SCREEN,
+    val asrAudioSource: AsrAudioSource = AsrAudioSource.SYSTEM_AUDIO,
+    val asrTranscriptionOnly: Boolean = false,
     val asrEngine: AsrEngineKind = AsrEngineKind.SENSE_VOICE,
     val asrWhisperVariant: AsrWhisperVariant = AsrWhisperVariant.TINY,
     val asrCloudModel: AsrCloudModel = AsrCloudModel.PARAFORMER,
@@ -437,8 +457,11 @@ data class Settings(
     val localLlmMirrorUrl: String = "",
     val translationPresets: List<TranslationPreset> = emptyList(),
     val activeTranslationPresetId: String = "",
+    val builtInMangaPresetDeleted: Boolean = false,
     @kotlinx.serialization.Transient
     val runtimeTranslationContext: String = "",
+    @kotlinx.serialization.Transient
+    val runtimeTextProcessingSnapshot: ProcessingSnapshot? = null,
     @kotlinx.serialization.Transient
     val runtimeTranslationPromptContext: RuntimeTranslationPromptContext =
         RuntimeTranslationPromptContext(),
@@ -460,9 +483,7 @@ data class Settings(
          * 默认 prompt 用占位符 `{source}` / `{target}`，运行时替换为当前 source/target 语言名称。
          * 这样用户在设置里改语言 chip 后无需重写 prompt。
          *
-         * 注意：本常量仅作为 [Settings.promptTemplate] 的兜底默认值，跟随中文（i18n 后 prompt 仍按
-         * 中文 prompt 工作良好——多数 LLM 对中文 prompt 同样理解输出指定语言）。UI 里"恢复默认
-         * prompt"按钮也用此值。如果将来要做 prompt 本地化，把这里改成根据 context 读 R.string.default_prompt。
+         * 保留旧版默认值以兼容已保存和导出的预设。界面和请求使用当前应用语言的模板。
          */
         const val DEFAULT_PROMPT: String = """你是一名专业的译者，把下面的{source}原文翻译成{target}。要求：
 1. 保留人名、地名等专有名词；
@@ -583,6 +604,9 @@ data class OpenAiRequestOptions(
      */
     @Deprecated("Remote LLM timeout is derived from Settings.apiTimeoutSeconds")
     val timeoutSeconds: Int = 120,
+    /** Request-only Lua transform, never exported to a preset. */
+    @kotlinx.serialization.Transient
+    val runtimeSourceTransform: ((String) -> String)? = null,
 ) {
     fun normalized(): OpenAiRequestOptions = copy(
         // The two wire encodings are alternatives. Base64 wins for malformed imported presets.
@@ -601,10 +625,14 @@ data class OpenAiRequestOptions(
         else -> imageDetail.wireValue
     }
 
+    fun resolveSystemPromptSuffix(localizedDefault: String): String =
+        if (systemPromptSuffix == DEFAULT_SYSTEM_PROMPT_SUFFIX) localizedDefault else systemPromptSuffix
+
     companion object {
         const val DEFAULT_USER_MESSAGE_TEMPLATE: String =
             "<text_to_translate>\n{text}\n</text_to_translate>"
 
+        // Keep the original value for compatibility with saved and exported presets.
         const val DEFAULT_SYSTEM_PROMPT_SUFFIX: String = """
 
 --- 翻译规则（最高优先级，不可违反）---
@@ -655,6 +683,8 @@ data class TranslationPreset(
     @JsonNames("retryEmptyTranslation")
     val retryFailedTranslation: Boolean = false,
     val translationContextMode: TranslationContextMode = TranslationContextMode.FAST_PER_SEGMENT,
+    /** Null in older and built-in presets means keep the current speech configuration. */
+    val asr: AsrPresetSettings? = null,
     val ttsEnabled: Boolean = false,
     val ttsProvider: TtsProvider = TtsProvider.SYSTEM,
     val translatorEngine: TranslatorEngine = TranslatorEngine.OPENAI,
@@ -703,7 +733,8 @@ data class TranslationPreset(
             translationOutputDirection,
         )
         val connections = PresetConnectionPolicy.activeConnections(this, settings)
-        return settings.copy(
+        val speechSettings = asr?.applyTo(settings) ?: settings
+        return speechSettings.copy(
         baseUrl = connections.baseUrl,
         model = connections.model,
         anthropicBaseUrl = connections.anthropicBaseUrl,
@@ -776,7 +807,7 @@ data class TranslationPreset(
         mangaOcrDbnetUnclipRatio = mangaOcrDbnetUnclipRatio,
         bubbleClusterGap = MangaOcrAdvancedSettingsPolicy.BUBBLE_CLUSTER_GAP,
         mangaOcrCropPaddingPx = MangaOcrAdvancedSettingsPolicy.CROP_PADDING_PX
-        )
+        ).withoutConflictingBubbleZoom()
     }
 }
 
@@ -790,6 +821,7 @@ object TranslationPresetCatalog {
             id = BUILTIN_MANGA_JA_ZH,
             name = BUILTIN_MANGA_JA_ZH_NAME,
             shortName = "Manga",
+            includeAsr = false,
             settings = Settings().copy(
                 sourceLang = "ja",
                 targetLang = "zh-CN",
@@ -804,17 +836,31 @@ object TranslationPresetCatalog {
         )
     )
 
-    fun all(custom: List<TranslationPreset>): List<TranslationPreset> =
-        builtIns() + custom.filterNot { it.id in builtInIds }
+    fun all(custom: List<TranslationPreset>, builtInMangaPresetDeleted: Boolean = false): List<TranslationPreset> =
+        builtIns().filterNot { builtInMangaPresetDeleted && it.id == BUILTIN_MANGA_JA_ZH } +
+            custom.filterNot { it.id in builtInIds }
+
+    fun all(settings: Settings): List<TranslationPreset> =
+        all(settings.translationPresets, settings.builtInMangaPresetDeleted)
 
     fun find(custom: List<TranslationPreset>, id: String): TranslationPreset? =
         all(custom).firstOrNull { it.id == id }
+
+    fun find(settings: Settings, id: String): TranslationPreset? =
+        all(settings).firstOrNull { it.id == id }
+
+    fun delete(settings: Settings, id: String): Settings = settings.copy(
+        translationPresets = settings.translationPresets.filterNot { it.id == id },
+        activeTranslationPresetId = settings.activeTranslationPresetId.takeUnless { it == id }.orEmpty(),
+        builtInMangaPresetDeleted = settings.builtInMangaPresetDeleted || id == BUILTIN_MANGA_JA_ZH,
+    )
 
     fun fromSettings(
         id: String,
         name: String,
         shortName: String,
-        settings: Settings
+        settings: Settings,
+        includeAsr: Boolean = true,
     ): TranslationPreset {
         val output = resolveTranslationOutputSettings(
             settings.translationOutputFollowRecognition,
@@ -858,6 +904,7 @@ object TranslationPresetCatalog {
             streamingTranslate = settings.streamingTranslate,
             retryFailedTranslation = settings.retryFailedTranslation,
             translationContextMode = settings.translationContextMode,
+            asr = if (includeAsr) AsrPresetSettings.fromSettings(settings) else null,
             ttsEnabled = settings.ttsEnabled,
             ttsProvider = settings.ttsProvider,
             translatorEngine = settings.translatorEngine,
@@ -902,18 +949,22 @@ object TranslationPresetCatalog {
     }
 
     fun matchesSettings(preset: TranslationPreset, settings: Settings): Boolean {
-        return matchesHash(preset, hashForSettings(settings))
+        return matchesHash(preset, hashForSettings(settings, includeAsr = preset.asr != null))
     }
 
-    fun hashForSettings(settings: Settings): String = fromSettings(
+    fun hashForSettings(settings: Settings, includeAsr: Boolean = true): String = fromSettings(
         id = UNSAVED_DRAFT_ID,
         name = "",
         shortName = "",
-        settings = settings
+        settings = settings,
+        includeAsr = includeAsr,
     ).settingsHash
 
-    fun matchesHash(preset: TranslationPreset, settingsHash: String): Boolean =
-        preset.settingsHash == settingsHash || settingsHash(preset) == settingsHash
+    fun matchesHash(
+        preset: TranslationPreset,
+        settingsHash: String,
+        legacySettingsHash: String = settingsHash,
+    ): Boolean = settingsHash(preset) == if (preset.asr == null) legacySettingsHash else settingsHash
 
     private fun settingsHash(source: TranslationPreset): String {
         val preset = PresetConnectionPolicy.activeConnections(source, Settings())
@@ -1016,7 +1067,8 @@ object TranslationPresetCatalog {
             preset.dbnetUnclipRatio?.toBits(),
             preset.mangaOcrDbnetUnclipRatio.toBits(),
             bubbleClusterGap,
-            mangaOcrCropPaddingPx
+            mangaOcrCropPaddingPx,
+            *listOfNotNull(preset.asr?.normalized()).toTypedArray(),
         )
     }
 
@@ -1079,24 +1131,20 @@ enum class InputTranslationDoubleAction {
 /**
  * 悬浮球弧菜单按钮 ID。在 `overlay/MenuItemRegistry.kt` 集中绑定到图标 / 文案 / 回调。
  *
- * 四个模式槽位由 registry 根据当前 [FloatingSkill] 映射为其他四种模式；旧配置自动补齐新槽位。
+ * 模式槽位由 registry 根据当前 [FloatingSkill] 映射为其他模式；旧配置自动补齐新槽位。
  */
 @Serializable
-enum class MenuItemId {
-    LOOP,
+enum class MenuItemId(val skill: FloatingSkill? = null) {
+    LOOP(FloatingSkill.LOOP),
     REGION,
     LANGUAGE_PAIR,
     PRESET_SWITCH,
     SETTINGS,
     HOME,
-    FULL_SCREEN_SKILL,
-    INPUT_TRANSLATE_SKILL,
-    GESTURE_SKILL,
-    /**
-     * Runtime-only slot inserted beside the mode slots while speech recognition is enabled.
-     * It is never part of [FloatingMenu.ALL_ORDER], so saved orders are unaffected.
-     */
-    SPEECH_SKILL,
+    FULL_SCREEN_SKILL(FloatingSkill.FULL_SCREEN),
+    INPUT_TRANSLATE_SKILL(FloatingSkill.INPUT_TRANSLATE),
+    GESTURE_SKILL(FloatingSkill.GESTURE),
+    SPEECH_SKILL(FloatingSkill.SPEECH),
 }
 
 /** 弧菜单分页 / 默认顺序常量。 */
@@ -1110,38 +1158,22 @@ object FloatingMenu {
 
     fun coercePageSize(value: Int): Int = value.coerceIn(MIN_PAGE_SIZE, MAX_PAGE_SIZE)
 
-    /**
-     * 全部已知 MenuItemId 的稳定顺序（用于读 Settings 时补齐遗漏 + 默认值）。
-     * 任何不在此列表的 id（未来新增引脚 / 引入第三方 plugin）都视为未知 silently 跳过。
-     */
-    val ALL_ORDER: List<MenuItemId> = listOf(
-        MenuItemId.LOOP,
-        MenuItemId.REGION,
-        MenuItemId.LANGUAGE_PAIR,
-        MenuItemId.PRESET_SWITCH,
-        MenuItemId.SETTINGS,
-        MenuItemId.HOME,
-        MenuItemId.FULL_SCREEN_SKILL,
-        MenuItemId.INPUT_TRANSLATE_SKILL,
-        MenuItemId.GESTURE_SKILL,
-    )
+    /** Settings, migration and the live menu share the complete inventory. */
+    val ALL_ORDER: List<MenuItemId> = MenuItemId.entries.toList()
+    val MODE_SLOTS: List<MenuItemId> = ALL_ORDER.filter { it.skill != null }
+    private val SWITCH_SLOTS: List<MenuItemId> = MODE_SLOTS.filterNot { it == MenuItemId.LOOP }
 
     /**
-     * 首次安装默认顺序：循环、选区、三个技能槽、语言、预设、设置、返回主应用。
+     * 首次安装默认顺序：循环、选区、技能槽、语言、预设、设置、返回主应用。
      * 把「技能槽」放在「返回主应用」之前——拖球到菜单时手指先经过的位置留给「常用动作」，
      * HOME 作为"离场"动作放最后符合直觉。
      */
     val DEFAULT_ORDER: List<MenuItemId> = listOf(
         MenuItemId.LOOP,
         MenuItemId.REGION,
-        MenuItemId.FULL_SCREEN_SKILL,
-        MenuItemId.INPUT_TRANSLATE_SKILL,
-        MenuItemId.GESTURE_SKILL,
-        MenuItemId.LANGUAGE_PAIR,
-        MenuItemId.PRESET_SWITCH,
-        MenuItemId.SETTINGS,
-        MenuItemId.HOME
-    )
+    ) + SWITCH_SLOTS + ALL_ORDER.filter {
+        it.skill == null && it != MenuItemId.REGION
+    }
 
     /**
      * Keeps a user's custom order, removes unknown/duplicate entries, and inserts newly added
@@ -1150,14 +1182,14 @@ object FloatingMenu {
     fun normalizeOrder(order: List<MenuItemId>): List<MenuItemId> {
         val known = order.filter { it in ALL_ORDER }.distinct()
         if (known.isEmpty()) return DEFAULT_ORDER
+        // A complete saved order may deliberately move speech away from the other modes.
+        if (known.size == ALL_ORDER.size) return known
 
         val normalized = known.toMutableList()
         ALL_ORDER.filterNot(normalized::contains).forEach { missing ->
-            if (missing == MenuItemId.INPUT_TRANSLATE_SKILL || missing == MenuItemId.GESTURE_SKILL) {
-                val previous = if (missing == MenuItemId.GESTURE_SKILL) {
-                    MenuItemId.INPUT_TRANSLATE_SKILL
-                } else MenuItemId.FULL_SCREEN_SKILL
-                val skillIndex = normalized.indexOf(previous)
+            if (missing in SWITCH_SLOTS) {
+                val previousSlots = SWITCH_SLOTS.takeWhile { it != missing }
+                val skillIndex = normalized.indexOfLast { it in previousSlots }
                 normalized.add(
                     index = if (skillIndex >= 0) skillIndex + 1 else normalized.size,
                     element = missing,
@@ -1166,14 +1198,16 @@ object FloatingMenu {
                 normalized.add(missing)
             }
         }
+        val legacyModeSlotsMissing = MenuItemId.INPUT_TRANSLATE_SKILL !in known ||
+            MenuItemId.GESTURE_SKILL !in known
         val beforeInputTranslation = normalized.filterNot {
-            it == MenuItemId.INPUT_TRANSLATE_SKILL || it == MenuItemId.GESTURE_SKILL
+            it in SWITCH_SLOTS && it != MenuItemId.FULL_SCREEN_SKILL
         }
-        return if (
+        return if (legacyModeSlotsMissing && (
             beforeInputTranslation == LEGACY_DEFAULT_ORDER_BEFORE_SKILL_SWAP ||
             beforeInputTranslation == LEGACY_DEFAULT_ORDER_BEFORE_PRESET_SKILL_SWAP ||
             beforeInputTranslation == LEGACY_DEFAULT_ORDER_BEFORE_PRESET_LANGUAGE_SWAP
-        ) {
+        )) {
             DEFAULT_ORDER
         } else {
             normalized
@@ -1389,6 +1423,7 @@ object MangaOcrModelPolicy {
             settings = preset.applyTo(Settings()).copy(
                 paddleModelVersion = detectorVersion,
             ),
+            includeAsr = preset.asr != null,
         )
     }
 }
@@ -1479,7 +1514,15 @@ enum class TranslatorEngine {
      */
     LOCAL_HY_MT2,
     LOCAL_INDEX_TRANSLATE,
-    LOCAL_QWEN3
+    @JsonNames("LOCAL_QWEN3")
+    LOCAL_GGUF;
+
+    companion object {
+        internal fun fromStoredName(value: String?): TranslatorEngine? = when (value) {
+            "LOCAL_QWEN3" -> LOCAL_GGUF
+            else -> entries.firstOrNull { it.name == value }
+        }
+    }
 }
 
 @Serializable(with = TtsProviderSerializer::class)
@@ -1489,6 +1532,7 @@ enum class TtsProvider {
     VOLCENGINE,
     MINIMAX,
     MIMO,
+    DEEPSEEK,
 }
 
 object TtsProviderSerializer : KSerializer<TtsProvider> {
@@ -1529,6 +1573,12 @@ enum class MiniMaxTtsModel(val apiId: String) {
     SPEECH_02_TURBO("speech-02-turbo"),
     SPEECH_01_HD("speech-01-hd"),
     SPEECH_01_TURBO("speech-01-turbo"),
+}
+
+@Serializable
+enum class DeepSeekTtsVoice(val apiId: String) {
+    STELLA("stella"),
+    TIDE("tide"),
 }
 
 @Serializable
@@ -1738,6 +1788,7 @@ enum class OcrEngineKind {
     PADDLE_ONNX,      // PaddleOCR PP-OCRv5 mobile (ONNX Runtime 端侧，按需下载模型)
     MANGA_OCR_JA,     // l0wgear/manga-ocr-2025-onnx 日漫专用（端侧；复用 PaddleOCR DBNet 检测；~140MB 按需下载，需开代理）
     ML_KIT_DEVANAGARI, // Optional Google Play services OCR module.
+    BABERU_OCR,
 }
 
 @Serializable
@@ -1765,7 +1816,8 @@ enum class LoopTextRegionMode {
  * squash resize 后无副作用。
  */
 val OcrEngineKind.needsRawBitmap: Boolean
-    get() = this == OcrEngineKind.MANGA_OCR_JA || this == OcrEngineKind.ML_KIT_JAPANESE ||
+    get() = this == OcrEngineKind.MANGA_OCR_JA || this == OcrEngineKind.BABERU_OCR ||
+        this == OcrEngineKind.ML_KIT_JAPANESE ||
         this == OcrEngineKind.ML_KIT_AUTO
 
 fun Settings.dbnetUnclipRatioFor(engine: OcrEngineKind): Float =
@@ -1873,6 +1925,13 @@ enum class TranslationBlockInteractionMode {
     /** 点击译文块打开可选择局部文字、也可整段复制的结果浮层。 */
     OPEN_COPY_PANEL,
 }
+
+internal fun Settings.withoutConflictingBubbleZoom(): Settings =
+    if (bubbleZoomEnabled && translationBlockInteractionMode == TranslationBlockInteractionMode.OPEN_COPY_PANEL) {
+        copy(bubbleZoomEnabled = false)
+    } else {
+        this
+    }
 
 /** 悬浮窗口（[RenderMode.FLOATING_WINDOW]）的内容形态。 */
 @Serializable

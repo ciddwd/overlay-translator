@@ -92,6 +92,13 @@ enum class LlmModelKind(
         "TranslateGemma-4B-it", "translategemma-4b_Q4_K_M.gguf",
         "https://huggingface.co/SandLogicTechnologies/translategemma-4b-it-GGUF/resolve/main/translategemma-4b_Q4_K_M.gguf",
         2375, TargetLangMode.FOLLOWS_SETTINGS,
+    ),
+    HY_MT3_1_8B_Q4_K_M(
+        displayName = "Hy-MT3-1.8B (Q4_K_M)",
+        fileName = "Hy-MT3-1.8B-Q4_K_M.gguf",
+        downloadUrl = "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/main/Hy-MT3-1.8B-Q4_K_M.gguf",
+        approxSizeMb = 1290,
+        targetLangMode = TargetLangMode.FOLLOWS_SETTINGS,
     );
 
     val usesGgufTemplate: Boolean get() = this != SAKURA_1_5B_Q4 && this != HY_MT2_1_8B_Q4_K_M
@@ -101,11 +108,11 @@ enum class LlmModelKind(
         this != HY_MT2_1_8B_Q4_K_M && this != INDEX_TRANSLATE_2B_Q4_K_M
 
     /**
-     * Translation-tuned models keep their own prompt and sampling; user prompt and sampling
-     * overrides apply only to general models (this preset and every imported GGUF).
+     * Translation-tuned models use their own prompt and sampling defaults until unlocked.
      */
     val specialized: Boolean get() = this == SAKURA_1_5B_Q4 || this == HY_MT2_1_8B_Q4_K_M ||
-        this == INDEX_TRANSLATE_2B_Q4_K_M || this == TRANSLATEGEMMA_4B_Q4_K_M
+        this == INDEX_TRANSLATE_2B_Q4_K_M || this == TRANSLATEGEMMA_4B_Q4_K_M ||
+        this == HY_MT3_1_8B_Q4_K_M
 
     companion object {
         fun fromBuiltInId(id: String?): LlmModelKind? =

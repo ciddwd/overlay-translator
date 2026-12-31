@@ -28,6 +28,12 @@ internal class LiquidFloatingContainer(context: Context) : FrameLayout(context) 
 
     enum class DockSide { NONE, LEFT, RIGHT }
 
+    var captureContentHidden = false
+        set(value) {
+            field = value
+            invalidate()
+        }
+
     var side: DockSide = DockSide.NONE
         set(value) {
             if (field != value) {
@@ -129,6 +135,7 @@ internal class LiquidFloatingContainer(context: Context) : FrameLayout(context) 
     }
 
     override fun dispatchDraw(canvas: Canvas) {
+        if (captureContentHidden) return
         if (ballRadius > 0f) {
             val cx = visualCx()
             val cy = height / 2f

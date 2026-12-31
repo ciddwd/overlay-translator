@@ -22,6 +22,7 @@ object OcrEngineCatalog {
         OcrEngineOption(OcrEngineKind.ML_KIT_DEVANAGARI, R.string.settings_ocr_chip_devanagari, OcrEngineGroup.ON_DEVICE),
         OcrEngineOption(OcrEngineKind.PADDLE_ONNX, R.string.settings_ocr_chip_paddle, OcrEngineGroup.ON_DEVICE),
         OcrEngineOption(OcrEngineKind.MANGA_OCR_JA, R.string.settings_ocr_chip_manga_ocr_ja, OcrEngineGroup.ON_DEVICE),
+        OcrEngineOption(OcrEngineKind.BABERU_OCR, R.string.settings_baberu_ocr_name, OcrEngineGroup.ON_DEVICE),
         OcrEngineOption(OcrEngineKind.UMI_OCR, R.string.settings_ocr_chip_umi, OcrEngineGroup.LOCAL),
         OcrEngineOption(OcrEngineKind.LUNA_OCR, R.string.settings_ocr_chip_luna, OcrEngineGroup.LOCAL),
         OcrEngineOption(OcrEngineKind.BAIDU, R.string.settings_ocr_chip_baidu, OcrEngineGroup.CLOUD),

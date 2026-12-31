@@ -120,3 +120,28 @@ internal object LocalLlmNativeBatchPolicy {
         return result
     }
 }
+
+/** JNI notifications and the final array are serialized on either side of the native call. */
+internal class SequenceDelivery<T>(private val items: List<T>) {
+    private val handled = BooleanArray(items.size)
+
+    fun once(offset: Int, deliver: (T) -> Unit) {
+        if (offset !in items.indices || handled[offset]) return
+        handled[offset] = true
+        deliver(items[offset])
+    }
+}
+
+/** Only reorder independent, already-built prompts within two adjacent batches. */
+internal fun <T> groupLocalPrompts(items: List<T>, width: Int, length: (T) -> Int): List<T> {
+    if (width <= 1 || items.size <= width) return items
+    return items.chunked(width * 2).flatMap { window ->
+        if (window.size <= width) window else window.sortedBy(length)
+    }
+}
+
+/** A non-null value, including an empty string, means that the native output was cut off. */
+internal fun limitedBatchText(raw: String?): String? {
+    val marker = LlamaMultiSequence.TOKEN_LIMIT_SENTINEL
+    return raw?.takeIf { it.endsWith(marker) }?.removeSuffix(marker)?.trimEnd()
+}

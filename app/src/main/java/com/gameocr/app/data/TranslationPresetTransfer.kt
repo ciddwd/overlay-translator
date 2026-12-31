@@ -211,7 +211,8 @@ object TranslationPresetTransfer {
             id = preset.id,
             name = preset.name,
             shortName = preset.shortName.ifBlank { translationPresetShortName(preset.name) },
-            settings = preset.applyTo(Settings())
+            settings = preset.applyTo(Settings()),
+            includeAsr = preset.asr != null,
         )
 
     private fun uniqueImportedId(

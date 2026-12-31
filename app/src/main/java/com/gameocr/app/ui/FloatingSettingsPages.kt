@@ -16,6 +16,7 @@ import com.gameocr.app.R
 internal enum class FloatingSettingsPage(val titleRes: Int) {
     DOCKING(R.string.settings_search_item_floating_snap),
     MENU(R.string.settings_section_arc_menu),
+    QUICK_PANEL(R.string.settings_quick_panel_title),
     WAKE(R.string.gesture_wake_title),
     BINDINGS(R.string.gesture_binding_title),
 }
@@ -26,6 +27,7 @@ internal fun floatingSettingsPageForTarget(target: Int, quickPanelEnabled: Boole
         R.string.settings_search_item_floating_auto_dock,
         R.string.settings_search_item_floating_dock_inset -> FloatingSettingsPage.DOCKING
         R.string.settings_search_item_arc_menu_order -> FloatingSettingsPage.MENU
+        R.string.settings_quick_panel_title -> FloatingSettingsPage.QUICK_PANEL
         R.string.gesture_mode, R.string.gesture_wake_title -> FloatingSettingsPage.WAKE
         R.string.gesture_binding_title -> FloatingSettingsPage.BINDINGS
         else -> null
@@ -33,8 +35,22 @@ internal fun floatingSettingsPageForTarget(target: Int, quickPanelEnabled: Boole
     return page?.takeIf { canOpenFloatingSettingsPage(it, quickPanelEnabled) }
 }
 
+internal fun floatingMenuSettingsPage(quickPanelEnabled: Boolean): FloatingSettingsPage =
+    if (quickPanelEnabled) FloatingSettingsPage.QUICK_PANEL else FloatingSettingsPage.MENU
+
 internal fun canOpenFloatingSettingsPage(page: FloatingSettingsPage, quickPanelEnabled: Boolean): Boolean =
-    page != FloatingSettingsPage.MENU || !quickPanelEnabled
+    when (page) {
+        FloatingSettingsPage.MENU, FloatingSettingsPage.QUICK_PANEL ->
+            page == floatingMenuSettingsPage(quickPanelEnabled)
+        else -> true
+    }
+
+internal fun isMenuSettingsSearchTargetVisible(target: Int, quickPanelEnabled: Boolean): Boolean =
+    when (target) {
+        R.string.settings_search_item_arc_menu_order -> !quickPanelEnabled
+        R.string.settings_quick_panel_title -> quickPanelEnabled
+        else -> true
+    }
 
 @Composable
 internal fun FloatingSettingsOverview(
@@ -42,13 +58,15 @@ internal fun FloatingSettingsOverview(
     menuMode: @Composable () -> Unit,
     dockSummary: String,
     quickPanelEnabled: Boolean,
+    compatibility: @Composable () -> Unit,
     onOpen: (FloatingSettingsPage) -> Unit,
 ) {
     SectionCard(title = stringResource(R.string.settings_section_floating)) {
         appearance()
         menuMode()
         FloatingSettingsLink(FloatingSettingsPage.DOCKING, dockSummary, onOpen)
-        FloatingSettingsLink(FloatingSettingsPage.MENU, null, onOpen, enabled = !quickPanelEnabled)
+        FloatingSettingsLink(floatingMenuSettingsPage(quickPanelEnabled), null, onOpen)
+        compatibility()
     }
 }
 
@@ -75,12 +93,10 @@ private fun FloatingSettingsLink(
     page: FloatingSettingsPage,
     summary: String?,
     onOpen: (FloatingSettingsPage) -> Unit,
-    enabled: Boolean = true,
 ) {
     SettingsLinkCell(
         label = stringResource(page.titleRes),
         status = summary,
-        enabled = enabled,
         onClick = { onOpen(page) },
     )
 }

@@ -67,9 +67,9 @@ class AccessibilityStatusUiTest {
             Case("button uses context-free grant action", main, "viewModel.grantOverlayPermissionViaShizuku()", true),
             Case("failed overlay grant keeps its own recovery", main, "if (!granted || !canDrawOverlay)", true),
             Case("overlay settings recovery is retained", main, "openOverlayPermissionSettings(context)", true),
-            Case("explicit main accessibility action remains", main, "if (!viewModel.enableAccessibilityViaShizuku())", true),
+            Case("explicit main accessibility action remains", main, "if (!viewModel.enableAccessibilityIfReady())", true),
             Case("explicit main action retains system settings", main, "Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)", true),
-            Case("explicit settings accessibility actions remain", settings, "if (!viewModel.enableAccessibilityViaShizuku())", true),
+            Case("explicit settings accessibility actions remain", settings, "if (!viewModel.enableAccessibilityIfReady())", true),
             Case("explicit settings actions retain system settings", settings, "Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS)", true),
         ).forEach { case ->
             assertEquals(case.name, case.expected, case.content.contains(case.marker))

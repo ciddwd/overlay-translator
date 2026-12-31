@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -75,8 +77,6 @@ class SettingsRepository internal constructor(
         val OcrScreenshotSavingEnabled = booleanPreferencesKey("ocr_screenshot_saving_enabled")
         val DisableTranslationCache = booleanPreferencesKey("disable_translation_cache")
         val HideOcrNoTextHint = booleanPreferencesKey("hide_ocr_no_text_hint")
-        val BatchCumulativeCompletionTimeEnabled =
-            booleanPreferencesKey("batch_cumulative_completion_time_enabled")
         val TranslationContextMode = stringPreferencesKey("translation_context_mode")
         val OcrRedBoxModeEnabled = booleanPreferencesKey("ocr_red_box_mode_enabled")
         val OcrRedBoxShowSourceText = booleanPreferencesKey("ocr_red_box_show_source_text")
@@ -128,6 +128,8 @@ class SettingsRepository internal constructor(
         val TtsMimoModel = stringPreferencesKey("tts_mimo_model")
         val TtsMimoBaseUrl = stringPreferencesKey("tts_mimo_base_url")
         val TtsMimoApiKey = stringPreferencesKey("tts_mimo_api_key")
+        val TtsDeepSeekVoice = stringPreferencesKey("tts_deepseek_voice")
+        val DeepSeekToolsApiKey = stringPreferencesKey("deepseek_tools_api_key")
         val TtsMimoVoice = stringPreferencesKey("tts_mimo_voice")
         // Legacy single field, read only for migration.
         val TtsMimoInstruction = stringPreferencesKey("tts_mimo_instruction")
@@ -137,6 +139,8 @@ class SettingsRepository internal constructor(
         val TtsMimoVoiceSampleUri = stringPreferencesKey("tts_mimo_voice_sample_uri")
         val RenderModeKey = stringPreferencesKey("render_mode")
         val TranslationBlockInteractionMode = stringPreferencesKey("translation_block_interaction_mode")
+        val TranslationSwitchButtonEnabled = booleanPreferencesKey("translation_switch_button_enabled")
+        val BubbleZoomEnabled = booleanPreferencesKey("bubble_zoom_enabled")
         val Upscale = booleanPreferencesKey("pre_upscale")
         val Invert = booleanPreferencesKey("pre_invert")
         val Binarize = booleanPreferencesKey("pre_binarize")
@@ -174,6 +178,7 @@ class SettingsRepository internal constructor(
         val NiuTransMemoryLibraryId = stringPreferencesKey("niutrans_memory_library_id")
         val FloatingSize = intPreferencesKey("floating_button_size_dp")
         val FloatingAlpha = floatPreferencesKey("floating_button_alpha")
+        val FloatingAccessibilityOverlay = booleanPreferencesKey("floating_button_accessibility_overlay")
         val FloatingX = intPreferencesKey("floating_button_x")
         val FloatingY = intPreferencesKey("floating_button_y")
         val FloatingSnapEdge = booleanPreferencesKey("floating_button_snap_edge")
@@ -185,6 +190,7 @@ class SettingsRepository internal constructor(
         val FloatingWindowH = intPreferencesKey("floating_window_height_dp")
         val FloatingWindowContentMode = stringPreferencesKey("floating_window_content_mode")
         val FloatingWindowLocked = booleanPreferencesKey("floating_window_locked")
+        val FloatingWindowAutoCloseSeconds = intPreferencesKey("floating_window_auto_close_seconds")
         val FloatingWindowAutoHideWhenObstructing =
             booleanPreferencesKey("floating_window_auto_hide_when_obstructing")
         val CustomBorderStyle = stringPreferencesKey("custom_border_style")
@@ -215,6 +221,7 @@ class SettingsRepository internal constructor(
         val TranslationOutputDirection = stringPreferencesKey("translation_output_direction")
         val TranslationGlossaryEnabled = booleanPreferencesKey("translation_glossary_enabled")
         val SourcePreservationEnabled = booleanPreferencesKey("source_preservation_enabled")
+        val SkipFreeTextTranslation = booleanPreferencesKey("skip_free_text_translation")
         val TranslationMemoryEnabled = booleanPreferencesKey("translation_memory_enabled")
         val ForegroundAppDetectionMode = stringPreferencesKey("foreground_app_detection_mode")
         val SendAppNameToTranslator = booleanPreferencesKey("send_app_name_to_translator")
@@ -231,10 +238,14 @@ class SettingsRepository internal constructor(
         val FloatingMenuOrder = stringPreferencesKey("floating_menu_item_order")
         val ArcMenuPageSize = intPreferencesKey("arc_menu_page_size")
         val QuickPanelEnabled = booleanPreferencesKey("quick_panel_enabled")
+        val QuickPanelModeSlots = stringPreferencesKey("quick_panel_mode_slots")
         val TranslationPresets = stringPreferencesKey("translation_presets_json")
         val ActiveTranslationPresetId = stringPreferencesKey("active_translation_preset_id")
+        val BuiltInMangaPresetDeleted = booleanPreferencesKey("built_in_manga_preset_deleted")
         // 主球当前技能（FULL_SCREEN / WORD_SELECT）
         val FloatingSkillKey = stringPreferencesKey("floating_button_skill")
+        val AsrAudioSource = stringPreferencesKey("asr_audio_source")
+        val AsrTranscriptionOnly = booleanPreferencesKey("asr_transcription_only")
         val AsrEngine = stringPreferencesKey("asr_engine")
         val AsrWhisperVariant = stringPreferencesKey("asr_whisper_variant")
         val AsrCloudModel = stringPreferencesKey("asr_cloud_model")
@@ -301,10 +312,11 @@ class SettingsRepository internal constructor(
         Keys.PaddleAiStudioToken, Keys.VolcAccessKeyId, Keys.VolcSecretAccessKey,
         Keys.BaiduFanyiAppId, Keys.BaiduFanyiSecretKey, Keys.TtsHttpBearerToken,
         Keys.TtsVolcengineApiKey, Keys.TtsMiniMaxApiKey, Keys.TtsMimoApiKey, Keys.AsrDashScopeApiKey, Keys.AsrCloudConnections,
+        Keys.DeepSeekToolsApiKey,
     )
-    private var defaultPromptProvider: () -> String = { context.getString(R.string.default_prompt) }
+    private var defaultPromptProvider: () -> String = { context.appString(R.string.default_prompt) }
     private var defaultDictionaryPromptProvider: () -> String = {
-        context.getString(R.string.default_dictionary_prompt)
+        context.appString(R.string.default_dictionary_prompt)
     }
     private val secureStringKeys = listOf(
         Keys.BaseUrl,
@@ -342,6 +354,7 @@ class SettingsRepository internal constructor(
         Keys.TtsMiniMaxApiKey,
         Keys.TtsMimoBaseUrl,
         Keys.TtsMimoApiKey,
+        Keys.DeepSeekToolsApiKey,
         Keys.AsrDashScopeApiKey,
         Keys.AsrCloudConnections,
         Keys.CleartextHosts,
@@ -350,8 +363,21 @@ class SettingsRepository internal constructor(
         Keys.TranslationPresets
     )
 
+    private val settingsDecodeLock = Mutex()
+    private var decodedSettings: Pair<Preferences, Settings>? = null
+
     val settings: Flow<Settings> = settingsStore.data
-        .map { prefs -> prefs.toSettings() }
+        .map { prefs ->
+            settingsDecodeLock.withLock {
+                // Always read the current DataStore value. Reuse its decoded settings across readers.
+                val cached = decodedSettings
+                if (cached != null && cached.first == prefs) {
+                    cached.second
+                } else {
+                    prefs.toSettings().also { decodedSettings = prefs to it }
+                }
+            }
+        }
         .retryWhen { error, _ ->
             if (error !is SettingsSecretStorageException) false
             else { delay(1_000); true }
@@ -711,6 +737,23 @@ class SettingsRepository internal constructor(
         )
     }
 
+    /** Commit the wizard choices and their credential-bound preset in the same DataStore edit. */
+    internal suspend fun saveSetupPreset(
+        transform: (Settings) -> Settings,
+        create: (Settings) -> TranslationPreset,
+    ) {
+        updateWithPreferences { current, prefs ->
+            val next = transform(current)
+            val preset = create(next)
+            require(TranslationPresetCatalog.find(current, preset.id) == null)
+            prefs.rememberCredentials(preset.id, next)
+            next.copy(
+                translationPresets = TranslationPresetCatalog.upsertCustom(next.translationPresets, preset),
+                activeTranslationPresetId = preset.id,
+            )
+        }
+    }
+
     suspend fun saveTranslationPreset(
         preset: TranslationPreset,
         source: Settings? = null,
@@ -730,7 +773,7 @@ class SettingsRepository internal constructor(
     suspend fun duplicateTranslationPreset(id: String, name: String, shortName: String): TranslationPreset? {
         var duplicated: TranslationPreset? = null
         updateWithPreferences { current, prefs ->
-            val source = TranslationPresetCatalog.find(current.translationPresets, id)
+            val source = TranslationPresetCatalog.find(current, id)
                 ?: return@updateWithPreferences current
             val copy = source.copy(
                 id = "custom_${java.util.UUID.randomUUID()}", name = name, shortName = shortName,
@@ -748,7 +791,7 @@ class SettingsRepository internal constructor(
     suspend fun applyTranslationPreset(id: String, presetToSave: TranslationPreset? = null): Settings? {
         var found = false
         val committed = updateWithPreferences(readBack = true) { current, prefs ->
-            if (TranslationPresetCatalog.find(current.translationPresets, id) == null) {
+            if (TranslationPresetCatalog.find(current, id) == null) {
                 return@updateWithPreferences current
             }
             val prepared = if (presetToSave != null && !TranslationPresetCatalog.isBuiltIn(presetToSave.id)) {
@@ -757,7 +800,7 @@ class SettingsRepository internal constructor(
                     current.translationPresets, presetToSave,
                 ))
             } else current
-            val preset = requireNotNull(TranslationPresetCatalog.find(prepared.translationPresets, id))
+            val preset = requireNotNull(TranslationPresetCatalog.find(prepared, id))
             found = true
             PresetCredentialPolicy.apply(
                 id, preset.applyTo(prepared).copy(activeTranslationPresetId = id), prefs.presetCredentials(id),
@@ -815,7 +858,7 @@ class SettingsRepository internal constructor(
         val prefs = settingsStore.data.first()
         val settings = try { prefs.toSettings() }
         catch (_: SettingsSecretStorageException) { return@withContext emptySet() }
-        TranslationPresetCatalog.all(settings.translationPresets).filter {
+        TranslationPresetCatalog.all(settings).filter {
             val record = try { prefs.presetCredentials(it.id) }
             catch (_: SettingsSecretStorageException) { return@filter false }
             PresetCredentialPolicy.matches(it.id, source, record)
@@ -863,7 +906,11 @@ class SettingsRepository internal constructor(
             } else {
                 requested
             }
-            val next = MangaOcrSettingsPolicy.normalize(languageSafe)
+            val next = MangaOcrSettingsPolicy.normalize(languageSafe.withoutConflictingBubbleZoom()).let { normalized ->
+                if (normalized.builtInMangaPresetDeleted &&
+                    normalized.activeTranslationPresetId == TranslationPresetCatalog.BUILTIN_MANGA_JA_ZH
+                ) normalized.copy(activeTranslationPresetId = "") else normalized
+            }
             val remainingPresetIds = next.translationPresets.mapTo(mutableSetOf()) { it.id }
             current.translationPresets.filterNot { it.id in remainingPresetIds }
                 .forEach { prefs.remove(presetCredentialKey(it.id)) }
@@ -898,8 +945,6 @@ class SettingsRepository internal constructor(
             prefs[Keys.OcrScreenshotSavingEnabled] = next.ocrScreenshotSavingEnabled
             prefs[Keys.DisableTranslationCache] = next.disableTranslationCache
             prefs[Keys.HideOcrNoTextHint] = next.hideOcrNoTextHint
-            prefs[Keys.BatchCumulativeCompletionTimeEnabled] =
-                next.batchCumulativeCompletionTimeEnabled
             prefs[Keys.TranslationContextMode] = next.translationContextMode.name
             prefs[Keys.OcrRedBoxModeEnabled] = next.ocrRedBoxModeEnabled
             prefs[Keys.OcrRedBoxShowSourceText] = next.ocrRedBoxShowSourceText
@@ -957,6 +1002,7 @@ class SettingsRepository internal constructor(
             prefs[Keys.TtsMimoModel] = next.ttsMimoModel.name
             prefs.putSecure(Keys.TtsMimoBaseUrl, next.ttsMimoBaseUrl)
             prefs.putSecure(Keys.TtsMimoApiKey, next.ttsMimoApiKey)
+            prefs[Keys.TtsDeepSeekVoice] = next.ttsDeepSeekVoice.name
             prefs[Keys.TtsMimoVoice] = next.ttsMimoVoice
             prefs[Keys.TtsMimoPresetInstruction] = next.ttsMimoInstruction
             prefs[Keys.TtsMimoVoiceDesignPrompt] = next.ttsMimoVoiceDesignPrompt
@@ -965,6 +1011,8 @@ class SettingsRepository internal constructor(
             prefs[Keys.TtsMimoVoiceSampleUri] = next.ttsMimoVoiceSampleUri
             prefs[Keys.RenderModeKey] = next.renderMode.name
             prefs[Keys.TranslationBlockInteractionMode] = next.translationBlockInteractionMode.name
+            prefs[Keys.TranslationSwitchButtonEnabled] = next.translationSwitchButtonEnabled
+            prefs[Keys.BubbleZoomEnabled] = next.bubbleZoomEnabled
             prefs[Keys.Upscale] = next.preprocess.upscale2x
             prefs[Keys.Invert] = next.preprocess.invert
             prefs[Keys.Binarize] = next.preprocess.binarize
@@ -973,6 +1021,7 @@ class SettingsRepository internal constructor(
             prefs[Keys.A11yVolume] = next.a11yVolumeTrigger
             prefs.putSecure(Keys.TencentId, next.tencentSecretId)
             prefs.putSecure(Keys.TencentKey, next.tencentSecretKey)
+            prefs.putSecure(Keys.DeepSeekToolsApiKey, next.deepSeekToolsApiKey)
             prefs[Keys.TencentRegion] = next.tencentRegion
             prefs[Keys.Placement] = next.overlayPlacement.name
             prefs[Keys.PaddleVersion] = next.paddleModelVersion.name
@@ -991,6 +1040,7 @@ class SettingsRepository internal constructor(
             prefs[Keys.OpenAiProvider] = next.openAiProvider.name
             prefs[Keys.TranslationGlossaryEnabled] = next.translationGlossaryEnabled
             prefs[Keys.SourcePreservationEnabled] = next.sourcePreservationEnabled
+            prefs[Keys.SkipFreeTextTranslation] = next.skipFreeTextTranslation
             prefs[Keys.TranslationMemoryEnabled] = next.translationMemoryEnabled
             prefs[Keys.ForegroundAppDetectionMode] = next.foregroundAppDetectionMode.name
             prefs[Keys.SendAppNameToTranslator] = next.sendAppNameToTranslator
@@ -1007,6 +1057,7 @@ class SettingsRepository internal constructor(
             prefs[Keys.NiuTransMemoryLibraryId] = next.niuTransMemoryLibraryId
             prefs[Keys.FloatingSize] = next.floatingButtonSizeDp
             prefs[Keys.FloatingAlpha] = normalizedFloatingButtonAlpha(next.floatingButtonAlpha)
+            prefs[Keys.FloatingAccessibilityOverlay] = next.floatingButtonAccessibilityOverlay
             prefs[Keys.FloatingX] = next.floatingButtonX
             prefs[Keys.FloatingY] = next.floatingButtonY
             prefs[Keys.FloatingSnapEdge] = next.floatingButtonSnapToEdge
@@ -1018,6 +1069,7 @@ class SettingsRepository internal constructor(
             prefs[Keys.FloatingWindowH] = next.floatingWindowHeightDp
             prefs[Keys.FloatingWindowContentMode] = next.floatingWindowContentMode.name
             prefs[Keys.FloatingWindowLocked] = next.floatingWindowLocked
+            prefs[Keys.FloatingWindowAutoCloseSeconds] = next.floatingWindowAutoCloseSeconds.coerceAtLeast(0)
             prefs[Keys.FloatingWindowAutoHideWhenObstructing] =
                 next.floatingWindowAutoHideWhenObstructing
             prefs[Keys.CustomBorderStyle] = next.customBorderStyle.name
@@ -1063,6 +1115,12 @@ class SettingsRepository internal constructor(
             prefs[Keys.FloatingMenuOrder] = next.floatingMenuItemOrder.joinToString(",") { it.name }
             prefs[Keys.ArcMenuPageSize] = FloatingMenu.coercePageSize(next.arcMenuPageSize)
             prefs[Keys.QuickPanelEnabled] = next.quickPanelEnabled
+            val quickPanelModeSlots = next.quickPanelModeSlots
+            if (quickPanelModeSlots == null) {
+                prefs.remove(Keys.QuickPanelModeSlots)
+            } else {
+                prefs[Keys.QuickPanelModeSlots] = json.encodeToString(QuickPanelModes.normalize(quickPanelModeSlots))
+            }
             prefs.putSecure(
                 Keys.TranslationPresets,
                 json.encodeToString(
@@ -1072,7 +1130,10 @@ class SettingsRepository internal constructor(
                 )
             )
             prefs[Keys.ActiveTranslationPresetId] = next.activeTranslationPresetId
+            prefs[Keys.BuiltInMangaPresetDeleted] = next.builtInMangaPresetDeleted
             prefs[Keys.FloatingSkillKey] = next.floatingButtonSkill.name
+            prefs[Keys.AsrAudioSource] = next.asrAudioSource.name
+            prefs[Keys.AsrTranscriptionOnly] = next.asrTranscriptionOnly
             prefs[Keys.AsrEngine] = next.asrEngine.name
             prefs[Keys.AsrWhisperVariant] = next.asrWhisperVariant.name
             prefs[Keys.AsrCloudModel] = next.asrCloudModel.name
@@ -1215,9 +1276,6 @@ class SettingsRepository internal constructor(
                 ?: default.disableTranslationCache,
             hideOcrNoTextHint = this[Keys.HideOcrNoTextHint]
                 ?: default.hideOcrNoTextHint,
-            batchCumulativeCompletionTimeEnabled =
-                this[Keys.BatchCumulativeCompletionTimeEnabled]
-                    ?: default.batchCumulativeCompletionTimeEnabled,
             shareEntireScreen = this[Keys.ShareEntireScreen] ?: default.shareEntireScreen,
             translationContextMode = runCatching {
                 TranslationContextMode.valueOf(this[Keys.TranslationContextMode].orEmpty())
@@ -1326,6 +1384,9 @@ class SettingsRepository internal constructor(
             ttsMimoModel = storedMimoModel,
             ttsMimoBaseUrl = secureString(Keys.TtsMimoBaseUrl, default.ttsMimoBaseUrl),
             ttsMimoApiKey = secureString(Keys.TtsMimoApiKey, default.ttsMimoApiKey),
+            ttsDeepSeekVoice = runCatching { DeepSeekTtsVoice.valueOf(this[Keys.TtsDeepSeekVoice] ?: "") }
+                .getOrDefault(default.ttsDeepSeekVoice),
+            deepSeekToolsApiKey = secureString(Keys.DeepSeekToolsApiKey, default.deepSeekToolsApiKey),
             ttsMimoVoice = this[Keys.TtsMimoVoice] ?: default.ttsMimoVoice,
             ttsMimoInstruction = mimoInstructions.preset,
             ttsMimoVoiceDesignPrompt = mimoInstructions.voiceDesign,
@@ -1341,6 +1402,9 @@ class SettingsRepository internal constructor(
             translationBlockInteractionMode = runCatching {
                 TranslationBlockInteractionMode.valueOf(this[Keys.TranslationBlockInteractionMode] ?: "")
             }.getOrDefault(default.translationBlockInteractionMode),
+            translationSwitchButtonEnabled = this[Keys.TranslationSwitchButtonEnabled]
+                ?: default.translationSwitchButtonEnabled,
+            bubbleZoomEnabled = this[Keys.BubbleZoomEnabled] ?: default.bubbleZoomEnabled,
             preprocess = PreprocessOptions(
                 upscale2x = this[Keys.Upscale] ?: default.preprocess.upscale2x,
                 invert = this[Keys.Invert] ?: default.preprocess.invert,
@@ -1373,14 +1437,16 @@ class SettingsRepository internal constructor(
             customFgColor = this[Keys.CustomFg] ?: default.customFgColor,
             customBorderColor = this[Keys.CustomBorder] ?: default.customBorderColor,
             customBorderWidth = this[Keys.CustomBorderW] ?: default.customBorderWidth,
-            translatorEngine = runCatching { TranslatorEngine.valueOf(this[Keys.TranslatorEng] ?: "") }
-                .getOrDefault(default.translatorEngine),
+            translatorEngine = TranslatorEngine.fromStoredName(this[Keys.TranslatorEng])
+                ?: default.translatorEngine,
             openAiProvider = runCatching { OpenAiProvider.valueOf(this[Keys.OpenAiProvider] ?: "") }
                 .getOrDefault(default.openAiProvider),
             translationGlossaryEnabled = this[Keys.TranslationGlossaryEnabled]
                 ?: default.translationGlossaryEnabled,
             sourcePreservationEnabled = this[Keys.SourcePreservationEnabled]
                 ?: default.sourcePreservationEnabled,
+            skipFreeTextTranslation = this[Keys.SkipFreeTextTranslation]
+                ?: default.skipFreeTextTranslation,
             translationMemoryEnabled = this[Keys.TranslationMemoryEnabled]
                 ?: default.translationMemoryEnabled,
             foregroundAppDetectionMode = runCatching {
@@ -1405,6 +1471,7 @@ class SettingsRepository internal constructor(
                 ?: default.niuTransMemoryLibraryId,
             floatingButtonSizeDp = this[Keys.FloatingSize] ?: default.floatingButtonSizeDp,
             floatingButtonAlpha = normalizedFloatingButtonAlpha(this[Keys.FloatingAlpha] ?: default.floatingButtonAlpha),
+            floatingButtonAccessibilityOverlay = this[Keys.FloatingAccessibilityOverlay] ?: default.floatingButtonAccessibilityOverlay,
             floatingButtonX = this[Keys.FloatingX] ?: default.floatingButtonX,
             floatingButtonY = this[Keys.FloatingY] ?: default.floatingButtonY,
             floatingButtonSnapToEdge = this[Keys.FloatingSnapEdge] ?: default.floatingButtonSnapToEdge,
@@ -1418,6 +1485,8 @@ class SettingsRepository internal constructor(
                 FloatingWindowContentMode.valueOf(this[Keys.FloatingWindowContentMode] ?: "")
             }.getOrDefault(default.floatingWindowContentMode),
             floatingWindowLocked = this[Keys.FloatingWindowLocked] ?: default.floatingWindowLocked,
+            floatingWindowAutoCloseSeconds = (this[Keys.FloatingWindowAutoCloseSeconds]
+                ?: default.floatingWindowAutoCloseSeconds).coerceAtLeast(0),
             floatingWindowAutoHideWhenObstructing =
                 this[Keys.FloatingWindowAutoHideWhenObstructing]
                     ?: default.floatingWindowAutoHideWhenObstructing,
@@ -1492,6 +1561,9 @@ class SettingsRepository internal constructor(
                 this[Keys.ArcMenuPageSize] ?: default.arcMenuPageSize
             ),
             quickPanelEnabled = this[Keys.QuickPanelEnabled] ?: default.quickPanelEnabled,
+            quickPanelModeSlots = this[Keys.QuickPanelModeSlots]?.let { raw ->
+                QuickPanelModes.normalize(runCatching { json.decodeFromString<List<FloatingSkill?>>(raw) }.getOrNull())
+            },
             translationPresets = secureString(Keys.TranslationPresets, "")
                 .takeIf { it.isNotBlank() }
                 ?.let { raw ->
@@ -1502,8 +1574,12 @@ class SettingsRepository internal constructor(
                 ?: default.translationPresets,
             activeTranslationPresetId = this[Keys.ActiveTranslationPresetId]
                 ?: default.activeTranslationPresetId,
+            builtInMangaPresetDeleted = this[Keys.BuiltInMangaPresetDeleted] ?: default.builtInMangaPresetDeleted,
             floatingButtonSkill = runCatching { FloatingSkill.valueOf(this[Keys.FloatingSkillKey] ?: "") }
                 .getOrDefault(default.floatingButtonSkill),
+            asrAudioSource = AsrAudioSource.entries.firstOrNull { it.name == this[Keys.AsrAudioSource] }
+                ?: default.asrAudioSource,
+            asrTranscriptionOnly = this[Keys.AsrTranscriptionOnly] ?: default.asrTranscriptionOnly,
             asrEngine = AsrEngineKind.entries.firstOrNull { it.name == this[Keys.AsrEngine] }
                 ?: default.asrEngine,
             asrWhisperVariant = AsrWhisperVariant.entries.firstOrNull { it.name == this[Keys.AsrWhisperVariant] }
@@ -1586,7 +1662,7 @@ class SettingsRepository internal constructor(
             // runtimeTranslationVisualContext,
             // runtimeTranslationScopePackage, and runtimeTranslationScopeLabel are request-scoped
             // and deliberately never persisted.
-        ))
+        )).withoutConflictingBubbleZoom()
     }
 }
 

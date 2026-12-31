@@ -3,6 +3,7 @@ package com.gameocr.app.ocr
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VerticalTextPreservationPolicyTest {
@@ -20,9 +21,12 @@ class VerticalTextPreservationPolicyTest {
         ).forEach { case ->
             assertFalse(case.name, source.contains(case.removedMarker))
         }
-        org.junit.Assert.assertTrue(
-            "Manga OCR free text may use user-requested geometric merging without deletion",
-            source.contains("val mergeMangaFreeText = autoResult?.manga ?: (kind == OcrEngineKind.MANGA_OCR_JA)"),
+        assertTrue(
+            "Manga OCR and Baberu free text may use user-requested geometric merging without deletion",
+            source.contains(
+                "val mergeMangaFreeText = autoResult?.manga ?: " +
+                    "(kind == OcrEngineKind.MANGA_OCR_JA || kind == OcrEngineKind.BABERU_OCR)"
+            ) && source.contains("mergeStandaloneFreeText = mergeMangaFreeText"),
         )
     }
 

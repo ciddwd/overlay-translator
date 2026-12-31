@@ -11,6 +11,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import com.gameocr.app.R
 
@@ -161,7 +162,7 @@ internal class FloatingMenuTourOverlay(
             ),
         )
 
-        attach(card, anchorCenterY)
+        attach(card, actions, anchorCenterY)
     }
 
     private fun showSkipConfirmation(
@@ -264,7 +265,7 @@ internal class FloatingMenuTourOverlay(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ),
         )
-        attach(card, anchorCenterY)
+        attach(card, actions, anchorCenterY)
     }
 
     private fun createCard(colors: FloatingMenuTourColors): LinearLayout =
@@ -305,17 +306,38 @@ internal class FloatingMenuTourOverlay(
         setOnClickListener { onClick() }
     }
 
-    private fun attach(card: View, anchorCenterY: Int) {
+    private fun attach(card: LinearLayout, actions: LinearLayout, anchorCenterY: Int) {
         val screenBounds = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             windowManager.currentWindowMetrics.bounds
         } else {
             @Suppress("DEPRECATION")
             android.graphics.Rect().also { windowManager.defaultDisplay.getRectSize(it) }
         }
+        if (screenBounds.isEmpty) return
+        val margin = FloatingMenuTourPolicy.cardMargin(screenBounds.width(), dp(16), dp(240))
+        val cardWidth = screenBounds.width() - margin * 2
         val showAtBottom = anchorCenterY < screenBounds.height() / 2
+        val verticalMargin = minOf(dp(28), (screenBounds.height() - 1) / 2)
+        val maxHeight = screenBounds.height() - verticalMargin * 2
+
+        // Keep both actions reachable with long labels or a narrow display.
+        val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        actions.measure(unspecified, unspecified)
+        if (actions.childCount > 1 && actions.measuredWidth > cardWidth - card.paddingLeft - card.paddingRight) {
+            actions.orientation = LinearLayout.VERTICAL
+            val last = actions.getChildAt(actions.childCount - 1)
+            last.layoutParams = (last.layoutParams as LinearLayout.LayoutParams).apply {
+                marginStart = 0
+                topMargin = dp(8)
+            }
+        }
+        card.measure(View.MeasureSpec.makeMeasureSpec(cardWidth, View.MeasureSpec.EXACTLY), unspecified)
+        val host = if (card.measuredHeight > maxHeight) {
+            ScrollView(context).apply { addView(card) }
+        } else card
         val params = WindowManager.LayoutParams(
-            (screenBounds.width() - dp(32)).coerceAtLeast(dp(240)),
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            cardWidth,
+            minOf(card.measuredHeight, maxHeight),
             overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -323,16 +345,16 @@ internal class FloatingMenuTourOverlay(
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = (if (showAtBottom) Gravity.BOTTOM else Gravity.TOP) or Gravity.START
-            x = dp(16)
-            y = dp(28)
+            x = margin
+            y = verticalMargin
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             }
         }
         runCatching {
-            windowManager.addView(card, params)
-            view = card
+            windowManager.addView(host, params)
+            view = host
         }
     }
 

@@ -8,7 +8,8 @@ internal object SourceTextInkPolicy {
     data class Plan(val erase: BooleanArray, val colors: IntArray, val unresolved: BooleanArray)
 
     fun plan(width:Int, height:Int, source:IntArray, core:BooleanArray, boxes:List<IntRect>,
-             includeLowContrastOutline:Boolean = true):Plan {
+             includeLowContrastOutline:Boolean = true,
+             pixelAnalysis: TextRepairPixelAnalysis = TextRepairPixelAnalysis(source)):Plan {
         require(width>0 && height>0 && source.size==width*height && core.size==source.size)
         val erase=BooleanArray(source.size)
         val colors=IntArray(source.size)
@@ -86,8 +87,9 @@ internal object SourceTextInkPolicy {
                 cachedFrames = null
                 cachedCandidate = null
                 val observedInk=BooleanArray(source.size) { distance(source[it],background)>80 }
+                val grayscale = pixelAnalysis.grayscale
                 val frames=TextRegionBorderMask.detect(width,height,
-                    BooleanArray(source.size) { observedInk[it] && chroma(source[it])<=24 },sourceRegion)
+                    BooleanArray(source.size) { observedInk[it] && grayscale[it] },sourceRegion)
                 cachedFrames = frames
                 cachedCandidate = BooleanArray(source.size) { observedInk[it] && !frames[it] }
                 cachedBackground = background

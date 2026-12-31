@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.os.Build
 import android.view.ActionMode
 import android.view.Gravity
 import android.view.View
@@ -14,10 +15,15 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.StaticLayout
 import android.text.Layout
+import android.text.NoCopySpan
 import android.text.TextPaint
 import android.text.method.ScrollingMovementMethod
+import android.text.style.CharacterStyle
+import android.text.style.ParagraphStyle
+import android.text.style.UpdateLayout
 import com.gameocr.app.data.OverlayTextAlignment
 import com.gameocr.app.data.OverlayTextStyle
+import com.gameocr.app.ocr.OcrPerfTrace
 import com.gameocr.app.util.VerticalDiagnosticLog
 
 internal data class AdaptiveHorizontalTextLayoutSnapshot(
@@ -46,6 +52,43 @@ internal data class AdaptiveHorizontalTextLayoutSnapshot(
 /** TextView that draws an optional outline before the normal filled translation text. */
 @SuppressLint("AppCompatCustomView") // Platform TextView keeps the framework text-selection ActionMode.
 class StyledTranslationTextView(context: Context) : TextView(context) {
+    private data class ProbeStyle(
+        val includePad: Boolean,
+        val spacingExtra: Float,
+        val spacingMultiplier: Float,
+        val breakStrategy: Int,
+        val hyphenation: Int,
+        val alignment: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL,
+    )
+
+    private data class ProbeRequest(val width: Int, val sizePx: Int, val style: ProbeStyle)
+
+    private data class FitConstraints(
+        val range: TranslationGlyphSizeRange,
+        val width: Int,
+        val limits: HorizontalLayoutFitLimits,
+        val preferSingleLine: Boolean,
+        val style: ProbeStyle,
+    )
+
+    private data class StableProbeText(val text: String, val inkSpanFlags: Int?)
+
+    private class ProbeSession(val text: StableProbeText, val paint: TextPaint) {
+        val probes = HorizontalLayoutProbes<ProbeRequest>()
+        var lastFit: Pair<FitConstraints, Int>? = null
+    }
+
+    private var probeSession: ProbeSession? = null
+    private var probeBuilds = 0
+    private var probeHits = 0
+    private var layoutPerfTrace: OcrPerfTrace? = null
+    private var layoutPerfBlockIndex = 0
+
+    internal fun setLayoutPerfTrace(trace: OcrPerfTrace, blockIndex: Int) {
+        layoutPerfTrace = trace
+        layoutPerfBlockIndex = blockIndex
+    }
+
     var horizontalRightToLeft: Boolean = false
     internal var reflowOcrParagraph: Boolean = false
     internal var adaptiveTextFitEnabled: Boolean = false
@@ -98,13 +141,12 @@ class StyledTranslationTextView(context: Context) : TextView(context) {
         ) ?: return
         val contentWidth = width - compoundPaddingLeft - compoundPaddingRight
         val maximum = if (!adaptiveBoundsConstrained && contentWidth > 0 && value.isNotEmpty()) {
-            translationWrapLimitedMaxFontPx(range, sourceLineBudget) { candidate ->
-                val probe = TextPaint(paint).apply { textSize = candidate.toFloat() }
-                StaticLayout.Builder.obtain(value, 0, value.length, probe, contentWidth)
-                    .setIncludePad(false)
-                    .setBreakStrategy(breakStrategy)
-                    .setHyphenationFrequency(hyphenationFrequency)
-                    .build().lineCount
+            traceLayoutProbes("lineBudget") {
+                val session = probesFor(value)
+                val style = probeStyle(withLineSpacing = false)
+                translationWrapLimitedMaxFontPx(range, sourceLineBudget) { candidate ->
+                    probe(value, session, ProbeRequest(contentWidth, candidate, style)).lineCount
+                }
             }
         } else range.targetPx
         val resolved = range.copy(targetPx = maximum)
@@ -121,26 +163,136 @@ class StyledTranslationTextView(context: Context) : TextView(context) {
         val contentWidth = measuredWidth - compoundPaddingLeft - compoundPaddingRight
         val contentHeight = measuredHeight - compoundPaddingTop - compoundPaddingBottom
         if (contentWidth <= 0 || contentHeight <= 0) return
-        fun fits(size: Int, singleLine: Boolean): Boolean {
-            val probe = TextPaint(paint).apply { textSize = size.toFloat() }
-            val candidate = StaticLayout.Builder.obtain(text, 0, text.length, probe, contentWidth)
-                .setIncludePad(includeFontPadding)
-                .setLineSpacing(lineSpacingExtra, lineSpacingMultiplier)
-                .setBreakStrategy(breakStrategy)
-                .setHyphenationFrequency(hyphenationFrequency)
-                .build()
-            return candidate.height <= contentHeight && candidate.lineCount <= (if(singleLine) 1 else maxLines) &&
-                (0 until candidate.lineCount).all { candidate.getLineWidth(it) <= contentWidth }
+        val session = probesFor(text)
+        val preferSingleLine = adaptiveBoundsConstrained && sourceLineBudget == 1 &&
+            canProbeSingleLine(text, stableSpans = session != null)
+        val constraints = FitConstraints(
+            range,
+            contentWidth,
+            HorizontalLayoutFitLimits(contentHeight, maxLines),
+            preferSingleLine,
+            probeStyle(withLineSpacing = true),
+        )
+        val size = traceLayoutProbes("fit") { findAdaptiveFit(text, session, constraints) }
+        if (textSize != size.toFloat()) {
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, size.toFloat())
+            val trace = layoutPerfTrace
+            if (trace == null) {
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            } else {
+                val startNs = OcrPerfTrace.now()
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                trace.record("display.horizontal[$layoutPerfBlockIndex].frameworkRemeasure", startNs)
+            }
         }
-        // Button labels keep one line when a complete readable fit exists.
-        val single = if(adaptiveBoundsConstrained && sourceLineBudget==1)
-            adaptiveLargestFittingTextSizePx(range.minPx,range.targetPx) { fits(it,true) } else null
-        val fit = if(single!=null && fits(single.sizePx,true)) single else
-            adaptiveLargestFittingTextSizePx(range.minPx,range.targetPx) { fits(it,false) }
-        if (textSize != fit.sizePx.toFloat()) {
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, fit.sizePx.toFloat())
-            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
+    private fun findAdaptiveFit(value: CharSequence, session: ProbeSession?, constraints: FitConstraints): Int {
+        session?.lastFit?.let { (previous, sizePx) ->
+            if (previous == constraints) {
+                probeHits++
+                return sizePx
+            }
         }
+        val limits = constraints.limits.let {
+            if (constraints.preferSingleLine && it.maxLines < 1) it.copy(maxLines = 1) else it
+        }
+        val sizePx = adaptiveHorizontalFittingTextSizePx(
+            constraints.range, constraints.limits.maxLines, constraints.preferSingleLine,
+        ) { size ->
+            val candidate = probe(value, session, ProbeRequest(constraints.width, size, constraints.style), limits)
+            candidate.lineCount.takeIf { candidate.linesFitWidth == true && limits.needsWidthCheck(candidate) }
+        }
+        session?.lastFit = constraints to sizePx
+        return sizePx
+    }
+
+    private fun probeStyle(
+        withLineSpacing: Boolean,
+        alignment: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL,
+    ): ProbeStyle = ProbeStyle(
+        includePad = withLineSpacing && includeFontPadding,
+        spacingExtra = if (withLineSpacing) lineSpacingExtra else 0f,
+        spacingMultiplier = if (withLineSpacing) lineSpacingMultiplier else 1f,
+        breakStrategy = breakStrategy,
+        hyphenation = hyphenationFrequency,
+        alignment = alignment,
+    )
+
+    private fun probe(
+        value: CharSequence,
+        session: ProbeSession?,
+        request: ProbeRequest,
+        limits: HorizontalLayoutFitLimits? = null,
+    ): HorizontalLayoutProbe {
+        session?.probes?.get(request, limits)?.let { cached ->
+            probeHits++
+            return cached
+        }
+        probeBuilds++
+        val style = request.style
+        val probePaint = TextPaint(paint).apply { textSize = request.sizePx.toFloat() }
+        val layout = StaticLayout.Builder.obtain(value, 0, value.length, probePaint, request.width)
+            .setAlignment(style.alignment)
+            .setIncludePad(style.includePad)
+            .setLineSpacing(style.spacingExtra, style.spacingMultiplier)
+            .setBreakStrategy(style.breakStrategy)
+            .setHyphenationFrequency(style.hyphenation)
+            .build()
+        val geometry = HorizontalLayoutProbe(layout.height, layout.lineCount)
+        val measured = if (limits?.needsWidthCheck(geometry) == true) {
+            geometry.copy(linesFitWidth = (0 until layout.lineCount).all { layout.getLineWidth(it) <= request.width })
+        } else geometry
+        session?.probes?.put(request, measured)
+        return measured
+    }
+
+    private fun probesFor(value: CharSequence): ProbeSession? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+        val textKey = stableProbeText(value) ?: return null
+        val measurementPaint = TextPaint(paint).apply { textSize = 1f }
+        val previous = probeSession
+        if (previous != null && previous.text == textKey && measurementPaint.equalsForTextMeasurement(previous.paint)) {
+            return previous
+        }
+        return ProbeSession(textKey, measurementPaint).also { probeSession = it }
+    }
+
+    private fun stableProbeText(value: CharSequence): StableProbeText? {
+        if (value !is Spanned) return (value as? String)?.let { StableProbeText(it, null) }
+        var inkSpanFlags: Int? = null
+        for (span in value.getSpans(0, value.length, Any::class.java)) {
+            when {
+                span is TranslationInkLineHeight -> {
+                    if (inkSpanFlags != null || value.getSpanStart(span) != 0 ||
+                        value.getSpanEnd(span) != value.length
+                    ) return null
+                    inkSpanFlags = value.getSpanFlags(span)
+                }
+                // Framework watchers and selection markers do not affect measurement.
+                span is NoCopySpan && span !is CharacterStyle && span !is ParagraphStyle && span !is UpdateLayout -> Unit
+                else -> return null
+            }
+        }
+        return StableProbeText(value.toString(), inkSpanFlags)
+    }
+
+    private inline fun <T> traceLayoutProbes(stage: String, calculate: () -> T): T {
+        val trace = layoutPerfTrace ?: return calculate()
+        val beforeBuilds = probeBuilds
+        val beforeHits = probeHits
+        val startNs = OcrPerfTrace.now()
+        val result = calculate()
+        val builds = probeBuilds - beforeBuilds
+        val hits = probeHits - beforeHits
+        if (builds != 0 || (stage == "fit" && hits != 0)) {
+            trace.record(
+                "display.horizontal[$layoutPerfBlockIndex].$stage",
+                startNs,
+                detail = "phase=$adaptiveTextLayoutPhase builds=$builds reused=$hits",
+            )
+        }
+        return result
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -201,28 +353,21 @@ class StyledTranslationTextView(context: Context) : TextView(context) {
         super.draw(canvas)
     }
 
-    private fun targetLayoutHeight(widthPx: Int): Int {
+    private fun targetLayoutHeight(widthPx: Int, session: ProbeSession?): Int {
         val maximum = adaptiveGlyphRange?.targetPx ?: return layout?.height ?: 0
         if (widthPx <= 0) return layout?.height ?: 0
-        val targetPaint = TextPaint(paint).apply { textSize = maximum.toFloat() }
-        return StaticLayout.Builder.obtain(text, 0, text.length, targetPaint, widthPx)
-            .setAlignment(layout?.alignment ?: Layout.Alignment.ALIGN_NORMAL)
-            .setIncludePad(includeFontPadding)
-            .setLineSpacing(lineSpacingExtra, lineSpacingMultiplier)
-            .setBreakStrategy(breakStrategy)
-            .setHyphenationFrequency(hyphenationFrequency)
-            .build().height
+        val style = probeStyle(withLineSpacing = true, alignment = layout?.alignment ?: Layout.Alignment.ALIGN_NORMAL)
+        return probe(text, session, ProbeRequest(widthPx, maximum, style)).height
     }
 
-    private fun preferredLayoutWidth(widthPx: Int): Int {
+    private fun preferredLayoutWidth(widthPx: Int, session: ProbeSession?): Int {
         if (adaptiveBoundsConstrained) return widthPx
         val range = measureTranslationGlyphRange(paint, text, sourceGlyphHeightPx) ?: return widthPx
         if (widthPx <= 0 || text.isEmpty()) return widthPx
-        val targetPaint = TextPaint(paint).apply { textSize = range.targetPx.toFloat() }
-        fun linesAt(width: Int) = StaticLayout.Builder.obtain(text, 0, text.length, targetPaint, width)
-            .setIncludePad(false).setBreakStrategy(breakStrategy)
-            .setHyphenationFrequency(hyphenationFrequency).build().lineCount
+        val style = probeStyle(withLineSpacing = false)
+        fun linesAt(width: Int) = probe(text, session, ProbeRequest(width, range.targetPx, style)).lineCount
         if (linesAt(widthPx) <= sourceLineBudget) return widthPx
+        val targetPaint = TextPaint(paint).apply { textSize = range.targetPx.toFloat() }
         var low = widthPx
         var high = maxOf(widthPx, kotlin.math.ceil(Layout.getDesiredWidth(text, targetPaint).toDouble())
             .toInt().coerceAtMost(resources.displayMetrics.widthPixels.coerceAtLeast(widthPx)))
@@ -298,6 +443,7 @@ class StyledTranslationTextView(context: Context) : TextView(context) {
             maxLines = maxLines,
             ellipsized = ellipsized,
         )
+        val session = probesFor(text)
         val snapshot = AdaptiveHorizontalTextLayoutSnapshot(
             phase = adaptiveTextLayoutPhase,
             textHash = text.toString().hashCode(),
@@ -312,8 +458,8 @@ class StyledTranslationTextView(context: Context) : TextView(context) {
             contentWidthPx = contentWidth,
             contentHeightPx = contentHeight,
             layoutHeightPx = textLayout.height,
-            targetLayoutHeightPx = targetLayoutHeight(contentWidth),
-            targetLayoutWidthPx = preferredLayoutWidth(contentWidth),
+            targetLayoutHeightPx = traceLayoutProbes("targetHeight") { targetLayoutHeight(contentWidth, session) },
+            targetLayoutWidthPx = traceLayoutProbes("preferredWidth") { preferredLayoutWidth(contentWidth, session) },
             lineCount = resolvedLineCount,
             visibleTextEnd = visibleTextEnd,
             ellipsized = ellipsized,

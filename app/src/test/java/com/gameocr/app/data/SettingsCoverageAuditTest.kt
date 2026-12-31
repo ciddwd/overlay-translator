@@ -71,11 +71,28 @@ class SettingsCoverageAuditTest {
     }
 
     @Test
-    fun settingsScreenPresetSnapshot_includesImmediatePresetOnlySettings() {
+    fun presetApplicationAndInitialLoadRestoreTheSameTtsBindings() {
+        val screen = sourceFile("src/main/java/com/gameocr/app/ui/SettingsScreen.kt").readText()
+        val loader = slice(screen, "fun loadPresetTts(", "fun applyPresetSettingsToUi(")
+        val apply = slice(screen, "fun applyPresetSettingsToUi(", "fun presetDisplayNameForMessage(")
+        val fields = listOf(
+            "ttsEnabled", "ttsProvider", "ttsHttpBaseUrl", "ttsHttpBearerToken",
+            "ttsVolcengineBaseUrl", "ttsVolcengineApiKey", "ttsMiniMaxBaseUrl", "ttsMiniMaxApiKey",
+            "ttsMimoBaseUrl", "ttsMimoApiKey",
+        )
+        fields.forEach { field ->
+            assertTrue("Missing TTS binding: $field", loader.contains("= s.$field"))
+        }
+        assertTrue(apply.contains("loadPresetTts(s)"))
+        assertTrue(screen.substringAfter("val paddleStatusPlaceholder =").contains("loadPresetTts(s)"))
+    }
+
+    @Test
+    fun settingsScreenPresetSnapshot_includesFormAndPresetSettings() {
         val settingsScreenSource = sourceFile("src/main/java/com/gameocr/app/ui/SettingsScreen.kt").readText()
         val snapshotSource = slice(
             settingsScreenSource,
-            startMarker = "fun buildTranslationPresetSnapshot()",
+            startMarker = "fun buildSnapshot()",
             endMarker = "fun currentTranslationPresetHash()",
         )
 
@@ -109,11 +126,11 @@ class SettingsCoverageAuditTest {
     }
 
     @Test
-    fun settingsScreenTransferSnapshot_includesImmediatePortableSettings() {
+    fun settingsScreenExport_includesPortableSettings() {
         val settingsScreenSource = sourceFile("src/main/java/com/gameocr/app/ui/SettingsScreen.kt").readText()
         val snapshotSource = slice(
             settingsScreenSource,
-            startMarker = "fun buildSettingsTransferSnapshot()",
+            startMarker = "fun buildSnapshot()",
             endMarker = "fun currentTranslationPresetHash()",
         )
         val exportSource = slice(
@@ -126,7 +143,7 @@ class SettingsCoverageAuditTest {
         val missing = fields.filterNot { field ->
             Regex("""\b${Regex.escape(field)}\s*=""").containsMatchIn(snapshotSource)
         }
-        assertTrue("buildSettingsTransferSnapshot missing fields: $missing", missing.isEmpty())
+        assertTrue("Export snapshot missing fields: $missing", missing.isEmpty())
         assertTrue(
             "buildSnapshot must overlay UI drafts on the complete persisted Settings value",
             settingsScreenSource.contains("fun buildSnapshot(): Settings = (initialSettings ?: Settings()).copy("),
@@ -140,8 +157,9 @@ class SettingsCoverageAuditTest {
             settingsScreenSource.contains("initialSettings = s"),
         )
         assertTrue(
-            "Settings export must use buildSettingsTransferSnapshot",
-            exportSource.contains("pendingSettingsExport = buildSettingsTransferSnapshot()"),
+            "Settings export must include the complete form and preset fields",
+            exportSource.contains("pendingSettingsExport = buildTranslationPresetSnapshot()") &&
+                snapshotSource.contains("fun buildTranslationPresetSnapshot(): Settings = buildSnapshot().copy("),
         )
     }
 

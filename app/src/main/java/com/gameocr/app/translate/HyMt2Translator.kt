@@ -1,5 +1,6 @@
 package com.gameocr.app.translate
 
+import com.gameocr.app.billing.TokenUsageRecorder
 import com.gameocr.app.data.Settings
 import com.gameocr.app.llm.LlamaEngineHolder
 import com.gameocr.app.llm.LlmModelKind
@@ -13,7 +14,8 @@ class HyMt2Translator @Inject constructor(
     holder: LlamaEngineHolder,
     cache: TranslationCache,
     performanceDiagnostics: RuntimePerformanceDiagnostics,
-) : LocalLlamaTranslator(holder, cache, performanceDiagnostics) {
+    tokenUsageRecorder: TokenUsageRecorder,
+) : LocalLlamaTranslator(holder, cache, performanceDiagnostics, tokenUsageRecorder) {
 
     override val modelKind = LlmModelKind.HY_MT2_1_8B_Q4_K_M
 

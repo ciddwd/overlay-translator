@@ -35,13 +35,16 @@ class GgufOutputLimitPolicyTest {
     @Test
     fun truncatedOutputIsRetriedShownAndNeverCached() {
         val translator = source("app/src/main/java/com/gameocr/app/translate/IndexTranslateTranslator.kt")
-        val loop = translator.substringAfter("var recovered = false").substringBefore("holder.touch()")
+        val loop = translator.substringAfter("fun publishResult(").substringBefore("holder.touch()")
         listOf(
             "output.finish == \"output_limit\" && snapshot.retryFailedTranslation",
             "GgufOutputLimitPolicy.extendedBudget(",
             "GgufOutputLimitPolicy.partialText(output.text)",
             "if (text != null && !recovered && !truncated) translationCache.put(",
         ).forEach { assertTrue(it, loop.contains(it)) }
+        val firstPass = loop.indexOf("generated.forEachIndexed(::accept)")
+        val recovery = loop.indexOf("for ((index, initial, started) in recoveries)")
+        assertTrue(firstPass >= 0 && recovery > firstPass && loop.indexOf("extendedBudget(") > recovery)
         val native = source("llama-android/src/main/cpp/llama_template_generation.inc")
         assertTrue(native.contains("common_chat_parse(s.output, partial, parser)"))
         assertTrue(native.contains("s.finish == \"complete\" || s.finish == \"output_limit\" ? s.content : \"\""))

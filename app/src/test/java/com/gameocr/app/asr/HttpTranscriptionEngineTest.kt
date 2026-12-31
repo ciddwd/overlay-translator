@@ -200,4 +200,25 @@ class HttpTranscriptionEngineTest {
         }
     }
 
+    @Test fun deepSeekAdapterKeepsAudioOrderWhenResponsesArriveOutOfOrder() = runBlocking {
+        val segments = Segments()
+        val calls = CopyOnWriteArrayList<PendingCall>()
+        val events = CopyOnWriteArrayList<SpeechEvent>()
+        val failures = CopyOnWriteArrayList<CloudAsrFailure>()
+        val engine = HttpTranscriptionEngine(OkHttpClient(), null, AsrCloudConnections(), AsrLanguage.AUTO,
+            events::add, failures::add, SpeechMetrics(), segments,
+            Call.Factory { PendingCall(it, false).also(calls::add) }, { System.nanoTime() / 1_000_000 },
+            adapter = DeepSeekAsrAdapter("sk-test"))
+        engine.use {
+            for (marker in 1..2) { segments.add(marker); engine.accept(FloatArray(1600), 0) }
+            await { calls.size == 2 && calls.all { it.isExecuted() } }
+            assertTrue(calls.all { it.request().url.toString() == "https://api.deepseek.com/v1/tools/asr" })
+            assertTrue(calls.all { it.request().header("Authorization") == "Bearer sk-test" })
+            calls.first { it.marker == 2 }.complete("""{"request_id":"b","text":"second","duration_ms":100}""")
+            calls.first { it.marker == 1 }.complete("""{"request_id":"a","text":"first","duration_ms":100}""")
+            await { events.size == 2 }
+            assertEquals(listOf("first", "second"), events.map { it.text })
+            assertTrue(failures.isEmpty())
+        }
+    }
 }

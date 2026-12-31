@@ -2,6 +2,7 @@ package com.gameocr.app.translate
 
 import com.gameocr.app.data.Settings
 import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -125,38 +126,50 @@ class WordResultPromptTest {
 
     @Test
     fun groupedSenseContracts_tableDriven_requireCompactAndFullRelationships() {
-        val full = fullDictionaryPrompt("English", "Chinese")
-        val compact = compactDictionaryPrompt("English", "Chinese")
         data class Case(
             val name: String,
-            val prompt: String,
-            val version: Int,
+            val resource: String,
             val requiredFields: List<String>,
             val omittedFields: List<String> = emptyList(),
         )
         listOf(
             Case(
                 "full",
-                full,
-                DictionaryPromptPolicy.FULL_SCHEMA_VERSION,
+                "default_dictionary_prompt",
                 listOf("lemma", "phonetic", "senses", "pos", "definitions", "form_note", "inflections", "synonyms", "difficulty_notes", "examples"),
             ),
             Case(
                 "compact",
-                compact,
-                DictionaryPromptPolicy.COMPACT_SCHEMA_VERSION,
+                "default_compact_dictionary_prompt",
                 listOf("lemma", "senses", "pos", "definitions", "form_note", "fallback_translation"),
                 listOf("phonetic", "examples", "synonyms", "difficulty_notes"),
             ),
         ).forEach { case ->
-            assertTrue(case.name, case.prompt.contains("schema version: ${case.version}"))
-            assertTrue(case.name, case.prompt.contains("English"))
-            assertTrue(case.name, case.prompt.contains("Chinese"))
-            case.requiredFields.forEach { field ->
-                assertTrue("${case.name}: $field", case.prompt.contains("\"$field\""))
+            fun localizedTemplate(folder: String): String? {
+                val source = sourceFile("src/main/res/$folder/strings.xml")
+                val strings = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+                    .parse(source).getElementsByTagName("string")
+                return (0 until strings.length).map(strings::item)
+                    .firstOrNull { it.attributes.getNamedItem("name").nodeValue == case.resource }
+                    ?.textContent?.replace("\\\"", "\"")
             }
-            case.omittedFields.forEach { field ->
-                assertFalse("${case.name}: $field", case.prompt.contains("\"$field\""))
+            val english = requireNotNull(localizedTemplate("values"))
+            for (folder in listOf("values", "values-zh-rCN", "values-ar", "values-es", "values-ru", "values-b+zh+Hant")) {
+                val local = localizedTemplate(folder)
+                if (folder == "values-zh-rCN") requireNotNull(local)
+                else if (folder != "values" && case.name == "compact") {
+                    assertTrue("$folder should fall back to English", local == null)
+                }
+                val template = local ?: english
+                val prompt = DictionaryPromptPolicy.render(template, "English", "Chinese")
+                assertTrue(case.name, prompt.contains("English"))
+                assertTrue(case.name, prompt.contains("Chinese"))
+                case.requiredFields.forEach { field ->
+                    assertTrue("$folder ${case.name}: $field", prompt.contains("\"$field\""))
+                }
+                case.omittedFields.forEach { field ->
+                    assertFalse("$folder ${case.name}: $field", prompt.contains("\"$field\""))
+                }
             }
         }
     }
@@ -170,8 +183,7 @@ class WordResultPromptTest {
             Case("Anthropic", "src/main/java/com/gameocr/app/translate/AnthropicTranslator.kt"),
         ).forEach { case ->
             val source = sourceFile(case.path).readText()
-            assertTrue(case.name, source.contains("fullDictionaryPrompt(sourceDisplay, targetDisplay)"))
-            assertTrue(case.name, source.contains("compactDictionaryPrompt(sourceDisplay, targetDisplay)"))
+            assertTrue(case.name, source.contains("DictionaryPromptPolicy.resolve("))
             assertFalse(case.name, source.contains("settings.dictionaryPrompt"))
         }
     }

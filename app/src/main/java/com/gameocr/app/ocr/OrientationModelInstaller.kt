@@ -1,6 +1,7 @@
 package com.gameocr.app.ocr
 
 import android.content.Context
+import com.gameocr.app.data.appString
 import com.gameocr.app.R
 import com.gameocr.app.data.LlmMirrorChoice
 import com.gameocr.app.data.SettingsRepository
@@ -206,7 +207,7 @@ class OrientationModelInstaller @Inject constructor(
                 if (dest.exists()) dest.delete()
                 if (!tmp.renameTo(dest)) {
                     throw RuntimeException(
-                        context.getString(R.string.err_orientation_model_rename_failed_format, tmp.name, dest.name)
+                        context.appString(R.string.err_orientation_model_rename_failed_format, tmp.name, dest.name)
                     )
                 }
                 bundledDisabledMarker.delete()

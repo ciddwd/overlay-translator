@@ -12,6 +12,30 @@ constexpr int GAMEOCR_MULTI_METRICS_FIELD_COUNT = 6;
 static std::array<jdouble, GAMEOCR_MULTI_METRICS_FIELD_COUNT> gameocr_last_multi_metrics{};
 static bool gameocr_last_multi_metrics_valid = false;
 
+// Both generation paths run callbacks inline. No JNI references outlive this call.
+struct gameocr_sequence_completion {
+    JNIEnv * env;
+    jobject target;
+    jmethodID method = nullptr;
+
+    gameocr_sequence_completion(JNIEnv * env, jobject target) : env(env), target(target) {
+        if (!target) return;
+        auto cls = env->GetObjectClass(target);
+        if (!cls) return;
+        method = env->GetMethodID(cls, "completed", "(ILjava/lang/String;I)V");
+        env->DeleteLocalRef(cls);
+    }
+
+    bool send(int index, const std::string & text, int tokens) const {
+        if (!target) return true;
+        auto value = env->NewStringUTF(text.c_str());
+        if (!value) return false;
+        env->CallVoidMethod(target, method, index, value, tokens);
+        env->DeleteLocalRef(value);
+        return !env->ExceptionCheck();
+    }
+};
+
 struct gameocr_multi_sequence_state {
     llama_seq_id seq_id = -1;
     llama_tokens prompt_tokens;
@@ -179,7 +203,9 @@ Java_com_gameocr_app_llm_LlamaMultiSequence_generateNative(
         jobjectArray jprompts,
         jintArray jpredict_lengths,
         jintArray jmax_output_lines,
-        jboolean mark_limit_as_invalid) {
+        jboolean mark_limit_as_invalid, jobject callback) {
+    gameocr_sequence_completion completion(env, callback);
+    if (callback && !completion.method) return nullptr;
     const int64_t total_started_us = ggml_time_us();
     if (g_model == nullptr || g_context == nullptr || jprompts == nullptr ||
             jpredict_lengths == nullptr || jmax_output_lines == nullptr) {
@@ -421,9 +447,17 @@ Java_com_gameocr_app_llm_LlamaMultiSequence_generateNative(
                 true);
     };
 
+    auto advance = [&](gameocr_multi_sequence_state & sequence) {
+        sample_next(sequence, sequence.logit_index);
+        if (!sequence.finished || !callback) return true;
+        if (!is_valid_utf8(sequence.output.c_str())) return false;
+        // Slot zero is the system prompt. Kotlin indexes the request array from zero.
+        return completion.send(sequence.seq_id - 1, sequence.output, sequence.generated_tokens);
+    };
+
     resources.batch.clear();
     for (auto & sequence : sequences) {
-        sample_next(sequence, sequence.logit_index);
+        if (!advance(sequence)) return nullptr;
     }
 
     while (resources.batch.size() > 0) {
@@ -437,7 +471,7 @@ Java_com_gameocr_app_llm_LlamaMultiSequence_generateNative(
         resources.batch.clear();
         for (auto & sequence : sequences) {
             if (!sequence.finished) {
-                sample_next(sequence, sequence.logit_index);
+                if (!advance(sequence)) return nullptr;
             }
         }
     }

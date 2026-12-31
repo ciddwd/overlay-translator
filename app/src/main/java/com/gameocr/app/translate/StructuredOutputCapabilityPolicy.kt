@@ -100,26 +100,28 @@ internal suspend fun translateStructuredFallbackIndividually(
     settings: Settings,
     onUpdate: (BatchTranslationUpdate) -> Unit,
     maxConcurrency: Int = DEFAULT_FALLBACK_MAX_CONCURRENCY,
+    deliverAsCompleted: Boolean = true,
     translateOne: suspend (String, Settings) -> String?,
 ): List<String?> = coroutineScope {
     val startedAtNs = System.nanoTime()
     val semaphore = Semaphore(maxConcurrency.coerceAtLeast(1))
-    sources.mapIndexed { index, source ->
+    fun elapsedMs() = ((System.nanoTime() - startedAtNs) / 1_000_000L).coerceAtLeast(0L)
+    val completed = sources.mapIndexed { index, source ->
         async {
-            val text = semaphore.withPermit {
-                runCatching { translateOne(source, settings) }.getOrNull()
+            val result = semaphore.withPermit { runCatching { translateOne(source, settings) } }
+            val failure = result.exceptionOrNull()?.let { error ->
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                translationFailureDetail(error, settings.apiKey, settings.anthropicApiKey)
             }
-            onUpdate(
-                BatchTranslationUpdate(
-                    index = index,
-                    text = text,
-                    elapsedMs = ((System.nanoTime() - startedAtNs) / 1_000_000L)
-                        .coerceAtLeast(0L),
-                )
-            )
-            text
+            BatchTranslationUpdate(index, result.getOrNull(), elapsedMs(), failure)
+                .also { if (deliverAsCompleted) onUpdate(it) }
         }
     }.awaitAll()
+    if (!deliverAsCompleted) {
+        val finishedMs = elapsedMs()
+        completed.forEach { onUpdate(it.copy(elapsedMs = finishedMs)) }
+    }
+    completed.map { it.text }
 }
 
 private const val DEFAULT_FALLBACK_MAX_CONCURRENCY = 4

@@ -1,6 +1,7 @@
 package com.gameocr.app
 
 import android.app.Application
+import android.content.Context
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import com.gameocr.app.data.CrashRecorder
@@ -9,6 +10,7 @@ import com.gameocr.app.data.SettingsRepository
 import com.gameocr.app.di.PrivateCleartextInterceptor
 import com.gameocr.app.network.ScreenWakeNetworkRecovery
 import dagger.hilt.android.HiltAndroidApp
+import java.io.File
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,21 +40,28 @@ class GameOcrApp : Application(), Configuration.Provider {
      */
     internal val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        // Install before Hilt injection / onCreate, for both Debug and Release startup failures.
+        CrashRecorder.install(this)
+    }
+
     override fun onCreate() {
         super.onCreate()
         // 仅 debug 包 plant DebugTree。release 包不打 logcat —— 避免线上日志泄漏；
         // 用户能在 app 内日志页（LogRepository）看到 OCR / 翻译关键信息已经够诊断。
-        if (BuildConfig.DEBUG) {
+        if (BuildConfig.DEV_BUILD) {
             Timber.plant(Timber.DebugTree())
         }
-        // 全局未捕获异常 → 写 <filesDir>/crash/*.crash 文件。先装再读，确保 onCreate 内部
-        // 后续逻辑或子模块初始化崩溃也能被记到。
-        CrashRecorder.install(this)
-        // 上次启动遗留的 crash 文件 + API 30+ 的 ExitReasons（native/ANR/OOM）一并加载到
-        // LogRepository，让用户在日志页就能看到上次为什么挂的。
-        CrashRecorder.loadPendingCrashes(this, logRepository)
-        CrashRecorder.loadExitReasons(this, logRepository)
+        CrashRecorder.loadStartupCrashes(this, logRepository)
         screenWakeNetworkRecovery.start()
+        appScope.launch(Dispatchers.IO) {
+            val retiredModelDir = File(filesDir, "models/bubble_segmentation")
+            for (name in listOf("best.onnx", "best.onnx.tmp", "best.onnx.tmp.metadata")) {
+                File(retiredModelDir, name).delete()
+            }
+            retiredModelDir.delete()
+        }
         // 持续把脱敏后的 settings 快照塞给 CrashRecorder，crash 时同步读这个内存值即可，
         // 避免 crash handler 走 DataStore IO 二次 crash。
         appScope.launch {

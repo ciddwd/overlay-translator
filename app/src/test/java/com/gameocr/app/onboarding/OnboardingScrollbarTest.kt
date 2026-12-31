@@ -28,6 +28,8 @@ class OnboardingScrollbarTest {
             Case("middle", 500, 1_000, 1_000, 100f, 20f, 25f, 50f),
             Case("bottom", 1_000, 1_000, 1_000, 100f, 20f, 50f, 50f),
             Case("long content uses minimum thumb", 450, 900, 100, 100f, 20f, 40f, 20f),
+            Case("MiniMax form shorter than thumb", 90, 100, 24, 24f, 32f, 0f, 24f),
+            Case("one pixel remaining", 100, 100, 1, 1f, 115.2f, 0f, 1f),
             Case("negative position clamps to top", -100, 1_000, 1_000, 100f, 20f, 0f, 50f),
             Case("overscroll clamps to bottom", 1_100, 1_000, 1_000, 100f, 20f, 50f, 50f),
         )

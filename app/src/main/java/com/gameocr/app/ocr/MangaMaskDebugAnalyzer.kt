@@ -1072,6 +1072,12 @@ internal object MangaMaskDebugAnalyzer {
         return tail + 1
     }
 
+    internal fun maskWithEnclosedHolesFilled(mask: BubbleSegmentationPostprocessor.InstanceMask): BubbleSegmentationPostprocessor.InstanceMask {
+        if (mask.pixels.isEmpty()) return mask
+        val filled = fillEnclosedHoles(mask.pixels, mask.width, mask.height)
+        return mask.copy(pixels = filled.mask)
+    }
+
     private fun fillEnclosedHoles(
         region: BooleanArray,
         width: Int,

@@ -116,7 +116,7 @@ class CaptureSetupPolicyTest {
             "captureSetupAwaiting = CAPTURE_SETUP_AWAIT_START",
             "if (captureSetupAwaiting != null) captureSetupResumeTick++",
             "viewModel.grantOverlayPermissionViaShizuku()",
-            "viewModel.requestShizukuCapture()",
+            "viewModel.requestShizukuCapture(allowPermissionRequest)",
         ).forEach { marker -> assertTrue(marker, main.contains(marker)) }
         val flow = main.substringAfter("fun continueCaptureSetup()").substringBefore("val applyPresetNow")
         assertTrue("start goes through the single coordinator",

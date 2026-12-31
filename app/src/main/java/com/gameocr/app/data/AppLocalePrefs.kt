@@ -6,7 +6,44 @@ import android.content.SharedPreferences
 import android.content.res.Resources
 import android.content.res.Configuration
 import android.view.View
+import androidx.annotation.StringRes
+import com.gameocr.app.R
 import java.util.Locale
+
+internal data class AppLanguageOption(val tag: String, @StringRes val labelRes: Int)
+
+internal val APP_LANGUAGE_OPTIONS: List<AppLanguageOption> = listOf(
+    AppLanguageOption("", R.string.settings_app_lang_follow_system),
+    AppLanguageOption("zh-CN", R.string.settings_app_lang_zh),
+    AppLanguageOption("zh-Hant", R.string.settings_app_lang_zh_hant),
+    AppLanguageOption("en", R.string.settings_app_lang_en),
+    AppLanguageOption("ar", R.string.settings_app_lang_ar),
+    AppLanguageOption("ru", R.string.settings_app_lang_ru),
+    AppLanguageOption("es", R.string.settings_app_lang_es),
+)
+
+/** Resolve Android locale variants to the corresponding language option in the app. */
+internal fun normalizeAppLanguageTag(rawTag: String, supportedTags: List<String> = APP_LANGUAGE_OPTIONS.map { it.tag }): String {
+    val tag = rawTag.trim().replace('_', '-')
+    if (tag.isEmpty()) return ""
+    supportedTags.firstOrNull { it.equals(tag, ignoreCase = true) }?.let { return it }
+
+    val locale = Locale.forLanguageTag(tag)
+    if (locale.language == "zh") {
+        val chineseTag = when (locale.script) {
+            "Hant" -> "zh-Hant"
+            "Hans" -> "zh-CN"
+            else -> when (locale.country) {
+                "TW", "HK", "MO" -> "zh-Hant"
+                else -> "zh-CN"
+            }
+        }
+        supportedTags.firstOrNull { it.equals(chineseTag, ignoreCase = true) }?.let { return it }
+    }
+    return supportedTags.firstOrNull {
+        it.isNotEmpty() && it.substringBefore('-').equals(locale.language, ignoreCase = true)
+    }.orEmpty()
+}
 
 /**
  * 应用语言（per-app locale）的自管持久化。绕开 [androidx.appcompat.app.AppCompatDelegate]：

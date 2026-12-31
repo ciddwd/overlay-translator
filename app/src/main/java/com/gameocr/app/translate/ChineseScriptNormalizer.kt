@@ -1,5 +1,7 @@
 package com.gameocr.app.translate
 
+import timber.log.Timber
+
 internal object ChineseScriptNormalizer {
     enum class TargetScript {
         SIMPLIFIED,
@@ -38,20 +40,31 @@ internal object ChineseScriptNormalizer {
         }
     }
 
+    fun prewarm(script: TargetScript) {
+        converters.forTarget(script)
+    }
+
     private fun toSimplified(text: String): String =
-        platformTraditionalToSimplified?.invoke(text) ?: fallbackTraditionalToSimplified(text)
+        converters.forTarget(TargetScript.SIMPLIFIED)?.invoke(text) ?: fallbackTraditionalToSimplified(text)
 
     private fun toTraditional(text: String): String =
-        platformSimplifiedToTraditional?.invoke(text) ?: fallbackSimplifiedToTraditional(text)
+        converters.forTarget(TargetScript.TRADITIONAL)?.invoke(text) ?: fallbackSimplifiedToTraditional(text)
 
-    private val platformTraditionalToSimplified: ((String) -> String)? =
-        platformTransliterator("Traditional-Simplified")
+    private val converters = PlatformConverters(::platformTransliterator)
 
-    private val platformSimplifiedToTraditional: ((String) -> String)? =
-        platformTransliterator("Simplified-Traditional")
+    internal class PlatformConverters(create: (String) -> ((String) -> String)?) {
+        private val simplified by lazy { create("Traditional-Simplified") }
+        private val traditional by lazy { create("Simplified-Traditional") }
+
+        fun forTarget(script: TargetScript): ((String) -> String)? = when (script) {
+            TargetScript.SIMPLIFIED -> simplified
+            TargetScript.TRADITIONAL -> traditional
+        }
+    }
 
     private fun platformTransliterator(id: String): ((String) -> String)? {
-        return runCatching {
+        val startedNs = System.nanoTime()
+        val converter = runCatching {
             val clazz = Class.forName("android.icu.text.Transliterator")
             val getInstance = clazz.getMethod("getInstance", String::class.java)
             val transliterate = clazz.getMethod("transliterate", String::class.java)
@@ -64,6 +77,11 @@ internal object ChineseScriptNormalizer {
             }
             converter
         }.getOrNull()
+        Timber.tag("ChineseScriptPerf").i(
+            "initialize direction=%s elapsedUs=%d platform=%s",
+            id, (System.nanoTime() - startedNs) / 1_000, converter != null,
+        )
+        return converter
     }
 
     private fun fallbackTraditionalToSimplified(text: String): String =

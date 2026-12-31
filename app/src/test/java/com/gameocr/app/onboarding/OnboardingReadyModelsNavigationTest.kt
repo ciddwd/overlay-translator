@@ -96,7 +96,13 @@ class OnboardingReadyModelsNavigationTest {
         assertEquals(OnboardingStep.MANGA_OFFLINE_DOWNLOAD, step)
         step = move(cloudManga, true, step, true)
         assertEquals(OnboardingStep.CLOUD_CONFIG, step)
-        assertEquals(9, OnboardingPolicy.stepsFor(cloudManga, true, true).size)
+        assertEquals(12, OnboardingPolicy.stepsFor(cloudManga, true, true).size)
+        for (choice in OnboardingSpeechChoice.entries) {
+            val draft = cloudManga.copy(speechChoice = choice)
+            val next = if (choice == OnboardingSpeechChoice.SKIP) OnboardingStep.MENU_STYLE else OnboardingStep.SPEECH_CONFIG
+            assertEquals(next, move(draft, true, OnboardingStep.SPEECH_RECOGNITION, true))
+            assertEquals(OnboardingStep.SPEECH_RECOGNITION, move(draft, true, next, false))
+        }
         step = move(cloudManga, true, step, false)
         assertEquals(OnboardingStep.TRANSLATION_METHOD, step)
         val offline = cloudManga.copy(translationMethod = OnboardingTranslationMethod.OFFLINE)

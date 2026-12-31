@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.Rect
 import android.os.SystemClock
+import com.gameocr.app.data.appString
 import com.gameocr.app.BuildConfig
 import com.gameocr.app.data.OcrEngineKind
 import com.gameocr.app.data.Settings
@@ -60,7 +61,7 @@ class MlKitOcrEngine @Inject constructor(
             OcrEngineKind.ML_KIT_CHINESE -> runRecognizer(chinese, bitmap, "zh", "full")
             OcrEngineKind.ML_KIT_KOREAN -> runRecognizer(korean, bitmap, "ko", "full")
             OcrEngineKind.ML_KIT_DEVANAGARI -> {
-                check(optionalModule.available()) { context.getString(com.gameocr.app.R.string.model_download_failure_card_title) }
+                check(optionalModule.available()) { context.appString(com.gameocr.app.R.string.model_download_failure_card_title) }
                 runRecognizer(optionalModule.recognizer, bitmap, "und", "full")
             }
             OcrEngineKind.ML_KIT_AUTO -> autoRecognize(bitmap)
@@ -71,7 +72,8 @@ class MlKitOcrEngine @Inject constructor(
             OcrEngineKind.UMI_OCR,
             OcrEngineKind.LUNA_OCR,
             OcrEngineKind.PADDLE_ONNX,
-            OcrEngineKind.MANGA_OCR_JA -> autoRecognize(bitmap)
+            OcrEngineKind.MANGA_OCR_JA,
+            OcrEngineKind.BABERU_OCR -> autoRecognize(bitmap)
         }
     }
 
@@ -100,7 +102,7 @@ class MlKitOcrEngine @Inject constructor(
                 origin = "full",
                 japaneseGlyphCollector = glyphs,
             )
-            val visibleResult = if (BuildConfig.DEBUG) {
+            val visibleResult = if (BuildConfig.DEV_BUILD) {
                 runJapaneseColumnShadowRecognition(
                     bitmap = prepared,
                     firstPass = firstPass,

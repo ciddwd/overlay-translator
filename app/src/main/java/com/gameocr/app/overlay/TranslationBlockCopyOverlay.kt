@@ -94,6 +94,7 @@ class TranslationBlockCopyOverlay(
         sourceText: String,
         translation: String,
         settings: Settings,
+        anchorOnScreen: Rect? = null,
         onSpeakSourceSelection: TtsPlaybackAction? = null,
         onSpeakTranslationSelection: TtsPlaybackAction? = null,
         onCorrectTranslation: (() -> Unit)? = null,
@@ -316,7 +317,8 @@ class TranslationBlockCopyOverlay(
         }
 
         val backdrop = FrameLayout(context).apply {
-            setBackgroundColor(0x55000000)
+            // An anchored card keeps the adaptive translation readable around it.
+            setBackgroundColor(if (anchorOnScreen != null) 0x26000000 else 0x55000000)
             setPadding(
                 initialArea.safeInsets.left,
                 initialArea.safeInsets.top,
@@ -330,9 +332,16 @@ class TranslationBlockCopyOverlay(
                 FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT,
                     FrameLayout.LayoutParams.WRAP_CONTENT,
-                    Gravity.CENTER,
+                    if (anchorOnScreen != null) Gravity.TOP or Gravity.START else Gravity.CENTER,
                 ),
             )
+        }
+        if (anchorOnScreen != null) {
+            // Hidden until the first layout knows the card size, so it never flashes at the corner.
+            shell.alpha = 0f
+            shell.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                placeAnchoredShell(shell, backdrop, anchorOnScreen, (8 * density).toInt())
+            }
         }
         ViewCompat.setOnApplyWindowInsetsListener(backdrop) { view, insets ->
             val safe = insets.getInsetsIgnoringVisibility(
@@ -397,6 +406,28 @@ class TranslationBlockCopyOverlay(
             runCatching { pendingDialog?.dismiss() }
             VerticalDiagnosticLog.w(it, "Failed to show translation block copy overlay")
         }
+    }
+
+    private fun placeAnchoredShell(shell: View, backdrop: View, anchorOnScreen: Rect, gapPx: Int) {
+        if (shell.width == 0 || shell.height == 0) return
+        val origin = IntArray(2)
+        backdrop.getLocationOnScreen(origin)
+        val target = translationBlockCardOrigin(
+            anchorLeft = anchorOnScreen.left - origin[0],
+            anchorTop = anchorOnScreen.top - origin[1],
+            anchorRight = anchorOnScreen.right - origin[0],
+            anchorBottom = anchorOnScreen.bottom - origin[1],
+            cardWidth = shell.width,
+            cardHeight = shell.height,
+            areaLeft = backdrop.paddingLeft,
+            areaTop = backdrop.paddingTop,
+            areaRight = backdrop.width - backdrop.paddingRight,
+            areaBottom = backdrop.height - backdrop.paddingBottom,
+            gap = gapPx,
+        )
+        shell.translationX = (target.x - shell.left).toFloat()
+        shell.translationY = (target.y - shell.top).toFloat()
+        shell.alpha = 1f
     }
 
     private fun currentWindowArea(): TranslationBlockCopyWindowArea {

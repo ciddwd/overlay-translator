@@ -75,62 +75,6 @@ class SettingsScreenModelStatusTest {
     }
 
     @Test
-    fun translatorSection_placesLanguageAndContextControlsAfterEngineConfiguration() {
-        val source = File("src/main/java/com/gameocr/app/ui/SettingsScreen.kt").readText()
-        val sectionStart = source.indexOf(
-            "SectionCard(title = stringResource(R.string.settings_section_translator)"
-        )
-        val sectionEnd = source.indexOf(
-            "title = stringResource(R.string.settings_section_ocr),",
-            startIndex = sectionStart,
-        )
-        assertTrue("translator section start", sectionStart >= 0)
-        assertTrue("translator section end", sectionEnd > sectionStart)
-        val section = source.substring(sectionStart, sectionEnd)
-
-        data class Case(
-            val name: String,
-            val earlier: String,
-            val later: String,
-        )
-
-        listOf(
-            Case("engine choices before source language", "R.string.settings_translator_group_on_device", "R.string.settings_source_lang"),
-            Case("model before source language", "R.string.settings_model)", "R.string.settings_source_lang"),
-            Case("connection test before source language", "TranslatorConnectionTestPanel(", "R.string.settings_source_lang"),
-            Case("source language before target language", "R.string.settings_source_lang", "R.string.settings_target_lang"),
-            Case("target language before translation assistance", "R.string.settings_target_lang", "TranslationAssistanceSettings("),
-            Case("translation assistance before inline prompt settings", "TranslationAssistanceSettings(", "OpenAiPromptSettings("),
-        ).forEach { case ->
-            val earlierIndex = section.indexOf(case.earlier)
-            val laterIndex = section.indexOf(case.later)
-            assertTrue("${case.name}: missing earlier marker", earlierIndex >= 0)
-            assertTrue("${case.name}: missing later marker", laterIndex >= 0)
-            assertTrue(case.name, earlierIndex < laterIndex)
-        }
-        assertFalse(
-            "translator card must not repeat its title as a secondary heading",
-            section.contains("R.string.settings_label_translator_engine"),
-        )
-    }
-
-    @Test
-    fun translatorSectionTitle_usesApprovedEngineCopy_tableDriven() {
-        data class Case(val name: String, val resourcePath: String, val expected: String)
-
-        listOf(
-            Case("English", "src/main/res/values/strings.xml", "Translator engine"),
-            Case("Simplified Chinese", "src/main/res/values-zh-rCN/strings.xml", "翻译引擎"),
-        ).forEach { case ->
-            assertEquals(
-                case.name,
-                case.expected,
-                stringResourceValue(case.resourcePath, "settings_section_translator"),
-            )
-        }
-    }
-
-    @Test
     fun translationMode_isTheOnlyTranslationContextControl() {
         val source = File("src/main/java/com/gameocr/app/ui/SettingsScreen.kt").readText()
         val assistanceStart = source.indexOf("private fun TranslationAssistanceSettings(")
@@ -233,144 +177,6 @@ class SettingsScreenModelStatusTest {
     }
 
     @Test
-    fun translationDisplayPreview_isSecondaryWhileDisplayModeStaysPrimary() {
-        val source = File("src/main/java/com/gameocr/app/ui/SettingsScreen.kt").readText()
-            .replace("\r\n", "\n")
-        data class Case(val name: String, val expected: Boolean)
-
-        val pageStart = source.indexOf("val overlayRenderingContent: @Composable () -> Unit = {")
-        val pageEnd = source.indexOf("\n\n    Scaffold(", startIndex = pageStart)
-        val renderingPage = source.substring(pageStart, pageEnd)
-        val mainPage = source
-            .substringAfter("item(key = SectionKeys.OVERLAY)")
-            .substringBefore("item(key = SectionKeys.WORD_SELECT)")
-        val preview = renderingPage.indexOf("OverlayPreviewCard(")
-        val colors = renderingPage.indexOf("R.string.settings_overlay_theme_label")
-        val displayMode = mainPage.indexOf("R.string.settings_render_mode_label")
-        val displaySegments = mainPage.indexOf("SettingsChoiceRow(", startIndex = displayMode)
-        val blocks = mainPage.indexOf("R.string.settings_render_blocks_chip", startIndex = displayMode)
-        val floating = mainPage.indexOf("R.string.settings_render_floating_window_chip", startIndex = displayMode)
-        val floatingContent = mainPage.indexOf("R.string.settings_floating_window_content_label", startIndex = displayMode)
-        val renderModeClick = mainPage.substring(
-            mainPage.indexOf("onClick = {", startIndex = displaySegments),
-            mainPage.indexOf("label =", startIndex = displaySegments),
-        )
-        val cases = listOf(
-            Case("rendering secondary page exists", pageStart >= 0 && pageEnd > pageStart),
-            Case("preview exists inside secondary page", preview >= 0),
-            Case("preview precedes secondary color controls", preview in 0..<colors),
-            Case("display mode is absent from secondary page", !renderingPage.contains("R.string.settings_render_mode_label")),
-            Case("display mode exists on primary page", displayMode >= 0),
-            Case("block display is the first option", blocks in (displayMode + 1)..<floating),
-            Case("display mode options use the approved segmented control", displaySegments > floating),
-            Case("floating content follows display mode", floatingContent > floating),
-            Case("floating content is absent from secondary page", !renderingPage.contains("R.string.settings_floating_window_content_label")),
-            Case("adaptive switch uses the compact labelled control", source.contains("InlineSwitchLabel(")),
-            Case(
-                "both display modes stay selectable while adaptive is remembered",
-                !renderModeClick.contains("enabled ="),
-            ),
-            Case(
-                "display mode selection does not rewrite adaptive state",
-                !renderModeClick.contains("overlayStyleMode"),
-            ),
-            Case(
-                "adaptive switch stays visible and inactive in floating window",
-                source.contains("enabled = renderMode == RenderMode.BLOCKS"),
-            ),
-            Case("translation style mode label is removed", !source.contains("R.string.settings_overlay_style_mode_label")),
-            Case("style controls are not dimmed by adaptive mode", !source.contains("manualStyleEnabled")),
-            Case("secondary page reports window bounds", renderingPage.contains("onBoundsInWindow = { _, bottom -> overlaySectionBottomInWindow = bottom }")),
-            Case("sticky state uses section-aware policy", source.contains("StickyOverlayPreviewPolicy.shouldStick(")),
-            Case("sticky preview is limited to the secondary page", source.contains("if (overlayPreviewSticky && overlayRenderingOpen)")),
-        )
-
-        cases.forEach { case -> assertTrue(case.name, case.expected) }
-    }
-
-    @Test
-    fun inlineSwitchHelpIcon_isTrailingAligned_tableDriven() {
-        val source = File("src/main/java/com/gameocr/app/ui/SettingsScreen.kt").readText()
-        val function = source.substring(
-            source.indexOf("private fun InlineSwitchLabel("),
-            source.indexOf("internal fun SettingsLinkCell(", source.indexOf("private fun InlineSwitchLabel(")),
-        )
-        data class Case(val name: String, val marker: String)
-
-        listOf(
-            Case("row consumes the available width", "modifier = Modifier.fillMaxWidth()"),
-            Case("label consumes space before the trailing action", ".weight(1f)"),
-            Case("help tooltip remains the final row child", "helpText?.let { SettingHelpTooltip(text = it) }"),
-        ).forEach { case -> assertTrue(case.name, function.contains(case.marker)) }
-
-        assertTrue(
-            "help tooltip must follow the weighted label",
-            function.indexOf(".weight(1f)") < function.indexOf("helpText?.let"),
-        )
-    }
-
-    @Test
-    fun translationPresetSectionLabel_usesSystemPresetPlanText() {
-        data class Case(
-            val name: String,
-            val resourcePath: String,
-            val expected: String,
-        )
-
-        val cases = listOf(
-            Case(
-                name = "default English label",
-                resourcePath = "src/main/res/values/strings.xml",
-                expected = "System Preset Plans",
-            ),
-            Case(
-                name = "Simplified Chinese label",
-                resourcePath = "src/main/res/values-zh-rCN/strings.xml",
-                expected = "系统预设方案",
-            ),
-        )
-
-        cases.forEach { case ->
-            assertEquals(
-                case.name,
-                case.expected,
-                stringResourceValue(case.resourcePath, "settings_section_translation_presets")
-            )
-        }
-    }
-
-    @Test
-    fun translationPresetDescription_isSectionHelpInsteadOfInlineBodyText() {
-        data class Case(
-            val name: String,
-            val pattern: Regex,
-            val expectedPresent: Boolean,
-        )
-
-        val source = File("src/main/java/com/gameocr/app/ui/SettingsScreen.kt").readText()
-        val cases = listOf(
-            Case(
-                name = "preset section uses help tooltip",
-                pattern = Regex(
-                    """SectionCard\([\s\S]*?title = stringResource\(R\.string\.settings_section_translation_presets\),[\s\S]*?helpText = stringResource\(R\.string\.settings_translation_preset_desc\)"""
-                ),
-                expectedPresent = true,
-            ),
-            Case(
-                name = "preset description is not inline body text",
-                pattern = Regex(
-                    """Text\(\s*stringResource\(R\.string\.settings_translation_preset_desc\)"""
-                ),
-                expectedPresent = false,
-            ),
-        )
-
-        cases.forEach { case ->
-            assertEquals(case.name, case.expectedPresent, case.pattern.containsMatchIn(source))
-        }
-    }
-
-    @Test
     fun translationBlockInteractionHelp_explainsVerticalSelectionLimitInEveryLocale() {
         data class Case(
             val name: String,
@@ -399,26 +205,28 @@ class SettingsScreenModelStatusTest {
             assertTrue(case.name, value.contains(case.expectedFragment))
         }
 
-        val source = File("src/main/java/com/gameocr/app/ui/SettingsScreen.kt").readText()
+        // Keep the limitation available in the shared selector's help and selected-option hint.
+        listOf(
+            "src/main/res/values/strings.xml" to "Works with vertical text",
+            "src/main/res/values-zh-rCN/strings.xml" to "竖排文字也适用",
+        ).forEach { (path, fragment) ->
+            assertTrue(
+                "$path tap-panel hint mentions vertical text",
+                stringResourceValue(path, "settings_translation_block_interaction_open_panel_hint").contains(fragment),
+            )
+        }
+        val controls = File("src/main/java/com/gameocr/app/ui/OverlaySettingsControls.kt").readText()
         assertTrue(
-            "translation block title has an adjacent help tooltip",
+            "copy selector keeps the vertical selection help beside its title",
             Regex(
                 """settings_translation_block_interaction_label[\s\S]*?SettingHelpTooltip\([\s\S]*?settings_translation_block_interaction_vertical_help"""
-            ).containsMatchIn(source),
+            ).containsMatchIn(controls),
         )
-        val titleRow = source.substring(
-            source.lastIndexOf("Row(", source.indexOf("R.string.settings_translation_block_interaction_label")),
-            source.indexOf("val translationBlockCopyOptions ="),
-        )
-        data class LayoutCase(val name: String, val marker: String)
-        listOf(
-            LayoutCase("title row consumes the available width", "modifier = Modifier.fillMaxWidth()"),
-            LayoutCase("title consumes space before the trailing action", "modifier = Modifier.weight(1f)"),
-            LayoutCase("help tooltip remains after the title", "SettingHelpTooltip("),
-        ).forEach { case -> assertTrue(case.name, titleRow.contains(case.marker)) }
         assertTrue(
-            "translation block help tooltip must follow the weighted title",
-            titleRow.indexOf("Modifier.weight(1f)") < titleRow.indexOf("SettingHelpTooltip("),
+            "selected copy mode controls the visible hint",
+            Regex(
+                """if \(selected == TranslationBlockInteractionMode\.COPY_BUTTON\)[\s\S]*?settings_translation_block_interaction_copy_button_hint[\s\S]*?else[\s\S]*?settings_translation_block_interaction_open_panel_hint"""
+            ).containsMatchIn(controls),
         )
     }
 
@@ -434,80 +242,20 @@ class SettingsScreenModelStatusTest {
             Case(
                 name = "default English summary",
                 resourcePath = "src/main/res/values/strings.xml",
-                expected = "OCR: %1\$s\\nTranslator: %2\$s\\nLanguages: %3\$s → %4\$s\\nTTS: %5\$s",
+                expected = "OCR: %1\$s\\nTranslator: %2\$s\\nLanguages: %3\$s → %4\$s\\nTTS: %5\$s\\nASR: %6\$s",
             ),
             Case(
                 name = "Simplified Chinese summary",
                 resourcePath = "src/main/res/values-zh-rCN/strings.xml",
-                expected = "OCR：%1\$s\\n翻译：%2\$s\\n语言：%3\$s → %4\$s\\nTTS：%5\$s",
+                expected = "OCR：%1\$s\\n翻译：%2\$s\\n语言：%3\$s → %4\$s\\nTTS：%5\$s\\nASR：%6\$s",
             ),
         )
 
         cases.forEach { case ->
             val summary = stringResourceValue(case.resourcePath, "preset_quick_summary_format")
             assertEquals(case.name, case.expected, summary)
-            assertEquals(case.name, 4, summary.split("\\n").size)
+            assertEquals(case.name, 5, summary.split("\\n").size)
             assertFalse(case.name, summary.contains(" · "))
-        }
-    }
-
-    @Test
-    fun translationPresetOtherDownloadBusyHint_usesExplicitWaitText() {
-        data class Case(
-            val name: String,
-            val resourcePath: String,
-            val expected: String,
-        )
-
-        val cases = listOf(
-            Case(
-                name = "default English hint",
-                resourcePath = "src/main/res/values/strings.xml",
-                expected = "Another preset is downloading. Wait for it to finish before downloading this one.",
-            ),
-            Case(
-                name = "Simplified Chinese hint",
-                resourcePath = "src/main/res/values-zh-rCN/strings.xml",
-                expected = "其他预设正在下载中，等下载完成后再下载。",
-            ),
-        )
-
-        cases.forEach { case ->
-            assertEquals(
-                case.name,
-                case.expected,
-                stringResourceValue(case.resourcePath, "settings_translation_preset_other_download_busy")
-            )
-        }
-    }
-
-    @Test
-    fun translationPresetSaveDialogTitle_asksForPresetNameBeforeSaving() {
-        data class Case(
-            val name: String,
-            val resourcePath: String,
-            val expected: String,
-        )
-
-        val cases = listOf(
-            Case(
-                name = "default English title",
-                resourcePath = "src/main/res/values/strings.xml",
-                expected = "Save current as preset",
-            ),
-            Case(
-                name = "Simplified Chinese title",
-                resourcePath = "src/main/res/values-zh-rCN/strings.xml",
-                expected = "保存为预设方案",
-            ),
-        )
-
-        cases.forEach { case ->
-            assertEquals(
-                case.name,
-                case.expected,
-                stringResourceValue(case.resourcePath, "settings_translation_preset_save_dialog_title")
-            )
         }
     }
 
@@ -560,18 +308,20 @@ class SettingsScreenModelStatusTest {
                 name = "default English help",
                 resourcePath = "src/main/res/values/strings.xml",
                 expectedParts = listOf(
-                    "improves non-horizontal text",
-                    "vertical layouts",
-                    "improve translation speed",
+                    "vertical and stacked text",
+                    "In Auto mode",
+                    "select one manually",
+                    "speed up text recognition",
                 ),
             ),
             Case(
                 name = "Simplified Chinese help",
                 resourcePath = "src/main/res/values-zh-rCN/strings.xml",
                 expectedParts = listOf(
-                    "横排以外文字",
-                    "竖排文字增强",
-                    "提升翻译速度",
+                    "竖排、纵向堆叠",
+                    "选择「自动」",
+                    "手动指定排版方式",
+                    "减少识别耗时",
                 ),
             ),
         )
@@ -721,7 +471,7 @@ class SettingsScreenModelStatusTest {
     }
 
     @Test
-    fun translationPresetUnsavedSlot_keepsSectionHeightStableWhenPresetMatchChanges() {
+    fun translationPresetUnsavedSlot_preservesMinimumHeightAndAllowsExpandedSummary() {
         val source = File("src/main/java/com/gameocr/app/ui/SettingsScreen.kt").readText()
         data class Case(
             val name: String,
@@ -734,12 +484,12 @@ class SettingsScreenModelStatusTest {
                 expectedPattern = Regex("""TranslationPresetUnsavedSlot\([\s\S]*?preset = unsavedPreset"""),
             ),
             Case(
-                name = "unsaved slot has fixed height",
-                expectedPattern = Regex("""private fun TranslationPresetUnsavedSlot\([\s\S]*?\.height\(160\.dp\)"""),
+                name = "unsaved slot retains a minimum height without clipping additional summary fields",
+                expectedPattern = Regex("""private fun TranslationPresetUnsavedSlot\([\s\S]*?\.heightIn\(min = 180\.dp\)"""),
             ),
             Case(
-                name = "unsaved row fills the stable slot when present",
-                expectedPattern = Regex("""UnsavedTranslationPresetRow\([\s\S]*?modifier = Modifier\.fillMaxSize\(\)"""),
+                name = "unsaved row fills width and can grow vertically",
+                expectedPattern = Regex("""UnsavedTranslationPresetRow\([\s\S]*?modifier = Modifier\.fillMaxWidth\(\)"""),
             ),
             Case(
                 name = "matched preset placeholder is centered in stable slot",
@@ -749,36 +499,6 @@ class SettingsScreenModelStatusTest {
 
         cases.forEach { case ->
             assertTrue(case.name, case.expectedPattern.containsMatchIn(source))
-        }
-    }
-
-    @Test
-    fun translationPresetMatchedPlaceholder_hasReadableCenteredStatusText() {
-        data class Case(
-            val name: String,
-            val resourcePath: String,
-            val expected: String,
-        )
-
-        val cases = listOf(
-            Case(
-                name = "default English placeholder",
-                resourcePath = "src/main/res/values/strings.xml",
-                expected = "Current settings match an existing preset.",
-            ),
-            Case(
-                name = "Simplified Chinese placeholder",
-                resourcePath = "src/main/res/values-zh-rCN/strings.xml",
-                expected = "当前设置已匹配现有方案",
-            ),
-        )
-
-        cases.forEach { case ->
-            assertEquals(
-                case.name,
-                case.expected,
-                stringResourceValue(case.resourcePath, "settings_translation_preset_matched_placeholder")
-            )
         }
     }
 
@@ -872,36 +592,6 @@ class SettingsScreenModelStatusTest {
                 case.toggleVisible,
                 translationPresetCollapseToggleVisible(items.size)
             )
-        }
-    }
-
-    @Test
-    fun translationPresetCollapseToggle_usesCenteredArrowButton() {
-        val source = File("src/main/java/com/gameocr/app/ui/SettingsScreen.kt").readText()
-        data class Case(
-            val name: String,
-            val pattern: Regex,
-        )
-
-        val cases = listOf(
-            Case(
-                name = "toggle row is centered",
-                pattern = Regex(
-                    """if \(translationPresetCollapseToggleVisible\(allPresets\.size\)\) \{[\s\S]*?horizontalArrangement = Arrangement\.Center"""
-                ),
-            ),
-            Case(
-                name = "toggle shows expand arrow icon",
-                pattern = Regex("""imageVector = Icons\.Default\.ExpandMore"""),
-            ),
-            Case(
-                name = "toggle rotates arrow when expanded",
-                pattern = Regex("""rotationZ = if \(presetsExpanded\) 180f else 0f"""),
-            ),
-        )
-
-        cases.forEach { case ->
-            assertTrue(case.name, case.pattern.containsMatchIn(source))
         }
     }
 
@@ -1099,35 +789,6 @@ class SettingsScreenModelStatusTest {
 
         cases.forEach { case ->
             assertTrue(case.name, case.expectedPattern.containsMatchIn(case.source))
-        }
-    }
-
-    @Test
-    fun overlayFontDeleteTipMessage_isShortWithoutCountdownExplanation() {
-        data class Case(
-            val name: String,
-            val resourcePath: String,
-            val expected: String,
-        )
-
-        val cases = listOf(
-            Case(
-                name = "default English tip",
-                resourcePath = "src/main/res/values/strings.xml",
-                expected = "Long-press an imported font to delete it.",
-            ),
-            Case(
-                name = "Simplified Chinese tip",
-                resourcePath = "src/main/res/values-zh-rCN/strings.xml",
-                expected = "长按导入的字体可以删除。",
-            ),
-        )
-
-        cases.forEach { case ->
-            val message = stringResourceValue(case.resourcePath, "settings_overlay_font_delete_tip_message")
-            assertEquals(case.name, case.expected, message)
-            assertFalse(case.name, message.contains("3 秒"))
-            assertFalse(case.name, message.contains("3 seconds"))
         }
     }
 

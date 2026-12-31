@@ -36,6 +36,71 @@ class TranslationBlockInteractionPolicyTest {
     }
 
     @Test
+    fun copyGesture_respectsSelectedModeForTextAndPaintedViews_tableDriven() {
+        data class Case(
+            val mode: TranslationBlockInteractionMode,
+            val nativeSelection: Boolean,
+            val expected: TranslationBlockCopyGesture,
+        )
+
+        listOf(
+            Case(TranslationBlockInteractionMode.COPY_BUTTON, true, TranslationBlockCopyGesture.NATIVE_SELECTION),
+            Case(TranslationBlockInteractionMode.COPY_BUTTON, false, TranslationBlockCopyGesture.LONG_PRESS_PANEL),
+            Case(TranslationBlockInteractionMode.OPEN_COPY_PANEL, true, TranslationBlockCopyGesture.TAP_PANEL),
+            Case(TranslationBlockInteractionMode.OPEN_COPY_PANEL, false, TranslationBlockCopyGesture.TAP_PANEL),
+        ).forEach { case ->
+            assertEquals("${case.mode} nativeSelection=${case.nativeSelection}", case.expected,
+                translationBlockCopyGesture(case.mode, case.nativeSelection))
+        }
+    }
+
+    @Test
+    fun anchoredCard_prefersAboveThenBelowAndStaysInSafeArea_tableDriven() {
+        data class Case(
+            val name: String,
+            val anchor: IntArray,
+            val cardWidth: Int,
+            val cardHeight: Int,
+            val expected: TranslationBlockCardOrigin,
+        )
+        // Safe area 0..400 x 50..850, gap 10.
+        listOf(
+            Case("room above", intArrayOf(100, 600, 300, 660), 300, 200, TranslationBlockCardOrigin(50, 390)),
+            Case("no room above goes below", intArrayOf(100, 120, 300, 160), 300, 200, TranslationBlockCardOrigin(50, 170)),
+            Case("clamped to left edge", intArrayOf(0, 600, 40, 640), 300, 200, TranslationBlockCardOrigin(0, 390)),
+            Case("clamped to right edge", intArrayOf(360, 600, 400, 640), 300, 200, TranslationBlockCardOrigin(100, 390)),
+            Case("too tall, more room below", intArrayOf(100, 200, 300, 240), 300, 700, TranslationBlockCardOrigin(50, 150)),
+            Case("too tall, more room above", intArrayOf(100, 700, 300, 740), 300, 700, TranslationBlockCardOrigin(50, 50)),
+            Case("wider than area pins left", intArrayOf(100, 600, 300, 640), 500, 200, TranslationBlockCardOrigin(0, 390)),
+        ).forEach { case ->
+            val actual = translationBlockCardOrigin(
+                anchorLeft = case.anchor[0],
+                anchorTop = case.anchor[1],
+                anchorRight = case.anchor[2],
+                anchorBottom = case.anchor[3],
+                cardWidth = case.cardWidth,
+                cardHeight = case.cardHeight,
+                areaLeft = 0,
+                areaTop = 50,
+                areaRight = 400,
+                areaBottom = 850,
+                gap = 10,
+            )
+            assertEquals(case.name, case.expected, actual)
+        }
+    }
+
+    @Test
+    fun overlayManager_bubblePatchesAndTextViewsUseConfiguredCopyGesture() {
+        val source = sourceFile().readText()
+        listOf(
+            "configureTranslationBlockCopyGesture(view, listOf(index), nativeSelectionEnabled)",
+            "configureTranslationBlockCopyGesture(this, blockIndices, nativeSelectionAvailable = false)",
+            "TranslationBlockCopyGesture.LONG_PRESS_PANEL ->",
+        ).forEach { marker -> assertTrue(marker, source.contains(marker)) }
+    }
+
+    @Test
     fun overlayManager_usesNativeSelectionWithoutCopyIcons() {
         val source = sourceFile().readText()
 
@@ -50,7 +115,7 @@ class TranslationBlockInteractionPolicyTest {
             Case("native selection uses a DecorView action mode host", "showBlocksInActionModeDialog(root, params)"),
             Case("overlay dialog owns a PhoneWindow", "Dialog(context, R.style.Theme_GameOcr_Transparent)"),
             Case("dialog keeps the application overlay type", "window.setType(params.type)"),
-            Case("short tap panel mode", "if (plan.openCopyPanelOnBlockTap)"),
+            Case("short tap panel mode", "TranslationBlockCopyGesture.TAP_PANEL ->"),
             Case("short tap close mode", "view.setOnClickListener { clear() }"),
             Case("panel mode disables direct long press", "view.isLongClickable = false"),
             Case("panel mode clears long-click listener", "view.setOnLongClickListener(null)"),

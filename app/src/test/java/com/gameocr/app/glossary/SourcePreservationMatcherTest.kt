@@ -1,5 +1,8 @@
 package com.gameocr.app.glossary
 
+import android.graphics.Rect
+import com.gameocr.app.ocr.TextBlock
+import com.gameocr.app.ocr.TextRegionGranularity
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -93,6 +96,28 @@ class SourcePreservationMatcherTest {
         }
 
         assertEquals("master gate never mutates entries", listOf(true, false), terms.map { it.enabled })
+    }
+
+    @Test
+    fun freeTextSkip_keepsOnlyTextOutsideBubbles_tableDriven() {
+        val blocks = listOf(
+            TextBlock("ドドド", Rect(0, 0, 10, 10), regionGranularity = TextRegionGranularity.FREE_TEXT),
+            TextBlock("行くぞ", Rect(0, 20, 10, 30), regionGranularity = TextRegionGranularity.BUBBLE),
+            TextBlock("Line", Rect(0, 40, 10, 50), regionGranularity = TextRegionGranularity.LINE),
+            TextBlock("看板", Rect(0, 60, 10, 70), regionGranularity = TextRegionGranularity.FREE_TEXT),
+        )
+        data class Case(val name: String, val enabled: Boolean, val expected: Set<Int>)
+        listOf(
+            Case("off translates everything", false, emptySet()),
+            Case("on keeps free text as-is", true, setOf(0, 3)),
+        ).forEach { case ->
+            assertEquals(case.name, case.expected, SourcePreservationMatcher.freeTextIndexes(blocks, case.enabled))
+        }
+
+        val plan = sourcePreservationPlan(blocks, setOf(0, 3) + setOf(2))
+        assertEquals("retained indexes stay aligned", listOf(1), plan.retainedIndexes)
+        assertEquals("retained blocks", listOf("行くぞ"), plan.retainedBlocks.map(TextBlock::text))
+        assertEquals("free text and glossary matches merge", setOf(0, 2, 3), plan.preservedIndexes)
     }
 
     private fun preserve(

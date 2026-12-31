@@ -2,7 +2,9 @@ package com.gameocr.app.capture
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.TimeUnit
@@ -44,6 +46,38 @@ internal fun rootBinaryPresent(exists: (String) -> Boolean): Boolean = ROOT_SU_P
 /** Auto may try root when it is installed and the user has not refused it this session. */
 internal fun rootUsableForAuto(access: RootAccess): Boolean =
     access == RootAccess.UNKNOWN || access == RootAccess.GRANTED
+
+/** Only permission command tokens and flattened Android components. Quote nested class names too. */
+private val permissionArgument = Regex("[\\p{L}\\p{M}\\p{N}_.$:/-]+")
+
+internal fun rootPermissionLine(args: Array<String>): String? {
+    if (args.isEmpty() || args.any { !permissionArgument.matches(it) }) return null
+    return args.joinToString(" ") { "'$it'" }
+}
+
+/** Drain the exit marker before the next command or binary screenshot. Never return partial data. */
+internal fun readRootCommandResult(input: InputStream, requireOutput: Boolean = false): String? {
+    var line = readRootLine(input) ?: return null
+    val first = line
+    var count = 0
+    while (!line.startsWith("__ST_RC=")) {
+        count++
+        line = readRootLine(input) ?: return null
+    }
+    if (line != "__ST_RC=0" || count > 1 || (requireOutput && count == 0)) return null
+    return if (count == 0) "" else first
+}
+
+private fun readRootLine(input: InputStream): String? {
+    val bytes = ByteArrayOutputStream()
+    while (true) {
+        val next = input.read()
+        if (next < 0) return null
+        if (next == '\n'.code) return bytes.toString(Charsets.UTF_8.name()).removeSuffix("\r")
+        if (bytes.size() >= 64 * 1024) throw IOException("Root command output exceeds limit")
+        bytes.write(next)
+    }
+}
 
 /**
  * Marker printed after each `screencap` in the persistent shell. The frame length comes from the
@@ -107,19 +141,28 @@ class RootShell @Inject constructor() {
     /** Runs a short command as root and returns whether it exited with status 0. */
     suspend fun run(command: String, timeoutMs: Long = COMMAND_TIMEOUT_MS): Boolean {
         if (!ensureGranted()) return false
-        return mutex.withLock {
-            withContext(Dispatchers.IO) {
-                val input = stdout ?: return@withContext false
-                val output = stdin ?: return@withContext false
-                guarded(timeoutMs) {
-                    output.write("$command >/dev/null 2>&1; echo \"__ST_RC=\$?\"\n".toByteArray())
-                    output.flush()
-                    var line: String
-                    do {
-                        line = readLine(input) ?: return@guarded false
-                    } while (!line.startsWith("__ST_RC="))
-                    line.removePrefix("__ST_RC=").trim() == "0"
-                } ?: false
+        return runInShell("$command >/dev/null", timeoutMs) != null
+    }
+
+    /** Permission setup may use the current shell, but must never request another grant. */
+    internal suspend fun runPermissionIfGranted(args: Array<String>): String? {
+        val command = rootPermissionLine(args) ?: return null
+        return runInShell(command, COMMAND_TIMEOUT_MS, requireOutput = "get" in args)
+    }
+
+    private suspend fun runInShell(
+        command: String,
+        timeoutMs: Long,
+        requireOutput: Boolean = false,
+    ): String? = mutex.withLock {
+        if (!isGranted) return@withLock null
+        withContext(Dispatchers.IO) {
+            val input = stdout ?: return@withContext null
+            val output = stdin ?: return@withContext null
+            guarded(timeoutMs) {
+                output.write("$command 2>/dev/null; echo \"__ST_RC=\$?\"\n".toByteArray())
+                output.flush()
+                readRootCommandResult(input, requireOutput)
             }
         }
     }
@@ -179,7 +222,7 @@ class RootShell @Inject constructor() {
             try {
                 started.outputStream.write("id -u\n".toByteArray())
                 started.outputStream.flush()
-                val uid = readLine(started.inputStream)
+                val uid = readRootLine(started.inputStream)
                 answered.set(true)
                 uid?.trim() == "0"
             } finally {
@@ -260,16 +303,6 @@ class RootShell @Inject constructor() {
             total += read
         }
         return buffer
-    }
-
-    private fun readLine(input: InputStream): String? {
-        val bytes = StringBuilder()
-        while (true) {
-            val next = input.read()
-            if (next < 0) return if (bytes.isEmpty()) null else bytes.toString()
-            if (next == '\n'.code) return bytes.toString()
-            bytes.append(next.toChar())
-        }
     }
 
     private fun Process.isAliveCompat(): Boolean = runCatching { exitValue(); false }.getOrDefault(true)

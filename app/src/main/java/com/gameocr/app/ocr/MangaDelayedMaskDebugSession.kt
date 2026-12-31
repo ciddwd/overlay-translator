@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import com.gameocr.app.data.OcrEngineKind
 import com.gameocr.app.ocr.BubbleClusterer.IntRect
 import java.text.BreakIterator
 import java.util.Locale
@@ -14,6 +15,14 @@ import kotlin.math.floor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import javax.inject.Singleton
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.currentCoroutineContext
+
+internal fun supportsShapeAwareBubblePatches(engine: OcrEngineKind): Boolean =
+    engine == OcrEngineKind.MANGA_OCR_JA || engine == OcrEngineKind.PADDLE_ONNX ||
+        engine == OcrEngineKind.BABERU_OCR
 
 internal fun reusableBackgroundPatches(
     shapeTranslationPatches: List<ShapeAwareBubblePatch>,
@@ -37,6 +46,23 @@ internal fun reusableBackgroundPatches(
 @Singleton
 class ShapeAwareBubbleSessionStore @Inject constructor() {
     internal val manager = MangaDelayedMaskDebugSessionManager()
+
+    // File translation must not replace a screen capture's pending mask frame (or vice versa).
+    private class Frame(val manager: MangaDelayedMaskDebugSessionManager) :
+        AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<Frame>
+    }
+
+    internal suspend fun publish(input: MangaDelayedMaskDebugSessionManager.Input) {
+        (currentCoroutineContext()[Frame]?.manager ?: manager).publish(input)
+    }
+
+    internal suspend fun <T> withFrame(
+        block: suspend (MangaDelayedMaskDebugSessionManager) -> T,
+    ): T {
+        val frame = Frame(MangaDelayedMaskDebugSessionManager())
+        return withContext(frame) { block(frame.manager) }
+    }
 }
 
 internal class MangaDelayedMaskDebugSessionManager {
@@ -53,6 +79,7 @@ internal class MangaDelayedMaskDebugSessionManager {
         val modelMaskQualities: List<BubbleShapeMaskQuality> =
             List(modelMasks.size) { BubbleShapeMaskQuality.TRUSTED },
         val protectedSourceBounds: List<IntRect> = emptyList(),
+        val usesBubblePop: Boolean = false,
     ) {
         constructor(
             width: Int,
@@ -159,6 +186,21 @@ internal class MangaDelayedMaskDebugSessionManager {
         }
     }
 
+    /** Read classification evidence without consuming the frame needed by delayed rendering. */
+    fun classifyRegions(
+        imageWidth: Int,
+        imageHeight: Int,
+        coordinateScale: Float,
+        blocks: List<TextBlock>,
+    ): BubbleRegionClassification? {
+        val input = synchronized(lock) { pending?.second } ?: return null
+        if (input.width != imageWidth || input.height != imageHeight) return null
+        return BubbleRegionClassification(
+            classifyTextBlocksByBubbleMasks(blocks, input.modelMasks, input.modelMaskQualities, coordinateScale),
+            input.usesBubblePop,
+        )
+    }
+
     fun claim(
         imageWidth: Int,
         imageHeight: Int,
@@ -210,6 +252,7 @@ internal class MangaDelayedMaskDebugSessionManager {
         batch: Batch,
         blockIndices: Set<Int>,
     ): Prepared = withContext(Dispatchers.Default) {
+        val trace = coroutineContext[OcrPerfTrace]
         val confirmed = batch.blocks.filter { block ->
             block.blockIndex in blockIndices
         }
@@ -244,22 +287,27 @@ internal class MangaDelayedMaskDebugSessionManager {
             texturedBlockIndices = batch.textBlocks.indices.filterTo(linkedSetOf()) {
                 batch.textBlocks[it].regionGranularity == TextRegionGranularity.FREE_TEXT
             },
+            trace = trace,
         )
         val textRepairCoreDurationUs =
             (System.nanoTime() - textRepairCoreStartedNs) / NANOS_PER_MICROSECOND
         val textRepairDurationMs =
             (System.nanoTime() - textRepairStartedNs) / 1_000_000L
-        val textBackgroundPatches = buildTextBackgroundPatches(
-            repairResult = textRepairResult,
-            coordinateScale = batch.coordinateScale,
-        ).map { it.protectSourceRegions(input.protectedSourceBounds) }
+        val textBackgroundPatches = trace.measure("mask.prepare.textPatches") {
+            buildTextBackgroundPatches(
+                repairResult = textRepairResult,
+                coordinateScale = batch.coordinateScale,
+            ).map { it.protectSourceRegions(input.protectedSourceBounds) }
+        }
         val completedTextBlocks = textRepairResult.blocks.filter { it.fullyRepaired }
             .mapTo(linkedSetOf()) { it.blockIndex }
         val associatedBlocks = acceptedBlockIndicesByModel(result)
-        val rescueRegions = buildLocalRepairRegions(input, result, confirmed).filter { region ->
-            ShapeAwareBubbleBackgroundPolicy.needsModelRepair(
-                associatedBlocks[region.modelBubbleIndex].orEmpty(), completedTextBlocks,
-            )
+        val rescueRegions = trace.measure("mask.prepare.rescueRegions") {
+            buildLocalRepairRegions(input, result, confirmed).filter { region ->
+                ShapeAwareBubbleBackgroundPolicy.needsModelRepair(
+                    associatedBlocks[region.modelBubbleIndex].orEmpty(), completedTextBlocks,
+                )
+            }
         }
         val repairStartedNs = System.nanoTime()
         val localRepairResult = LocalBubbleBackgroundRepairer.repair(
@@ -271,9 +319,11 @@ internal class MangaDelayedMaskDebugSessionManager {
         )
         val repairResult = localRepairResult.repairResult
         val repairDurationMs = (System.nanoTime() - repairStartedNs) / 1_000_000L
-        val modelBackgroundPatches = buildModelBackgroundPatches(
-            input = input, batch = batch, result = result, localRepairResult = localRepairResult,
-        ).map { it.protectSourceRegions(input.protectedSourceBounds) }
+        val modelBackgroundPatches = trace.measure("mask.prepare.modelPatches") {
+            buildModelBackgroundPatches(
+                input = input, batch = batch, result = result, localRepairResult = localRepairResult,
+            ).map { it.protectSourceRegions(input.protectedSourceBounds) }
+        }
         timber.log.Timber.tag("MangaMaskPerf").i(
             "prepare blocks=%d associationMs=%d textMaskUs=%d textRepairMs=%d rescueRegions=%d rescueMs=%d totalMs=%d",
             confirmed.size, associationDurationMs, textMaskDurationUs, textRepairDurationMs,
@@ -517,7 +567,8 @@ internal class MangaDelayedMaskDebugSessionManager {
         val blockIndicesByModel = ShapeAwareBubbleBackgroundPolicy.layoutBlockIndicesByModel(
             decisions = delayedMaskResult.decisions,
             successfulBlocks = successfulBlockIndices.filterTo(linkedSetOf()) {
-                batch.textBlocks[it].regionGranularity == TextRegionGranularity.BUBBLE
+                batch.textBlocks[it].regionGranularity == TextRegionGranularity.BUBBLE &&
+                    batch.textBlocks[it].compoundBubbleId == null
             },
             completedTextRepairs = textRepairs.values.filter { it.complete }.mapTo(linkedSetOf()) { it.blockIndex },
         )
@@ -629,10 +680,16 @@ internal class MangaDelayedMaskDebugSessionManager {
             val sourceBoxes = batch.blocks.asSequence()
                 .filter { it.blockIndex in blockIndices }
                 .flatMap { it.sourceBoxes.asSequence() }.toList()
-            val plan = ShapeTranslationLayoutPolicy.plan(modelMask, sourceBoxes, orientation, maximumFontSize,
-                sourceGlyphCount = blockIndices.sumOf { index ->
-                    batch.textBlocks[index].text.codePoints().filter { !Character.isWhitespace(it) }.count().toInt()
-                })
+            val sourceBlocks = blockIndices.map { batch.textBlocks[it] }
+            val plan = ShapeTranslationLayoutPolicy.plan(
+                modelMask,
+                sourceBoxes,
+                sourceOrientation = dominantLayoutOrientation(sourceBlocks.map { it.layoutOrientation }),
+                maximumFontSizePx = maximumFontSize,
+                sourceGlyphCount = sourceBlocks.sumOf { block ->
+                    block.text.codePoints().filter { !Character.isWhitespace(it) }.count().toInt()
+                },
+            )
             if (plan == null) {
                 decisions += shapeLayoutFallback(modelIndex, "SOURCE_LAYOUT_UNAVAILABLE", orientation, text.length)
                 return@forEach

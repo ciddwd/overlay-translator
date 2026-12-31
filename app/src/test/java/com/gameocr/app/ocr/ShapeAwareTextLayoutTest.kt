@@ -6,6 +6,39 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ShapeAwareTextLayoutTest {
+    @Test
+    fun verticalTranslationFitsUsingHorizontalSourceLineHeight() {
+        val mask = BubbleSegmentationPostprocessor.InstanceMask(0, 0, 140, 190, BooleanArray(140 * 190) { true })
+        val lines = (0 until 5).map { line ->
+            val top = 10 + line * 34
+            BubbleClusterer.IntRect(10, top, 130, top + 24)
+        }
+        for (sourceOrientation in listOf(TextOrientation.HORIZONTAL_LTR, null, TextOrientation.UNKNOWN)) {
+            val plan = requireNotNull(ShapeTranslationLayoutPolicy.plan(mask, lines, sourceOrientation, 56, 50))
+            assertEquals(24f, plan.sourceFontSizePx, 0f)
+            val translation = "我骗了你利用了你的善意"
+            val layout = ShapeAwareTextLayout.layout(
+                plan.bounds.width, plan.bounds.height, plan.mask, translation,
+                ShapeAwareTextLayout.Orientation.VERTICAL_RIGHT_TO_LEFT,
+                plan.minimumFontSizePx, plan.maximumFontSizePx,
+                ShapeAwareTextLayout.TextMeasurer { value, size -> value.length * size.toFloat() },
+            )
+            assertTrue(layout.accepted)
+            assertTrue(layout.fontSizePx >= 24)
+            assertEquals(translation, layout.runs.joinToString("") { it.text })
+        }
+    }
+
+    @Test
+    fun verticalSourceStillUsesColumnLengthPerGlyphAsCeiling() {
+        val mask = BubbleSegmentationPostprocessor.InstanceMask(0, 0, 100, 140, BooleanArray(100 * 140) { true })
+        val columns = listOf(BubbleClusterer.IntRect(10, 10, 42, 115), BubbleClusterer.IntRect(55, 10, 87, 115))
+        val plan = requireNotNull(
+            ShapeTranslationLayoutPolicy.plan(mask, columns, TextOrientation.VERTICAL_RTL, 56, 10),
+        )
+        assertEquals(20f, plan.sourceFontSizePx, 0.01f)
+    }
+
     @Test fun shortButtonPrefersACompleteSingleLineOverLargerWrappedGlyphs() {
         val result=ShapeAwareTextLayout.layout(43,35,BooleanArray(43*35) { true },"确定",
             ShapeAwareTextLayout.Orientation.HORIZONTAL,13,56,

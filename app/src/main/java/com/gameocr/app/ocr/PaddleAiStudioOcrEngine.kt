@@ -3,6 +3,7 @@ package com.gameocr.app.ocr
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
+import com.gameocr.app.data.appString
 import com.gameocr.app.R
 import com.gameocr.app.data.OcrEngineKind
 import com.gameocr.app.data.SettingsRepository
@@ -53,7 +54,7 @@ class PaddleAiStudioOcrEngine @Inject constructor(
     ): List<TextBlock> {
         val token = settings.paddleAiStudioToken.trim()
         if (token.isBlank()) {
-            throw IllegalStateException(appContext.getString(R.string.err_paddle_ai_studio_no_token))
+            throw IllegalStateException(appContext.appString(R.string.err_paddle_ai_studio_no_token))
         }
 
         val timedClient = client.withApiTimeout(settings.apiTimeoutSeconds)

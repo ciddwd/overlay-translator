@@ -1,0 +1,24 @@
+<!-- Telegram, Logo.svg from https://telegram.org/tour/screenshots -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="40dp"
+    android:height="40dp"
+    android:viewportWidth="1000"
+    android:viewportHeight="1000">
+    <path android:pathData="M0,500 A500,500 0,1 0,1000 500 A500,500 0,1 0,0 500 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="500"
+                android:startY="0"
+                android:endX="500"
+                android:endY="992.583404"
+                android:startColor="#2AABEE"
+                android:endColor="#229ED9" />
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M226.33 494.72 C372.09 431.22 469.28 389.35 517.92 369.12 C656.77 311.37 685.63 301.33 704.43 301 C708.57 300.93 717.82 301.96 723.81 306.82 C728.86 310.92 730.26 316.47 730.92 320.36 C731.59 324.25 732.42 333.11 731.76 340.04 C724.23 419.1 691.68 610.96 675.11 699.52 C668.1 736.98 654.3 749.55 640.94 750.78 C611.9 753.45 589.86 731.59 561.73 713.15 C517.73 684.31 492.87 666.35 450.15 638.2 C400.78 605.67 432.79 587.79 460.92 558.57 C468.28 550.92 596.22 434.56 598.69 424 C599 422.68 599.29 417.76 596.36 415.16 C593.44 412.56 589.13 413.45 586.01 414.16 C581.6 415.16 511.3 461.63 375.11 553.56 C355.15 567.26 337.08 573.93 320.89 573.59 C303.03 573.2 268.69 563.49 243.16 555.19 C211.85 545.01 186.96 539.63 189.13 522.35 C190.26 513.34 202.66 504.13 226.33 494.72 Z" />
+</vector>

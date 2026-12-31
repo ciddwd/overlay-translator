@@ -21,7 +21,7 @@ class AppPermissionPreparationTest {
 
         suspend fun run() = prepareMissingAppPermissions(
             readState = { state },
-            ensureShizukuReady = { calls += "ready"; onReady(); shizukuReady },
+            ensureBackendReady = { calls += "ready"; onReady(); shizukuReady },
             grantOverlay = {
                 calls += "overlay"
                 if (overlaySucceeds && commandsTakeEffect) state = state.copy(overlayGranted = true)
@@ -127,14 +127,20 @@ class AppPermissionPreparationTest {
         fun source(path: String) = File("src/main/java/com/gameocr/app/$path").readText()
         for (path in listOf("ui/MainScreen.kt", "ui/SettingsViewModel.kt")) {
             assertTrue(path, source(path).contains(
-                "fun enableAccessibilityViaShizuku(): Boolean = appPermissions.configureIfReady().accessibilityConnected"))
+                "fun enableAccessibilityIfReady(): Boolean = appPermissions.enableAccessibilityIfReady()"))
         }
         for (path in listOf("ui/MainScreen.kt", "ui/SettingsScreen.kt")) {
             val ui = source(path)
-            assertTrue(path, ui.contains("if (!viewModel.enableAccessibilityViaShizuku()) {"))
+            assertTrue(path, ui.contains("if (!viewModel.enableAccessibilityIfReady()) {"))
             assertTrue(path, ui.contains("ACTION_ACCESSIBILITY_SETTINGS"))
         }
         val coordinator = source("shizuku/AppPermissionCoordinator.kt")
+        assertTrue(coordinator.contains("if (rootShell.isGranted) configureRootIfReady() else configureIfReady()"))
+        val rootPath = coordinator.substringAfter("suspend fun configureRootIfReady()")
+            .substringBefore("suspend fun configureIfReady()")
+        assertTrue(rootPath.contains("settingsCommand = rootShell::runPermissionIfGranted"))
+        assertTrue(rootPath.contains("overlayPermissionAppOpsCommand(context.packageName, user)"))
+        assertFalse(rootPath.contains("ensureGranted("))
         val entry = coordinator.substringAfter("suspend fun configureIfReady(): AppPermissionResult {")
             .substringBefore("private fun hasReadyShizuku")
         assertTrue(entry.contains("if (!hasReadyShizuku()) return currentState().result()"))

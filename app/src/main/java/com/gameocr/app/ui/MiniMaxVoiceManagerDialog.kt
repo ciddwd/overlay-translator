@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.gameocr.app.R
+import com.gameocr.app.onboarding.persistentScrollbarGeometry
 import com.gameocr.app.tts.MiniMaxAudioValidationError
 import com.gameocr.app.tts.MiniMaxAudioValidationException
 import com.gameocr.app.tts.MiniMaxManagedVoice
@@ -122,17 +123,18 @@ private fun Modifier.miniMaxVerticalScrollIndicator(
     color: Color,
 ): Modifier = drawWithContent {
     drawContent()
-    if (state.maxValue <= 0 || size.height <= 0f) return@drawWithContent
-    val width = 3.dp.toPx()
-    val minimumHeight = 32.dp.toPx()
-    val contentHeight = size.height + state.maxValue
-    val height = (size.height * size.height / contentHeight)
-        .coerceIn(minimumHeight, size.height)
-    val offset = state.value.toFloat() / state.maxValue * (size.height - height)
+    val geometry = persistentScrollbarGeometry(
+        scrollValue = state.value,
+        scrollMaxValue = state.maxValue,
+        viewportSize = state.viewportSize,
+        trackHeight = size.height,
+        minimumThumbHeight = 32.dp.toPx(),
+    ) ?: return@drawWithContent
+    val width = 3.dp.toPx().coerceAtMost(size.width)
     drawRoundRect(
         color = color,
-        topLeft = Offset(size.width - width, offset),
-        size = Size(width, height),
+        topLeft = Offset(size.width - width, geometry.thumbTop),
+        size = Size(width, geometry.thumbHeight),
         cornerRadius = CornerRadius(width / 2f),
     )
 }

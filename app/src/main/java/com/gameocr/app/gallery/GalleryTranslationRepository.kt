@@ -4,7 +4,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.provider.OpenableColumns
+import com.gameocr.app.data.appString
 import com.gameocr.app.data.Settings
 import com.gameocr.app.data.SettingsRepository
 import com.gameocr.app.data.TranslationPreset
@@ -24,14 +24,15 @@ import kotlinx.serialization.json.Json
 import timber.log.Timber
 
 internal fun galleryTaskMatchingPreset(settings: Settings): TranslationPreset? {
-    val savedPresets = TranslationPresetCatalog.all(settings.translationPresets)
+    val savedPresets = TranslationPresetCatalog.all(settings)
         .filterNot { it.id == TranslationPresetCatalog.UNSAVED_DRAFT_ID }
     val settingsHash = TranslationPresetCatalog.hashForSettings(settings)
+    val legacySettingsHash = TranslationPresetCatalog.hashForSettings(settings, includeAsr = false)
     return savedPresets.firstOrNull {
         it.id == settings.activeTranslationPresetId &&
-            TranslationPresetCatalog.matchesHash(it, settingsHash)
+            TranslationPresetCatalog.matchesHash(it, settingsHash, legacySettingsHash)
     } ?: savedPresets.firstOrNull {
-        TranslationPresetCatalog.matchesHash(it, settingsHash)
+        TranslationPresetCatalog.matchesHash(it, settingsHash, legacySettingsHash)
     }
 }
 
@@ -68,7 +69,7 @@ class GalleryTranslationRepository @Inject constructor(
 
     private fun validateCreationSettings(settings: Settings) {
         GalleryTranslationWorkPolicy.creationErrorRes(settings)?.let { errorRes ->
-            throw IllegalStateException(context.getString(errorRes))
+            throw IllegalStateException(context.appString(errorRes))
         }
     }
 
@@ -294,7 +295,7 @@ class GalleryTranslationRepository @Inject constructor(
     ): GalleryTranslationItemEntity {
         val uri = Uri.parse(uriString)
         val itemId = UUID.randomUUID().toString()
-        val displayName = displayName(uri).ifBlank { "image_${position + 1}" }
+        val displayName = context.contentResolver.galleryImageDisplayName(uri).ifBlank { "image_${position + 1}" }
         val persisted = persistReadPermission(uri)
         if (persisted) {
             return GalleryTranslationItemEntity(
@@ -359,25 +360,6 @@ class GalleryTranslationRepository @Inject constructor(
             Timber.i(it, "URI permission could not be persisted; copying selected image")
             false
         }
-    }
-
-    private fun displayName(uri: Uri): String {
-        if (uri.scheme == ContentResolver.SCHEME_FILE) {
-            return uri.lastPathSegment.orEmpty()
-        }
-        return runCatching {
-            context.contentResolver.query(
-                uri,
-                arrayOf(OpenableColumns.DISPLAY_NAME),
-                null,
-                null,
-                null,
-            )?.use { cursor ->
-                if (!cursor.moveToFirst()) return@use ""
-                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (index >= 0) cursor.getString(index).orEmpty() else ""
-            }.orEmpty()
-        }.getOrDefault("")
     }
 
     private companion object {

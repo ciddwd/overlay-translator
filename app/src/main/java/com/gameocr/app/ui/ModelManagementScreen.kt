@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -77,7 +78,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -102,6 +105,7 @@ import com.gameocr.app.llm.LlmModelKind
 import com.gameocr.app.llm.LocalModelConfig
 import com.gameocr.app.llm.LocalModelEntry
 import com.gameocr.app.llm.LocalModelLoadMode
+import com.gameocr.app.llm.LocalModelGpuBackend
 import com.gameocr.app.llm.LocalModelMemoryPolicy
 import com.gameocr.app.llm.LocalLlmSamplingPolicy
 import java.util.UUID
@@ -114,6 +118,7 @@ internal fun ModelManagementScreen(
     onModelSelected: (Settings) -> Unit = {},
     /** Opens directly on this model's settings; leaving them then returns to the caller, not the list. */
     initialDetailsId: String? = null,
+    openInitialization: Boolean = false,
     viewModel: ModelManagementViewModel = hiltViewModel(),
 ) {
     val models by viewModel.models.collectAsState()
@@ -166,6 +171,7 @@ internal fun ModelManagementScreen(
     if (detail != null) {
         ModelDetailScreen(
             entry = detail,
+            openInitialization = openInitialization,
             settings = settings,
             busy = busy || importing || detail.kind?.let { it in queued || it in activeDownloads } == true,
             operationBusy = busy,
@@ -436,7 +442,8 @@ private fun ModelGroupHeading(title: String, hint: String) {
 @Composable
 private fun modelDescription(entry: LocalModelEntry): String = when (entry.kind) {
     LlmModelKind.SAKURA_1_5B_Q4 -> stringResource(R.string.model_desc_sakura)
-    LlmModelKind.HY_MT2_1_8B_Q4_K_M -> stringResource(R.string.model_desc_hy_mt2)
+    LlmModelKind.HY_MT2_1_8B_Q4_K_M,
+    LlmModelKind.HY_MT3_1_8B_Q4_K_M -> stringResource(R.string.model_desc_hy_mt2)
     LlmModelKind.INDEX_TRANSLATE_2B_Q4_K_M,
     LlmModelKind.TRANSLATEGEMMA_4B_Q4_K_M -> stringResource(R.string.model_desc_index)
     LlmModelKind.QWEN3_0_6B_Q8_0 -> stringResource(R.string.model_desc_qwen3)
@@ -618,10 +625,19 @@ internal fun modelSliderValue(raw: Float, range: ClosedFloatingPointRange<Float>
 internal fun modelSamplingValueLabel(value: Float): String =
     String.format(Locale.ROOT, "%.2f", value).trimEnd('0').let { if (it.endsWith('.')) it + "0" else it }
 
+internal fun insertModelPromptVariable(value: TextFieldValue, variable: String): TextFieldValue {
+    val selection = value.selection
+    return TextFieldValue(
+        text = value.text.replaceRange(selection.min, selection.max, variable),
+        selection = TextRange(selection.min + variable.length),
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun ModelDetailScreen(
     entry: LocalModelEntry,
+    openInitialization: Boolean,
     settings: Settings,
     busy: Boolean,
     operationBusy: Boolean,
@@ -635,6 +651,17 @@ private fun ModelDetailScreen(
     var draft by rememberSaveable(entry.id, entry.config.fingerprint(), stateSaver = ModelConfigDraft.saver) {
         mutableStateOf(ModelConfigDraft.from(entry.config))
     }
+    var promptEditor by rememberSaveable(entry.id, entry.config.fingerprint(), stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(draft.prompt, selection = TextRange(draft.prompt.length)))
+    }
+    fun currentPromptEditor(): TextFieldValue =
+        if (promptEditor.text == draft.prompt) promptEditor
+        else TextFieldValue(draft.prompt, selection = TextRange(draft.prompt.length))
+
+    fun updatePromptEditor(value: TextFieldValue) {
+        promptEditor = value
+        if (draft.prompt != value.text) draft = draft.copy(prompt = value.text)
+    }
     var defaults by remember(entry.id) { mutableStateOf<LocalModelConfig?>(null) }
     var confirmBack by remember { mutableStateOf(false) }
     var confirmUnlock by remember { mutableStateOf(false) }
@@ -642,7 +669,9 @@ private fun ModelDetailScreen(
     // Follows the draft, so unlocking shows the prompt tab before saving.
     val locked = entry.specialized && !draft.unlocked
     val tabs = remember(locked) { ModelDetailTab.forModel(locked) }
-    var selectedTab by rememberSaveable(entry.id) { mutableStateOf(tabs.first()) }
+    var selectedTab by rememberSaveable(entry.id) {
+        mutableStateOf(if (openInitialization) ModelDetailTab.LOADING else tabs.first())
+    }
     LaunchedEffect(tabs) { if (selectedTab !in tabs) selectedTab = tabs.first() }
     val config = draft.parse()
     val changed = config?.normalized() != entry.config.normalized()
@@ -733,6 +762,8 @@ private fun ModelDetailScreen(
         Column(Modifier.fillMaxSize().padding(padding)) {
             ModelTabs(tabs, selectedTab) { selectedTab = it }
             LazyColumn(
+                // The loading tab has memory usage and memory options before initialization.
+                state = rememberLazyListState(initialFirstVisibleItemIndex = if (openInitialization) 2 else 0),
                 modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -787,7 +818,7 @@ private fun ModelDetailScreen(
                                     }
                                 }
                                 OutlinedTextField(
-                                    value = draft.prompt, onValueChange = { draft = draft.copy(prompt = it) },
+                                    value = currentPromptEditor(), onValueChange = ::updatePromptEditor,
                                     modifier = Modifier.fillMaxWidth(), minLines = 6, maxLines = 12, enabled = !busy,
                                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                                 )
@@ -796,8 +827,7 @@ private fun ModelDetailScreen(
                                         R.string.model_prompt_insert_target to "{target}",
                                         R.string.model_prompt_insert_source to "{source}").forEach { (label, variable) ->
                                         OutlinedButton(enabled = !busy, onClick = {
-                                            val current = draft.prompt.trimEnd()
-                                            draft = draft.copy(prompt = if (current.isEmpty()) variable else current + "\n" + variable)
+                                            updatePromptEditor(insertModelPromptVariable(currentPromptEditor(), variable))
                                         }, modifier = Modifier.height(36.dp), shape = RoundedCornerShape(8.dp),
                                             contentPadding = PaddingValues(horizontal = 10.dp)) {
                                             Text(stringResource(R.string.model_insert_variable, stringResource(label)),
@@ -1015,8 +1045,16 @@ private fun ModelDetailScreen(
                                             else -> layers.toString()
                                         } }, { !busy }, modifier = Modifier.weight(1f)) { draft = draft.copy(gpuLayers = it.toString()) }
                                 }
-                                Text(stringResource(R.string.model_init_experimental_hint), style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                SettingsOptionDropdown(
+                                    stringResource(R.string.model_init_gpu_backend), draft.gpuBackend,
+                                    LocalModelGpuBackend.ALL, { backend ->
+                                        when (backend) {
+                                            LocalModelGpuBackend.OPENCL -> "Adreno OpenCL"
+                                            LocalModelGpuBackend.VULKAN -> "Vulkan"
+                                            else -> stringResource(R.string.settings_image_detail_auto)
+                                        }
+                                    }, { !busy },
+                                ) { draft = draft.copy(gpuBackend = it) }
                             }
                         }
                     }
@@ -1153,6 +1191,7 @@ internal data class ModelConfigDraft(
     val idleUnloadMinutes: String = "5",
     val includeContext: Boolean = true,
     val unlocked: Boolean = false,
+    val gpuBackend: String = LocalModelGpuBackend.AUTO,
 ) {
     fun validContext() = context.toIntOrNull()?.let { it in 512..4096 } == true
     fun validOutput() = output.toIntOrNull()?.let { it in 16..minOf(4096, (context.toIntOrNull() ?: 0) - 8) } == true
@@ -1175,7 +1214,7 @@ internal data class ModelConfigDraft(
         if (!validContext() || !validOutput() || !validTemperature() || !validTopP() || !validTopK() || !validRepeatPenalty() ||
             !validGenerationThreads() || !validPromptThreads() || !validBatchTokens() || !validMicroBatchTokens() ||
             !validGpuLayers() || !validIdleUnloadMinutes() || loadMode !in LocalModelLoadMode.ALL ||
-            cacheTypeK !in CACHE_TYPES || cacheTypeV !in CACHE_TYPES ||
+            cacheTypeK !in CACHE_TYPES || cacheTypeV !in CACHE_TYPES || gpuBackend !in LocalModelGpuBackend.ALL ||
             flashAttention !in FLASH_ATTENTION_OPTIONS || (flashAttention == "off" && cacheTypeV != "f16")) return null
         return LocalModelConfig(
             contextTokens = context.toInt(), maxNewTokens = output.toInt(), translationPrompt = prompt,
@@ -1186,14 +1225,14 @@ internal data class ModelConfigDraft(
             batchTokens = batchTokens.toInt(), microBatchTokens = microBatchTokens.toInt(),
             loadMode = loadMode, cacheTypeK = cacheTypeK, cacheTypeV = cacheTypeV,
             flashAttention = flashAttention, gpuLayers = gpuLayers.toInt(), idleUnloadMinutes = idleUnloadMinutes.toInt(),
-            includeContext = includeContext, unlocked = unlocked,
+            includeContext = includeContext, unlocked = unlocked, gpuBackend = gpuBackend,
         )
     }
 
     fun serialize(): List<String> = listOf(context, output, prompt, temperature, topP, topK, repeatPenalty,
         // Slot 12 held the former mlock switch; it stays so the layout keeps its positions.
         generationThreads, promptThreads, batchTokens, microBatchTokens, loadMode, "",
-        cacheTypeK, cacheTypeV, flashAttention, gpuLayers, idleUnloadMinutes, includeContext.toString(), unlocked.toString())
+        cacheTypeK, cacheTypeV, flashAttention, gpuLayers, idleUnloadMinutes, includeContext.toString(), unlocked.toString(), gpuBackend)
 
     companion object {
         val CACHE_TYPES = listOf("f16", "q8_0", "q4_0")
@@ -1204,9 +1243,11 @@ internal data class ModelConfigDraft(
         )
         fun restore(values: List<String>): ModelConfigDraft? {
             // 18 or 19 values: state saved before the context or unlock options existed.
-            if (values.size !in 18..20) return null
+            if (values.size !in 18..21) return null
             val includeContext = values.getOrNull(18)?.let { it.toBooleanStrictOrNull() ?: return null } ?: true
             val unlocked = values.getOrNull(19)?.let { it.toBooleanStrictOrNull() ?: return null } ?: false
+            val gpuBackend = values.getOrNull(20) ?: LocalModelGpuBackend.AUTO
+            if (gpuBackend !in LocalModelGpuBackend.ALL) return null
             // Slots 11 and 12 are the load mode and "", or the former mmap and mlock switches.
             val loadMode = if (values[11] in LocalModelLoadMode.ALL && values[12].isEmpty()) {
                 values[11]
@@ -1218,7 +1259,7 @@ internal data class ModelConfigDraft(
             }
             return ModelConfigDraft(values[0], values[1], values[2], values[3], values[4], values[5], values[6],
                 values[7], values[8], values[9], values[10], loadMode, values[13], values[14], values[15], values[16], values[17],
-                includeContext, unlocked)
+                includeContext, unlocked, gpuBackend)
         }
         fun from(config: LocalModelConfig) = ModelConfigDraft(
             config.contextTokens.toString(), config.maxNewTokens.toString(), config.translationPrompt,
@@ -1227,7 +1268,7 @@ internal data class ModelConfigDraft(
             config.generationThreads?.toString().orEmpty(), config.promptThreads?.toString().orEmpty(),
             config.batchTokens.toString(), config.microBatchTokens.toString(), config.normalized().loadMode,
             config.cacheTypeK, config.cacheTypeV, config.flashAttention, config.gpuLayers.toString(), config.idleUnloadMinutes.toString(),
-            config.includeContext, config.unlocked,
+            config.includeContext, config.unlocked, config.normalized().gpuBackend,
         )
 
         private fun optionalIntegerValid(raw: String, range: IntRange): Boolean =

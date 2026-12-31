@@ -7,6 +7,10 @@ package com.gameocr.app.llm
  * reuse the binding's process-global model, context and chat-template state.
  */
 internal object LlamaPromptMetrics {
+    /** Last completed single-sequence request, read before releasing the engine session. */
+    external fun lastPromptTokens(): Int
+    external fun lastOutputTokens(): Int
+
     external fun countTextTokens(text: String): Int
 
     external fun countUserPromptTokens(prompt: String): Int

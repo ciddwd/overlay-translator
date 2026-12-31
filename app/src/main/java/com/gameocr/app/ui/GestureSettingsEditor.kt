@@ -35,14 +35,17 @@ internal fun GestureSettingsEditor(
     edgeEnabled: Boolean,
     edgeRight: Boolean,
     edgeHeight: Int,
-    onEdgeChange: (Boolean, Boolean, Int) -> Unit,
+    onEdgeEnabledChange: (Boolean) -> Unit,
+    onEdgeRightChange: (Boolean) -> Unit,
+    onEdgeHeightChange: (Int) -> Unit,
     twistEnabled: Boolean,
     twistSensitivity: Int,
     twistAction: GestureAction?,
     tiltEnabled: Boolean,
     tiltSensitivity: Int,
     tiltAction: GestureAction?,
-    onMotionChange: (Boolean, Boolean, Int, GestureAction?) -> Unit,
+    onMotionEnabledChange: (Boolean, Boolean) -> Unit,
+    onMotionChange: (Boolean, Int, GestureAction?) -> Unit,
     onBindingChange: (PresetGesture, GestureAction) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -127,9 +130,9 @@ internal fun GestureSettingsEditor(
                                                 RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 4.dp))
                                     } else SettingsSwitch(checked = enabled, filledTrack = true) { next ->
                                         when (method) {
-                                            GestureWakePreview.EDGE -> onEdgeChange(next, edgeRight, edgeHeight)
-                                            GestureWakePreview.TWIST -> onMotionChange(true, next, twistSensitivity, twistAction)
-                                            GestureWakePreview.TILT -> onMotionChange(false, next, tiltSensitivity, tiltAction)
+                                            GestureWakePreview.EDGE -> onEdgeEnabledChange(next)
+                                            GestureWakePreview.TWIST -> onMotionEnabledChange(true, next)
+                                            GestureWakePreview.TILT -> onMotionEnabledChange(false, next)
                                             else -> Unit
                                         }
                                     }
@@ -148,7 +151,7 @@ internal fun GestureSettingsEditor(
                         SettingsChoiceRow(Modifier.weight(1.2f)) {
                             listOf(false, true).forEach { right ->
                                 SettingsChoiceButton(selected = edgeRight == right,
-                                    onClick = { onEdgeChange(edgeEnabled, right, edgeHeight) }, label = {
+                                    onClick = { onEdgeRightChange(right) }, label = {
                                         Text(stringResource(if (right) R.string.gesture_edge_right else R.string.gesture_edge_left))
                                     })
                             }
@@ -161,13 +164,13 @@ internal fun GestureSettingsEditor(
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Slider(value = height, onValueChange = { height = it }, valueRange = 10f..40f, steps = 14,
-                        onValueChangeFinished = { onEdgeChange(edgeEnabled, edgeRight, height.roundToInt()) })
+                        onValueChangeFinished = { onEdgeHeightChange(height.roundToInt()) })
                     Text(stringResource(R.string.gesture_edge_description), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            if (twistEnabled) MotionWakeSettings(true, twistEnabled, twistSensitivity, twistAction, onMotionChange)
-            if (tiltEnabled) MotionWakeSettings(false, tiltEnabled, tiltSensitivity, tiltAction, onMotionChange)
+            if (twistEnabled) MotionWakeSettings(true, twistSensitivity, twistAction, onMotionChange)
+            if (tiltEnabled) MotionWakeSettings(false, tiltSensitivity, tiltAction, onMotionChange)
         }
     }
 }
@@ -251,10 +254,9 @@ private fun GestureIllustration(gesture: PresetGesture) {
 @Composable
 private fun MotionWakeSettings(
     twist: Boolean,
-    enabled: Boolean,
     sensitivity: Int,
     action: GestureAction?,
-    onChange: (Boolean, Boolean, Int, GestureAction?) -> Unit,
+    onChange: (Boolean, Int, GestureAction?) -> Unit,
 ) {
     var level by remember(sensitivity) { mutableFloatStateOf(sensitivity.toFloat()) }
     val labels = listOf(R.string.gesture_sensitivity_1, R.string.gesture_sensitivity_2,
@@ -272,7 +274,7 @@ private fun MotionWakeSettings(
                 modifier = Modifier.weight(1.2f),
                 options = listOf(null) + GestureBindings.actions,
                 optionLabel = { stringResource(it?.labelRes ?: R.string.gesture_draw_title) },
-                onValueChange = { onChange(twist, enabled, sensitivity, it) },
+                onValueChange = { onChange(twist, sensitivity, it) },
             )
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -281,7 +283,7 @@ private fun MotionWakeSettings(
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Slider(value = level, onValueChange = { level = it }, valueRange = 1f..5f, steps = 3,
-            onValueChangeFinished = { onChange(twist, enabled, level.roundToInt(), action) })
+            onValueChangeFinished = { onChange(twist, level.roundToInt(), action) })
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(stringResource(R.string.gesture_sensitivity_1), style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)

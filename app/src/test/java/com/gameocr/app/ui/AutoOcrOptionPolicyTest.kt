@@ -120,6 +120,8 @@ class AutoOcrOptionPolicyTest {
                 OcrEngineKind.PADDLE_ONNX -> assertEquals(ModelDownloadSpec.paddle(route.paddleVersion), autoOcrModelSpec(route))
                 OcrEngineKind.MANGA_OCR_JA -> assertEquals(listOf(ModelDownloadSpec.paddle(PaddleModelVersion.V6_SMALL), ModelDownloadSpec.mangaOcr()),
                     ModelDownloadDependencies.expand(listOf(autoOcrModelSpec(route)!!)))
+                OcrEngineKind.BABERU_OCR -> assertEquals(listOf(ModelDownloadSpec.paddle(PaddleModelVersion.V6_SMALL), ModelDownloadSpec.baberuOcr()),
+                    ModelDownloadDependencies.expand(listOf(autoOcrModelSpec(route)!!)))
                 else -> assertNull(autoOcrModelSpec(route))
             }
         }

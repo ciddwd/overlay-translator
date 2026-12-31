@@ -35,8 +35,8 @@ internal data class RuntimePerformanceSnapshot(
     val translationInitMs: Double? = null,
     val translationPrefillMs: Double? = null,
     val translationDecodeMs: Double? = null,
-    val translationInputTokens: Int? = null,
-    val translationOutputTokens: Int? = null,
+    val translationInputTokens: Long? = null,
+    val translationOutputTokens: Long? = null,
     val translationPrefillTokensPerSecond: Double? = null,
     val translationDecodeTokensPerSecond: Double? = null,
     val memoryMb: Int? = null,
@@ -48,8 +48,8 @@ internal data class RuntimeLlmInferenceMetrics(
     val prefillMs: Double?,
     val decodeMs: Double?,
     val totalMs: Double,
-    val inputTokens: Int?,
-    val outputTokens: Int?,
+    val inputTokens: Long?,
+    val outputTokens: Long?,
     val prefillTokensPerSecond: Double?,
     val decodeTokensPerSecond: Double?,
 )
@@ -160,9 +160,9 @@ internal object RuntimePerformanceValueFormatter {
 
     fun memory(memoryMb: Int?): String = memoryMb?.let { "$it MB" } ?: "—"
 
-    fun tokens(count: Int?): String = count?.let { "$it tokens" } ?: "—"
+    fun tokens(count: Long?): String = count?.let { "$it tokens" } ?: "—"
 
-    fun estimatedTokens(count: Int?): String = count?.let { "~$it tokens" } ?: "—"
+    fun estimatedTokens(count: Long?): String = count?.let { "~$it tokens" } ?: "—"
 
     fun tokensPerSecond(rate: Double?): String = rate
         ?.takeIf { it.isFinite() && it >= 0.0 }
@@ -181,8 +181,8 @@ internal object RuntimeLlmInferenceMetricsPolicy {
         initMs: Double? = null,
         firstTokenMs: Long?,
         totalMs: Long,
-        inputTokens: Int?,
-        outputTokens: Int?,
+        inputTokens: Long?,
+        outputTokens: Long?,
         reportedTokensPerSecond: Double? = null,
     ): RuntimeLlmInferenceMetrics {
         val safeTotalMs = totalMs.coerceAtLeast(0L).toDouble()
@@ -354,8 +354,8 @@ class RuntimePerformanceDiagnostics @Inject constructor(
     fun recordLlmInference(
         firstTokenMs: Long?,
         totalMs: Long,
-        inputTokens: Int?,
-        outputTokens: Int?,
+        inputTokens: Long?,
+        outputTokens: Long?,
         reportedTokensPerSecond: Double? = null,
         initMs: Double? = null,
     ) {
@@ -392,8 +392,8 @@ class RuntimePerformanceDiagnostics @Inject constructor(
                 prefillMs = safePrefill,
                 decodeMs = safeDecode,
                 totalMs = safeTotal,
-                inputTokens = safeInput,
-                outputTokens = safeOutput,
+                inputTokens = safeInput?.toLong(),
+                outputTokens = safeOutput?.toLong(),
                 prefillTokensPerSecond = if (safePrefill != null && safePrefill > 0.0 && safeInput != null) {
                     safeInput * 1_000.0 / safePrefill
                 } else {

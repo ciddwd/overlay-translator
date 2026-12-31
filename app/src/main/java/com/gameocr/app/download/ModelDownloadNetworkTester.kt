@@ -6,6 +6,7 @@ import android.net.NetworkCapabilities
 import com.gameocr.app.data.SettingsRepository
 import com.gameocr.app.llm.LlmModelInstaller
 import com.gameocr.app.llm.LlmModelKind
+import com.gameocr.app.ocr.BaberuOcrModelInstaller
 import com.gameocr.app.ocr.MangaOcrModelInstaller
 import com.gameocr.app.ocr.OrientationModelInstaller
 import com.gameocr.app.ocr.PaddleModelInstaller
@@ -29,6 +30,7 @@ internal enum class ModelDownloadNetworkTarget {
     LOCAL_LLM,
     PADDLE_OCR,
     MANGA_OCR,
+    BABERU_OCR,
     ORIENTATION,
     ASR,
 }
@@ -120,6 +122,7 @@ class ModelDownloadNetworkTester @Inject constructor(
             com.gameocr.app.data.PaddleModelVersion.valueOf(spec.variant),
         )
         ModelDownloadType.MANGA_OCR -> mangaOcrInstaller.downloadProbeUrl()
+        ModelDownloadType.BABERU_OCR -> BaberuOcrModelInstaller.downloadProbeUrl
         ModelDownloadType.ORIENTATION -> orientationModelInstaller.downloadProbeUrl()
         ModelDownloadType.ASR -> asrModelInstaller.downloadProbeUrl(
             com.gameocr.app.asr.AsrModelId.valueOf(spec.variant),
@@ -130,6 +133,7 @@ class ModelDownloadNetworkTester @Inject constructor(
         ModelDownloadType.LLM -> ModelDownloadNetworkTarget.LOCAL_LLM
         ModelDownloadType.PADDLE -> ModelDownloadNetworkTarget.PADDLE_OCR
         ModelDownloadType.MANGA_OCR -> ModelDownloadNetworkTarget.MANGA_OCR
+        ModelDownloadType.BABERU_OCR -> ModelDownloadNetworkTarget.BABERU_OCR
         ModelDownloadType.ORIENTATION -> ModelDownloadNetworkTarget.ORIENTATION
         ModelDownloadType.ASR -> ModelDownloadNetworkTarget.ASR
     }

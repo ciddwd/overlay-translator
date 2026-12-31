@@ -30,6 +30,18 @@ internal fun translationBlockInteractionPlan(
     )
 }
 
+internal enum class TranslationBlockCopyGesture { NATIVE_SELECTION, TAP_PANEL, LONG_PRESS_PANEL }
+
+/** A painted bubble/vertical view cannot expose native selection; keep the chosen gesture. */
+internal fun translationBlockCopyGesture(
+    mode: TranslationBlockInteractionMode,
+    nativeSelectionAvailable: Boolean,
+): TranslationBlockCopyGesture = when {
+    mode == TranslationBlockInteractionMode.OPEN_COPY_PANEL -> TranslationBlockCopyGesture.TAP_PANEL
+    nativeSelectionAvailable -> TranslationBlockCopyGesture.NATIVE_SELECTION
+    else -> TranslationBlockCopyGesture.LONG_PRESS_PANEL
+}
+
 internal fun isTranslationBlockTextActionable(text: String?): Boolean =
     !text.isNullOrBlank() && text != "..." && text != "…"
 

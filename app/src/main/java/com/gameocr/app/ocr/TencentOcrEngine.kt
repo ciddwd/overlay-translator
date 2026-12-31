@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.util.Base64
+import com.gameocr.app.data.appString
 import com.gameocr.app.R
 import com.gameocr.app.data.LogRepository
 import com.gameocr.app.data.OcrEngineKind
@@ -59,7 +60,7 @@ class TencentOcrEngine @Inject constructor(
     ): List<TextBlock> {
         val s = settings
         if (s.tencentSecretId.isBlank() || s.tencentSecretKey.isBlank()) {
-            throw IllegalStateException(appContext.getString(R.string.err_tencent_no_keys))
+            throw IllegalStateException(appContext.appString(R.string.err_tencent_no_keys))
         }
         val region = s.tencentRegion.ifBlank { "ap-guangzhou" }
         val imgB64 = withContext(Dispatchers.Default) {
@@ -238,7 +239,7 @@ class TencentOcrEngine @Inject constructor(
             val parsed = runCatching { json.decodeFromString<TencentOcrResponse>(raw) }
                 .getOrElse {
                     throw RuntimeException(
-                        appContext.getString(R.string.err_tencent_parse_failed_format, raw.take(200)),
+                        appContext.appString(R.string.err_tencent_parse_failed_format, raw.take(200)),
                         it
                     )
                 }

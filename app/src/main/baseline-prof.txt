@@ -1,0 +1,15 @@
+# Ahead-of-time compile the capture path so the first capture after install or update does not
+# run these pixel loops in the interpreter. Syntax:
+# https://developer.android.com/topic/performance/baselineprofiles/manually-create-measure
+#
+# OCR: detection/recognition post-processing, bubble masks and text erase/repair.
+HSPLcom/gameocr/app/ocr/**->**(**)**
+# Screen capture and frame preparation.
+HSPLcom/gameocr/app/capture/**->**(**)**
+# Overlay text fitting and shape-aware layout.
+HSPLcom/gameocr/app/overlay/**->**(**)**
+# Translation request preparation and response parsing.
+HSPLcom/gameocr/app/translate/**->**(**)**
+HSPLcom/gameocr/app/textprocessing/**->**(**)**
+# Capture orchestration.
+HSPLcom/gameocr/app/service/**->**(**)**

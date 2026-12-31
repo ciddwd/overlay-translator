@@ -15,6 +15,7 @@ import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.os.Trace
+import com.gameocr.app.data.appString
 import com.gameocr.app.BuildConfig
 import com.gameocr.app.R
 import com.gameocr.app.data.LogRepository
@@ -78,6 +79,7 @@ class MangaOcrEngine @Inject constructor(
     @ApplicationContext private val context: Context,
     private val paddle: PaddleOcrEngine,
     private val installer: MangaOcrModelInstaller,
+    private val baberu: BaberuOcrEngine,
     private val settingsRepository: com.gameocr.app.data.SettingsRepository,
     private val logRepository: LogRepository,
     private val shapeAwareSessionStore: ShapeAwareBubbleSessionStore,
@@ -111,6 +113,9 @@ class MangaOcrEngine @Inject constructor(
     private var decHiddenName: String = "encoder_hidden_states"
     private val availableProcessors by lazy { CpuThreadPolicy.availableProcessors() }
     private val ortThreads by lazy { CpuThreadPolicy.select(availableProcessors) }
+    private val diagnostics by lazy { com.gameocr.app.data.BenchmarkDiagnostics(context) }
+    private var trialDecoderThreads: Int? = null
+    private val decoderThreads get() = trialDecoderThreads ?: diagnostics.mangaThreads(ortThreads)
 
     override suspend fun recognize(bitmap: Bitmap, kind: OcrEngineKind): List<TextBlock> {
         return recognize(bitmap, kind, settingsRepository.get())
@@ -121,9 +126,23 @@ class MangaOcrEngine @Inject constructor(
         kind: OcrEngineKind,
         settings: Settings,
     ): List<TextBlock> {
+        if (kind == OcrEngineKind.BABERU_OCR) {
+            val detectorVersion = BaberuOcrModelInstaller.detectorVersion
+            return withContext(Dispatchers.Default) {
+                baberu.withCropRecognition { recognizeCrop ->
+                    paddle.ensureReady(detectorVersion)
+                    runFull(bitmap, settings.copy(paddleModelVersion = detectorVersion), recognizeCrop)
+                }
+            }
+        }
+
+        return initLock.withLock { recognizeManga(bitmap, settings) }
+    }
+
+    private suspend fun recognizeManga(bitmap: Bitmap, settings: Settings): List<TextBlock> {
         val startedAt = SystemClock.elapsedRealtime()
         val mangaReadyStartedAt = SystemClock.elapsedRealtime()
-        ensureReady()
+        ensureReadyLocked()
         val mangaReadyMs = InferenceTiming.elapsedMs(mangaReadyStartedAt, SystemClock.elapsedRealtime())
         // DBNet 也得就绪。Paddle 和 manga-ocr 都未就绪时分别抛各自的 ModelNotReadyException
         val paddleReadyStartedAt = SystemClock.elapsedRealtime()
@@ -135,7 +154,7 @@ class MangaOcrEngine @Inject constructor(
             }
         }
         Timber.tag(PERF_TAG).i(
-            "recognize totalMs=%d settingsMs=%d mangaReadyMs=%d paddleReadyMs=%d bitmap=%dx%d blocks=%d ortThreads=%d",
+            "recognize totalMs=%d settingsMs=%d mangaReadyMs=%d paddleReadyMs=%d bitmap=%dx%d blocks=%d ortThreads=%d decoderThreads=%d",
             InferenceTiming.elapsedMs(startedAt, SystemClock.elapsedRealtime()),
             0L,
             mangaReadyMs,
@@ -144,6 +163,7 @@ class MangaOcrEngine @Inject constructor(
             bitmap.height,
             results.size,
             ortThreads,
+            decoderThreads,
         )
         return results
     }
@@ -171,8 +191,7 @@ class MangaOcrEngine @Inject constructor(
         developerOptionsEnabled = settings.developerOptionsEnabled,
         screenshotSavingEnabled = false,
         bubbleDetectorAvailable = MangaBubbleDetectionDebugEngine.isInstalled(context),
-        localSegmentationModelAvailable =
-            MangaBubbleSegmentationDebugEngine.isInstalled(context),
+        localSegmentationModelAvailable = true,
     ).createDelayedSession
 
     internal suspend fun prepareDelayedMaskDebugBatch(
@@ -218,18 +237,78 @@ class MangaOcrEngine @Inject constructor(
             displayPatches = displayPatches,
         )
 
-    suspend fun ensureReady() = initLock.withLock {
+    // Keep the encoder shape, batch and both decoder graphs identical between trials.
+    internal suspend fun benchmarkThreads(progress: (Int, Int) -> Unit) = initLock.withLock {
+        val candidates = MangaThreadPolicy.candidates(ortThreads)
+        if (candidates.size < 2) return@withLock
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = 40f }
+        val crops = listOf("ありがとう", "ちょっと待って", "大丈夫だよ", "明日また会おう").map { line ->
+            Bitmap.createBitmap(56, line.length * 46 + 8, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(Color.WHITE)
+                val canvas = Canvas(this)
+                line.forEachIndexed { i, ch -> canvas.drawText(ch.toString(), 8f, 41f + i * 46, paint) }
+            }
+        }
+        val indices = crops.indices.toList()
+        val medians = mutableMapOf<Int, Long>()
+        var baseline: List<String>? = null
+        var speculative: Boolean? = null
+        try {
+            for ((index, threads) in candidates.withIndex()) {
+                coroutineContext.ensureActive()
+                close()
+                trialDecoderThreads = threads
+                diagnostics.manga("testing", ortThreads, threads)
+                ensureReadyLocked()
+                val usingDraft = draftSession != null
+                if (speculative == null) speculative = usingDraft
+                if (usingDraft != speculative) continue
+                suspend fun sample() = recognizeBubbleBatch(crops, indices).map { it.text }
+                val warm = sample()
+                if (baseline == null) {
+                    check(warm.none { it.isBlank() })
+                    baseline = warm
+                }
+                val times = mutableListOf<Long>()
+                if (warm == baseline) repeat(3) { round ->
+                    coroutineContext.ensureActive()
+                    val start = SystemClock.elapsedRealtimeNanos()
+                    val output = sample()
+                    val elapsed = SystemClock.elapsedRealtimeNanos() - start
+                    if (output == baseline) times.add(elapsed)
+                    progress(index * 3 + round + 1, candidates.size * 3)
+                }
+                if (times.size == 3) medians[threads] = times.sorted()[1]
+            }
+            coroutineContext.ensureActive()
+            val selected = MangaThreadPolicy.best(ortThreads, medians)
+            val summary = "applied draft=$speculative medianMs=" + medians.mapValues { it.value / 1_000_000 }
+            diagnostics.manga(summary, ortThreads, selected, applied = true)
+            Timber.tag(PERF_TAG).i("benchmark encoder=%d decoder=%d %s", ortThreads, selected, summary)
+        } catch (e: Exception) {
+            diagnostics.manga(e.javaClass.simpleName, ortThreads, decoderThreads)
+            throw e
+        } finally {
+            close()
+            trialDecoderThreads = null
+            crops.forEach { it.recycle() }
+        }
+    }
+
+    suspend fun ensureReady() = initLock.withLock { ensureReadyLocked() }
+
+    private fun ensureReadyLocked() {
         if (encSession != null && decSession != null) {
             // The draft decoder may have been downloaded after the engine became ready.
             val e = env
             if (BuildConfig.MANGA_OCR_SPECULATIVE && e != null && draftSession == null) {
                 loadDraftDecoder(e, installer.installedDraftDecoder())
             }
-            return@withLock
+            return
         }
         val startedAt = SystemClock.elapsedRealtime()
         val files = installer.checkInstalled()
-            ?: throw ModelNotReadyException(context.getString(R.string.err_manga_ocr_not_ready))
+            ?: throw ModelNotReadyException(context.appString(R.string.err_manga_ocr_not_ready))
 
         // 解析 vocab —— 行号即 token id（6144 行 BertJapaneseTokenizer 风格）
         val tokens = files.vocab.readText(Charsets.UTF_8).split('\n')
@@ -240,7 +319,7 @@ class MangaOcrEngine @Inject constructor(
             tokens.getOrNull(SEP_ID) != "[SEP]"
         ) {
             throw ModelNotReadyException(
-                context.getString(R.string.err_manga_ocr_not_ready) + " (vocab broken)"
+                context.appString(R.string.err_manga_ocr_not_ready) + " (vocab broken)"
             )
         }
         id2tok = tokens.toTypedArray()
@@ -320,13 +399,15 @@ class MangaOcrEngine @Inject constructor(
         )
     }
 
-    suspend fun prewarm() {
+    suspend fun prewarm() = initLock.withLock { prewarmLocked() }
+
+    private suspend fun prewarmLocked() {
         val startedAt = SystemClock.elapsedRealtime()
         val settingsStartedAt = SystemClock.elapsedRealtime()
         val settings = settingsRepository.get()
         val settingsMs = InferenceTiming.elapsedMs(settingsStartedAt, SystemClock.elapsedRealtime())
         val mangaStartedAt = SystemClock.elapsedRealtime()
-        ensureReady()
+        ensureReadyLocked()
         val mangaMs = InferenceTiming.elapsedMs(mangaStartedAt, SystemClock.elapsedRealtime())
         val paddleStartedAt = SystemClock.elapsedRealtime()
         paddle.ensureReady(settings.paddleModelVersion)
@@ -555,6 +636,7 @@ class MangaOcrEngine @Inject constructor(
         source: File,
         role: String,
     ): LoadedOrtSession {
+        val threads = if (role == "encoder") ortThreads else decoderThreads
         val cacheDir = checkNotNull(source.parentFile) {
             "MangaOcr model has no parent directory: ${source.absolutePath}"
         }
@@ -579,7 +661,7 @@ class MangaOcrEngine @Inject constructor(
             }
 
         if (cache.isFile && MangaOcrStartupPolicy.isReusableOptimizedCache(cache.length())) {
-            val cachedOptions = newSessionOptions(OrtSession.SessionOptions.OptLevel.NO_OPT)
+            val cachedOptions = newSessionOptions(OrtSession.SessionOptions.OptLevel.NO_OPT, threads)
             val cacheStartedAt = SystemClock.elapsedRealtime()
             try {
                 val session = environment.createSession(cache.absolutePath, cachedOptions)
@@ -605,7 +687,7 @@ class MangaOcrEngine @Inject constructor(
         if (tempCache.exists() && !tempCache.delete()) {
             Timber.w("MangaOcr failed to delete stale %s temp cache: %s", role, tempCache.absolutePath)
         }
-        val sourceOptions = newSessionOptions(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        val sourceOptions = newSessionOptions(OrtSession.SessionOptions.OptLevel.ALL_OPT, threads)
         val cacheOutputConfigured = runCatching {
             sourceOptions.setOptimizedModelFilePath(tempCache.absolutePath)
         }.onFailure {
@@ -643,8 +725,9 @@ class MangaOcrEngine @Inject constructor(
 
     private fun newSessionOptions(
         optimizationLevel: OrtSession.SessionOptions.OptLevel,
+        threads: Int,
     ): OrtSession.SessionOptions = OrtSession.SessionOptions().apply {
-        setIntraOpNumThreads(ortThreads)
+        setIntraOpNumThreads(threads)
         setOptimizationLevel(optimizationLevel)
     }
 
@@ -658,6 +741,7 @@ class MangaOcrEngine @Inject constructor(
     private suspend fun runFull(
         bitmap: Bitmap,
         settings: com.gameocr.app.data.Settings,
+        recognizeCrop: BaberuCropRecognition? = null,
     ): List<TextBlock> = coroutineScope {
         val shapeAwareFrameDecision = MangaShapeAwareFramePolicy.decide(
             shapeAwareRenderingEnabled = adaptiveOverlayActive(
@@ -668,8 +752,7 @@ class MangaOcrEngine @Inject constructor(
             screenshotSavingEnabled = settings.ocrScreenshotSavingEnabled,
             bubbleDetectorAvailable =
                 MangaBubbleDetectionDebugEngine.isInstalled(context),
-            localSegmentationModelAvailable =
-                MangaBubbleSegmentationDebugEngine.isInstalled(context),
+            localSegmentationModelAvailable = true,
         )
         // The bubble detector only needs the bitmap, so it runs beside DBNet instead of after it.
         val boxDetection = if (shapeAwareFrameDecision.runBoxDetector) {
@@ -691,7 +774,7 @@ class MangaOcrEngine @Inject constructor(
             null
         }
         try {
-            runFull(this, bitmap, settings, shapeAwareFrameDecision, boxDetection)
+            runFull(this, bitmap, settings, shapeAwareFrameDecision, boxDetection, recognizeCrop)
         } finally {
             // Early returns must not leave the detector running against a bitmap the caller may recycle.
             boxDetection?.cancel()
@@ -704,6 +787,7 @@ class MangaOcrEngine @Inject constructor(
         settings: com.gameocr.app.data.Settings,
         shapeAwareFrameDecision: MangaShapeAwareFramePolicy.Decision,
         boxDetection: Deferred<MangaBubbleDetectionDebugEngine.Output?>?,
+        recognizeCrop: BaberuCropRecognition?,
     ): List<TextBlock> {
         val startedAt = SystemClock.elapsedRealtime()
         val runtimeStart = captureInferenceRuntimeSnapshot(
@@ -968,9 +1052,9 @@ class MangaOcrEngine @Inject constructor(
         var shortFragmentChecks = 0
         var paddleCheckMs = 0L
         var paddleCheckCalls = 0
-        val ocrBatchSize = MangaOcrBatchPolicy.effectiveBatchSize(
-            BuildConfig.MANGA_OCR_BATCH_SIZE,
-        )
+        val ocrBatchSize = if (recognizeCrop != null) 1 else {
+            MangaOcrBatchPolicy.effectiveBatchSize(BuildConfig.MANGA_OCR_BATCH_SIZE)
+        }
         for (planChunk in cropPlans.withIndex().chunked(ocrBatchSize)) {
             coroutineContext.ensureActive()
             val croppedPlans = planChunk.mapNotNull { indexedPlan ->
@@ -990,14 +1074,21 @@ class MangaOcrEngine @Inject constructor(
                         croppedPlans.first().planIndex,
                     )
                 ) {
-                    recognizeBubbleBatch(
-                        crops = croppedPlans.map(MangaCropInput::crop),
-                        bubbleIndices = croppedPlans.map(MangaCropInput::planIndex),
-                    )
+                    if (recognizeCrop != null) {
+                        croppedPlans.map { input ->
+                            BubbleRecognition(recognizeCrop(input.crop, input.planIndex + 1))
+                        }
+                    } else {
+                        recognizeBubbleBatch(
+                            crops = croppedPlans.map(MangaCropInput::crop),
+                            bubbleIndices = croppedPlans.map(MangaCropInput::planIndex),
+                        )
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Throwable) {
+                if (recognizeCrop != null) throw failure
                 Timber.w(
                     failure,
                     "MangaOcr batch failed size=%d; falling back to single-crop inference",
@@ -1015,7 +1106,7 @@ class MangaOcrEngine @Inject constructor(
                     }
                 }
             } finally {
-                croppedPlans.forEach { input -> input.crop.recycle() }
+                croppedPlans.forEach { input -> if (input.crop !== bitmap) input.crop.recycle() }
             }
             check(recognitions.size == croppedPlans.size) {
                 "Manga OCR batch result mismatch: inputs=${croppedPlans.size} outputs=${recognitions.size}"
@@ -1031,23 +1122,30 @@ class MangaOcrEngine @Inject constructor(
                 val bubble = plan.bubble
                 val mangaText = recognition.text.trim()
                 val memberRects = bubble.memberIndices.mapNotNull(cropMemberRects::getOrNull)
-                Timber.tag(PERF_TAG).i(
-                    "bubble index=%d crop=%d/%d batch=%d encoderMs=%d decoderMs=%d decoderSteps=%d crop=%dx%d chars=%d",
-                    plan.sourceBubbleIndex,
-                    plan.cropIndex + 1,
-                    plan.cropCount,
-                    recognition.batchSize,
-                    recognition.encoder.totalMs,
-                    recognition.decoder.totalMs,
-                    recognition.decoder.steps,
-                    input.cropWidth,
-                    input.cropHeight,
-                    mangaText.length,
-                )
-                val detailLabel =
-                    "bubble[${plan.sourceBubbleIndex}] crop[${plan.cropIndex + 1}/${plan.cropCount}] batch[${recognition.batchSize}]"
-                logEncoderDetail(detailLabel, recognition.encoder, input.cropWidth, input.cropHeight)
-                logDecoderDetail(detailLabel, recognition.decoder)
+                if (recognizeCrop == null) {
+                    Timber.tag(PERF_TAG).i(
+                        "bubble index=%d crop=%d/%d batch=%d encoderMs=%d decoderMs=%d decoderSteps=%d crop=%dx%d chars=%d",
+                        plan.sourceBubbleIndex,
+                        plan.cropIndex + 1,
+                        plan.cropCount,
+                        recognition.batchSize,
+                        recognition.encoder.totalMs,
+                        recognition.decoder.totalMs,
+                        recognition.decoder.steps,
+                        input.cropWidth,
+                        input.cropHeight,
+                        mangaText.length,
+                    )
+                    val detailLabel =
+                        "bubble[${plan.sourceBubbleIndex}] crop[${plan.cropIndex + 1}/${plan.cropCount}] batch[${recognition.batchSize}]"
+                    logEncoderDetail(detailLabel, recognition.encoder, input.cropWidth, input.cropHeight)
+                    logDecoderDetail(detailLabel, recognition.decoder)
+                } else {
+                    Timber.tag(PERF_TAG).i(
+                        "bubble index=%d crop=%d/%d engine=Baberu planCrop=%d",
+                        plan.sourceBubbleIndex, plan.cropIndex + 1, plan.cropCount, input.planIndex + 1,
+                    )
+                }
                 Timber.i(
                     "MangaOcr bub[%d] crop=%d/%d content=%s rect=%s cropPad=%d members=%d memberRects=%s -> '%s' (%d chars)",
                     plan.sourceBubbleIndex,
@@ -1070,7 +1168,7 @@ class MangaOcrEngine @Inject constructor(
                     preservedFragmentBounds += plan.bubble.contentRect
                     continue
                 }
-                val text = if (MangaOcrFragmentPolicy.needsSecondaryCheck(mangaText, recognitionEntry,
+                val text = if (recognizeCrop == null && MangaOcrFragmentPolicy.needsSecondaryCheck(mangaText, recognitionEntry,
                         textDetections, bitmap.width, bitmap.height)) {
                     // Bound secondary work even on heavily textured pages. An unverified glyph
                     // preserves the source image rather than publishing an arbitrary translation.
@@ -1109,7 +1207,7 @@ class MangaOcrEngine @Inject constructor(
                     }
                     verified
                 } else if (
-                    MangaMixedScriptCorrectionPolicy.requiresPaddleComparison(mangaText)
+                    recognizeCrop == null && MangaMixedScriptCorrectionPolicy.requiresPaddleComparison(mangaText)
                 ) {
                     coroutineContext.ensureActive()
                     val checkStartedAt = SystemClock.elapsedRealtime()
@@ -1151,13 +1249,18 @@ class MangaOcrEngine @Inject constructor(
 
         val consolidated = MangaRecognizedTextConsolidator.consolidate(
             entries = selectedEntries,
-            texts = recognizedChunks.map { it.joinToString(separator = "").trim() },
+            texts = recognizedChunks.map { chunks ->
+                val separator = if (recognizeCrop != null &&
+                    settings.sourceLang.substringBefore('-').equals("en", ignoreCase = true)
+                ) " " else ""
+                chunks.joinToString(separator).trim()
+            },
         )
         Timber.i("MangaOcr recognized consolidation before=%d after=%d absorbed=%s",
             selectedEntries.size, consolidated.entries.size, consolidated.absorbedByOwner)
         // Publish final ownership after both geometry-based and text-confirmed consolidation.
         shapeAwareReport?.delayedMaskInput?.let { input ->
-            shapeAwareSessionStore.manager.publish(input.copy(
+            shapeAwareSessionStore.publish(input.copy(
                 protectedSourceBounds = (input.protectedSourceBounds + preservedFragmentBounds).distinct(),
                 modelGroups = if (bubbleSelection.source == MangaOcrBubbleGroupingPolicy.Source.DETECTOR_GUIDED) {
                     textEvidenceResult.copy(entries = consolidated.entries).toModelGroups()
@@ -1185,9 +1288,9 @@ class MangaOcrEngine @Inject constructor(
                 confidence = consolidated.retainedIndices[bubbleIndex].let { original ->
                     if (recognizedConfidenceWeights[original] > 0) {
                         (recognizedConfidenceTotals[original] / recognizedConfidenceWeights[original]).toFloat().coerceIn(0f, 1f)
-                    } else 0f
+                    } else if (recognizeCrop != null) 1f else 0f
                 },
-                recognizedLanguage = "ja",
+                recognizedLanguage = if (recognizeCrop == null) "ja" else null,
                 layoutOrientation = inferSourceLayoutOrientation(
                     sourceBoxes = memberRects,
                     blockBounds = bubble.contentRect,
@@ -1316,7 +1419,8 @@ class MangaOcrEngine @Inject constructor(
         mangaUnclipRatio: Float,
         probabilityMask: MangaProbabilityMaskAccumulator? = null,
     ): List<DBPostprocessor.Quad> {
-        val base = paddle.detectQuads(
+        val skipFullPass = MangaOcrTiling.shouldSkipFullPass(bitmap.width, bitmap.height, settings.paddleDetectionProfile)
+        val base = if (skipFullPass) emptyList() else paddle.detectQuads(
             bitmap,
             binThresh = settings.detectorThresholds.binThresh,
             scoreThresh = settings.detectorThresholds.boxThresh,
@@ -1390,13 +1494,14 @@ class MangaOcrEngine @Inject constructor(
         val bubbleClusterGap = MangaOcrAdvancedSettingsPolicy.effectiveBubbleClusterGap(
             settings.bubbleClusterGap
         )
-        val merged = fuseMangaOcrQuads(
+        val merged = if (skipFullPass) dedupePaddleQuads(tiled) else fuseMangaOcrQuads(
             base = base,
             tiled = tiled,
             anchorGuardGap = bubbleClusterGap,
         )
         Timber.i(
-            "MangaOcr tiled DBNet: base=%d tiled=%d merged=%d supplements=%d tiles=%d bitmap=%dx%d",
+            "MangaOcr tiled DBNet: fullPassSkipped=%s base=%d tiled=%d merged=%d supplements=%d tiles=%d bitmap=%dx%d",
+            skipFullPass,
             base.size,
             tiled.size,
             merged.size,

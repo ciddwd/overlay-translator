@@ -14,7 +14,9 @@
 ![Android API](https://img.shields.io/badge/Android-8.0%20%28API%2026%29%2B-3DDC84?style=flat-square&logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.x-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack-Compose-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)
-[![QQ Group 1059655926](https://img.shields.io/badge/QQ%E7%BE%A4-1059655926-12B7F5?style=flat-square&logo=tencentqq&logoColor=white)](https://qun.qq.com/universal-share/share?ac=1&authKey=%2Fs0%2FaO4mEHsgutzjUnhGIQEWLcAcGPXTefUY2YwdMkPdnHHuB%2FpLZm9hPjcrw6n5&busi_data=eyJncm91cENvZGUiOiIxMDU5NjU1OTI2IiwidG9rZW4iOiJ4b25nS0FvSFQyMko4WjJTMHhGRlIwSnppeVB2eGJCNjFua0FDTGZzNUhEWlY3VkdPcFVaOEdMams0aEY3aFBTIiwidWluIjoiNTcyMjQyOTk4In0%3D&data=j7H7DHUunIEqMXYLZxhTkx-K_LZTTs5aBJS95LT_Y50uQy37d5IiUU2y3gAPcy9CYRzRufvHuTCaSHOQsLTkTw&svctype=4&tempid=h5_group_info)
+[![QQ Group 1 (1059655926, Full)](https://img.shields.io/badge/QQ%20Group%201-1059655926%20%28Full%29-12B7F5?style=flat-square&logo=tencentqq&logoColor=white)](https://qun.qq.com/universal-share/share?ac=1&authKey=%2Fs0%2FaO4mEHsgutzjUnhGIQEWLcAcGPXTefUY2YwdMkPdnHHuB%2FpLZm9hPjcrw6n5&busi_data=eyJncm91cENvZGUiOiIxMDU5NjU1OTI2IiwidG9rZW4iOiJ4b25nS0FvSFQyMko4WjJTMHhGRlIwSnppeVB2eGJCNjFua0FDTGZzNUhEWlY3VkdPcFVaOEdMams0aEY3aFBTIiwidWluIjoiNTcyMjQyOTk4In0%3D&data=j7H7DHUunIEqMXYLZxhTkx-K_LZTTs5aBJS95LT_Y50uQy37d5IiUU2y3gAPcy9CYRzRufvHuTCaSHOQsLTkTw&svctype=4&tempid=h5_group_info)
+[![QQ Group 2 (1092423818)](https://img.shields.io/badge/QQ%20Group%202-1092423818-12B7F5?style=flat-square&logo=tencentqq&logoColor=white)](https://qun.qq.com/universal-share/share?ac=1&authKey=VqYip3SeaVKS8dYccPMLc6GtTVCF3llAkx3KYBZ0JW3Yj%2BJxWwBsHPOHUIrVILs%2F&busi_data=eyJncm91cENvZGUiOiIxMDkyNDIzODE4IiwidG9rZW4iOiJqZ0Izb2dCeGM3N21NVVIwM0xFQlcxQ0w2NGJkV0N4ZEd1RmkzTW1VTlkwNFNsdDlrajdDSjNLaDU1OUw3M3Q2IiwidWluIjoiNTcyMjQyOTk4In0%3D&data=IU52kkmR6N_cup_TvoOblm1g2_RAGiOSJwBjH0YVLfiPcp9bjyLHM1-XKKoTckgovdzST2EVAltGqVnlCv9x7A&svctype=4&tempid=h5_group_info)
+[![Telegram Group](https://img.shields.io/badge/Telegram%20Group-26A5E4?style=flat-square&logo=telegram&logoColor=white)](https://t.me/+E6QAxqhVKWUyMjQ5)
 
 **No ROOT required, Android 8.0 or later, with on-device options available**, supporting text translation for visual novels, manga, game dialogue, and any on-screen text, plus real-time video speech translation with bilingual subtitles (video translation requires Android 10 or later).
 
@@ -714,7 +716,10 @@ Write the subject in either English or Chinese — **don't mix in one line**. Ke
 
 | Language | Current coverage | Contributor | Source |
 | --- | --- | --- | --- |
-| Arabic (العربية) | **80.6% (1,985 / 2,463)** | [Maxaseel](https://github.com/Maxaseel) | [Issue #31](https://github.com/ciddwd/overlay-translator/issues/31) |
+| Arabic (العربية) | **70.6% (1,940 / 2,749)** | [Maxaseel](https://github.com/Maxaseel) | [Issue #31](https://github.com/ciddwd/overlay-translator/issues/31) |
+| Russian (Русский) | **88.4% (2,430 / 2,749)** | [Jim-jimjim](https://github.com/Jim-jimjim) | [PR #41](https://github.com/ciddwd/overlay-translator/pull/41) |
+| Spanish (Español) | **88.4% (2,429 / 2,749)** | [AzuelZero](https://github.com/AzuelZero) | [PR #44](https://github.com/ciddwd/overlay-translator/pull/44) |
+| Traditional Chinese (繁體中文) | **88.4% (2,429 / 2,749)** | [monarchsofchaos004-gif](https://github.com/monarchsofchaos004-gif) | [PR #46](https://github.com/ciddwd/overlay-translator/pull/46) |
 
 ### Contributors
 

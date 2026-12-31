@@ -44,7 +44,12 @@ internal class SpeechSubtitleCoordinator(
     private val clock: () -> Long = { SystemClock.elapsedRealtime() },
     private val logRepository: LogRepository? = null,
 ) {
-    private class Task(val record: SpeechRecord, val enqueuedAt: Long) {
+    /** [logTask] is captured at enqueue so a translation that finishes after stop stays in its session. */
+    private class Task(
+        val record: SpeechRecord,
+        val enqueuedAt: Long,
+        val logTask: LogRepository.Task? = null,
+    ) {
         var canceled = false
         var job: Job? = null
     }
@@ -60,6 +65,8 @@ internal class SpeechSubtitleCoordinator(
     private var maxRecords = AsrDisplayPolicy.DEFAULT_RECORDS
     private var renderJob: Job? = null
     private var dirty = false
+    private var modeGeneration = Long.MIN_VALUE
+    private var transcriptionOnly = false
     private val loggedProviderResults = linkedMapOf<Long, SpeechRecord>()
 
     init {
@@ -76,18 +83,36 @@ internal class SpeechSubtitleCoordinator(
 
     fun onEvent(generation: Long, event: SpeechEvent) = post {
         if (generation != currentGeneration()) return@post
-        if (event.providerTranslation != null) {
+        if (modeGeneration != generation) {
+            // Partial recognition can arrive many times a second. Resolve settings once per
+            // generation; CaptureService ends the generation when either ASR option changes.
+            val only = com.gameocr.app.data.AsrTranscriptionPolicy.enabled(settings())
+            if (generation != currentGeneration()) return@post
+            transcriptionOnly = only
+            modeGeneration = generation
+        }
+        if (transcriptionOnly) {
+            cancelTasks()
+            if (event.isFinal) {
+                if (event.text.isBlank()) transcript.discardPartial(generation, event.segmentId)
+                else {
+                    val record = transcript.onFinal(generation, event.segmentId, event.text, transcriptionOnly = true)
+                    logAsrResult(record)
+                }
+            } else transcript.onPartial(generation, event.segmentId, event.text, transcriptionOnly = true)
+        } else if (event.providerTranslation != null) {
             transcript.onProviderResult(generation, event)
             val record = transcript.all.lastOrNull { it.generation == generation && it.segmentId == event.segmentId }
             if (record != null && record.state in setOf(SpeechRecordState.DONE, SpeechRecordState.FAILED) &&
                 loggedProviderResults[record.id] != record) {
                 loggedProviderResults[record.id] = record
                 while (loggedProviderResults.size > 256) loggedProviderResults.remove(loggedProviderResults.keys.first())
-                logRepository?.info(LogRepository.Category.SPEECH, userMessage(R.string.asr_log_result) + record.source)
+                logAsrResult(record)
+                val session = logRepository?.session(LogRepository.TaskKind.SPEECH)
                 if (record.state == SpeechRecordState.FAILED) {
-                    logRepository?.error(LogRepository.Category.TRANSLATE, userMessage(R.string.asr_log_translation_failed))
+                    logRepository?.error(LogRepository.Category.TRANSLATE, userMessage(R.string.asr_log_translation_failed), task = session, segmentId = record.id)
                 } else {
-                    logRepository?.pair(LogRepository.Category.TRANSLATE, record.source, record.translation)
+                    logRepository?.pair(LogRepository.Category.TRANSLATE, record.source, record.translation, task = session, segmentId = record.id)
                 }
             }
         } else if (event.isFinal) {
@@ -96,8 +121,9 @@ internal class SpeechSubtitleCoordinator(
                 scheduleRender()
                 return@post
             }
-            logRepository?.info(LogRepository.Category.SPEECH, userMessage(R.string.asr_log_result) + event.text)
-            enqueue(transcript.onFinal(generation, event.segmentId, event.text))
+            val record = transcript.onFinal(generation, event.segmentId, event.text)
+            logAsrResult(record)
+            enqueue(record)
         } else {
             transcript.onPartial(generation, event.segmentId, event.text)
         }
@@ -118,6 +144,7 @@ internal class SpeechSubtitleCoordinator(
     /** Clears all speech records and work; the caller owns window visibility. */
     fun reset() = post {
         cancelTasks()
+        modeGeneration = Long.MIN_VALUE
         loggedProviderResults.clear()
         transcript.clear()
         history.clear()
@@ -142,8 +169,13 @@ internal class SpeechSubtitleCoordinator(
     }
 
     /** Called under [lock]. */
+    private fun logAsrResult(record: SpeechRecord) {
+        logRepository?.info(LogRepository.Category.SPEECH, userMessage(R.string.asr_log_result) + record.source,
+            source = record.source, segmentId = record.id)
+    }
+
     private fun enqueue(record: SpeechRecord) {
-        val task = Task(record, clock())
+        val task = Task(record, clock(), logRepository?.session(LogRepository.TaskKind.SPEECH))
         tasks[record.id] = task
         history.add(record.id, record.source)
         queue.trySend(task)
@@ -166,6 +198,7 @@ internal class SpeechSubtitleCoordinator(
         try {
             if (!update(record, "", SpeechRecordState.TRANSLATING)) return
             val snapshot = settings()
+            if (com.gameocr.app.data.AsrTranscriptionPolicy.enabled(snapshot) || record.generation != currentGeneration()) return
             val request = if (SpeechTranslationContextPolicy.enabled(snapshot)) {
                 val turns = lock.withLock {
                     history.before(record.id, DialogueTranslationContextPolicy.contextKey(snapshot))
@@ -180,7 +213,7 @@ internal class SpeechSubtitleCoordinator(
                 update(record, partial, SpeechRecordState.TRANSLATING)
             }
             if (update(record, latest, SpeechRecordState.DONE)) {
-                logRepository?.pair(LogRepository.Category.TRANSLATE, record.source, latest, elapsedMs = clock() - startedAt)
+                logRepository?.pair(LogRepository.Category.TRANSLATE, record.source, latest, elapsedMs = clock() - startedAt, task = task.logTask, segmentId = record.id)
             }
         } catch (cancelled: CancellationException) {
             canceled = true
@@ -189,7 +222,7 @@ internal class SpeechSubtitleCoordinator(
             failed = true
             Timber.w(error, "[asr] translation failed record=%d", record.id)
             if (update(record, "", SpeechRecordState.FAILED)) {
-                logRepository?.error(LogRepository.Category.TRANSLATE, userMessage(R.string.asr_log_translation_failed))
+                logRepository?.error(LogRepository.Category.TRANSLATE, userMessage(R.string.asr_log_translation_failed), task = task.logTask, segmentId = record.id)
             }
         } finally {
             // A canceled task was already removed by the boundary that canceled it.

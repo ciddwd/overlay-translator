@@ -80,7 +80,10 @@ object SettingsBundleTransfer {
         encodeDefaults = true
     }
 
-    fun portableSettings(settings: Settings): Settings {
+    fun portableSettings(settings: Settings): Settings =
+        portableSettings(settings, includeDefaultQuickPanelLayout = true)
+
+    private fun portableSettings(settings: Settings, includeDefaultQuickPanelLayout: Boolean): Settings {
         val output = resolveTranslationOutputSettings(
             settings.translationOutputFollowRecognition,
             settings.translationOutputLayout,
@@ -98,7 +101,11 @@ object SettingsBundleTransfer {
         val activeId = settings.activeTranslationPresetId.takeIf { id ->
             presets.any { it.id == id }
         }.orEmpty()
+        val quickPanelSlots = settings.quickPanelModeSlots
         val normalized = settings.copy(
+            quickPanelModeSlots = if (quickPanelSlots != null || includeDefaultQuickPanelLayout) {
+                QuickPanelModes.normalize(quickPanelSlots)
+            } else null,
             translationOutputFollowRecognition = output.followRecognition,
             translationOutputLayout = output.layout,
             translationOutputDirection = output.direction,
@@ -181,7 +188,7 @@ object SettingsBundleTransfer {
         imported: Settings,
         availableFonts: List<OverlayFontEntry>,
     ): SettingsBundleMergeResult {
-        val portable = portableSettings(imported)
+        val portable = portableSettings(imported, includeDefaultQuickPanelLayout = false)
         val mergedPresets = TranslationPresetTransfer.mergeImportedPresets(
             existing = current.translationPresets,
             imported = portable.translationPresets,
@@ -197,7 +204,8 @@ object SettingsBundleTransfer {
                 umiOcrBaseUrl = original.umiOcrBaseUrl,
                 lunaOcrBaseUrl = original.lunaOcrBaseUrl,
             )
-            TranslationPresetCatalog.fromSettings(local.id, local.name, local.shortName, local.applyTo(Settings()))
+            TranslationPresetCatalog.fromSettings(local.id, local.name, local.shortName, local.applyTo(Settings()),
+                includeAsr = local.asr != null)
         })
         val normalizedAvailable = OverlayFontPolicy.normalizeImportedFonts(availableFonts)
         val availableByName = normalizedAvailable.associateBy { it.fileName }

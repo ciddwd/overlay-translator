@@ -1,6 +1,7 @@
 package com.gameocr.app.download
 
 import com.gameocr.app.data.MangaOcrModelPolicy
+import com.gameocr.app.ocr.BaberuOcrModelInstaller
 
 /** The same dependency graph is used for scheduling, recovery and readiness. */
 object ModelDownloadDependencies {
@@ -8,6 +9,7 @@ object ModelDownloadDependencies {
         ModelDownloadType.MANGA_OCR -> listOf(
             ModelDownloadSpec.paddle(MangaOcrModelPolicy.recommendedDetectorVersion),
         )
+        ModelDownloadType.BABERU_OCR -> listOf(ModelDownloadSpec.paddle(BaberuOcrModelInstaller.detectorVersion))
         else -> emptyList()
     }
 

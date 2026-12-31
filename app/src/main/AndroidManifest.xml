@@ -13,11 +13,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Speech recognition: required by AudioPlaybackCapture for other apps' playback audio.
-         The microphone is never recorded; capture runs under the mediaProjection service type. -->
+         System audio uses mediaProjection; microphone capture uses the microphone service type. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Gallery "Choose album" only; requested on first use after an explainer. Pick images and Choose folder need none. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
@@ -28,7 +29,6 @@
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
-
     <!-- ML Kit 模型自动下载 -->
     <queries>
         <package android:name="com.google.android.gms" />
@@ -160,7 +160,7 @@
         <service
             android:name=".service.CaptureService"
             android:exported="false"
-            android:foregroundServiceType="mediaProjection|specialUse"
+            android:foregroundServiceType="mediaProjection|specialUse|microphone"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"

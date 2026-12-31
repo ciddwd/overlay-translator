@@ -192,7 +192,7 @@ class MainGalleryTaskSummaryTest {
             Case(
                 "task list is the gallery card header action and the import button follows the summary",
                 screen.substring(
-                    screen.indexOf("galleryPage = { pageModifier ->"),
+                    screen.indexOf("galleryPage = {"),
                     screen.indexOf("mainGalleryTaskSlot("),
                 ).contains("actionLabel = stringResource(R.string.gallery_main_all_tasks)") &&
                     screen.indexOf("R.string.gallery_main_import", screen.indexOf("mainGalleryTaskSlot(")) >

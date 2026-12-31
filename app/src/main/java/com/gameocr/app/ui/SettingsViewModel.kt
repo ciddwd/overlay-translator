@@ -5,12 +5,11 @@ import android.graphics.Typeface
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.gameocr.app.data.appString
 import com.gameocr.app.R
-import com.gameocr.app.asr.OpenAiAsrProtocol
-import com.gameocr.app.capture.CaptureRegionBorderStyle
+import com.gameocr.app.asr.OpenAiAsrModelTester
 import com.gameocr.app.capture.normalizedCaptureRegionBorderWidthDp
 import com.gameocr.app.data.FloatingMenu
-import com.gameocr.app.data.InputTranslationDoubleAction
 import com.gameocr.app.data.MangaOcrAdvancedSettingsPolicy
 import com.gameocr.app.data.OcrEngineKind
 import com.gameocr.app.data.OpenAiRequestOptions
@@ -25,6 +24,8 @@ import com.gameocr.app.data.OverlayTheme
 import com.gameocr.app.data.PreprocessOptions
 import com.gameocr.app.data.RenderMode
 import com.gameocr.app.data.Settings
+import com.gameocr.app.data.PaddleModelVersion
+import com.gameocr.app.ocr.OcrLanguageCapability
 import com.gameocr.app.data.normalizedFloatingButtonAlpha
 import com.gameocr.app.data.SettingsBundleExportResult
 import com.gameocr.app.data.SettingsBundleImportResult
@@ -35,7 +36,6 @@ import com.gameocr.app.data.SettingsRepository
 import com.gameocr.app.data.StagedOverlayFont
 import com.gameocr.app.data.TranslationPreset
 import com.gameocr.app.data.TranslationContextMode
-import com.gameocr.app.data.TranslationBlockInteractionMode
 import com.gameocr.app.data.TranslationPresetCatalog
 import com.gameocr.app.data.TranslationPresetImportResult
 import com.gameocr.app.data.TranslationPresetTransfer
@@ -60,8 +60,6 @@ import com.gameocr.app.ocr.PaddleModelInstaller
 import com.gameocr.app.ocr.lunaOcrHttpHostOrNull
 import com.gameocr.app.ocr.umiOcrHttpHostOrNull
 import com.gameocr.app.translate.RoutingTranslator
-import com.gameocr.app.translate.OpenAiModelListClient
-import com.gameocr.app.translate.OpenAiModelListHttpException
 import com.gameocr.app.translate.TestResult
 import com.gameocr.app.tts.ttsHttpHostOrNull
 import com.gameocr.app.tts.ttsApiHttpHostOrNull
@@ -83,7 +81,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import java.io.File
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -96,11 +93,13 @@ class SettingsViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val repo: SettingsRepository,
     private val paddleInstaller: PaddleModelInstaller,
+    private val baberuOcrInstaller: com.gameocr.app.ocr.BaberuOcrModelInstaller,
+    private val baberuOcrEngine: com.gameocr.app.ocr.BaberuOcrEngine,
     private val mangaOcrInstaller: com.gameocr.app.ocr.MangaOcrModelInstaller,
     private val orientationModelInstaller: OrientationModelInstaller,
     private val routingTranslator: RoutingTranslator,
     private val connectionTester: com.gameocr.app.translate.TranslatorConnectionTester,
-    private val modelListClient: OpenAiModelListClient,
+    private val openAiAsrModelTester: OpenAiAsrModelTester,
     private val llmInstaller: LlmModelInstaller,
     private val localModelCatalog: com.gameocr.app.llm.LocalModelCatalog,
     private val modelReadinessChecker: ModelReadinessChecker,
@@ -170,26 +169,14 @@ class SettingsViewModel @Inject constructor(
                 com.gameocr.app.data.AutoOcrRoutingPolicy.configured(settings, route) && when (route.engine) {
                     OcrEngineKind.PADDLE_ONNX -> modelReadinessChecker.paddle(route.paddleVersion).ready
                     OcrEngineKind.MANGA_OCR_JA -> modelReadinessChecker.mangaOcr().ready
+                    OcrEngineKind.BABERU_OCR -> modelReadinessChecker.baberuOcr().ready
                     OcrEngineKind.ML_KIT_DEVANAGARI -> mlKitOcrModules.available(refresh = true)
                     else -> true
                 }
             }.toSet()
         }
 
-    suspend fun loadForScreen(activityContext: Context): Settings = withContext(Dispatchers.IO) {
-        loadSettingsForScreen(
-            read = repo::get,
-            update = repo::update,
-            currentDefault = activityContext.getString(R.string.default_prompt),
-            knownDefaults = {
-                listOf("zh-CN", "en").map { tag ->
-                    val cfg = android.content.res.Configuration(activityContext.resources.configuration)
-                        .apply { setLocale(java.util.Locale.forLanguageTag(tag)) }
-                    activityContext.createConfigurationContext(cfg).getString(R.string.default_prompt)
-                }
-            },
-        )
-    }
+    suspend fun loadForScreen(): Settings = repo.get()
 
     private val floatingButtonSettingsSaver by lazy {
         FloatingButtonSettingsSaver(viewModelScope) { value ->
@@ -205,7 +192,7 @@ class SettingsViewModel @Inject constructor(
             ::mangaOcrModelUiState, ::orientationModelUiState)
     }
 
-    suspend fun enableAccessibilityViaShizuku(): Boolean = appPermissions.configureIfReady().accessibilityConnected
+    suspend fun enableAccessibilityIfReady(): Boolean = appPermissions.enableAccessibilityIfReady()
 
     suspend fun downloadMlKitLanguagePair(sourceLang: String, targetLang: String, timeoutSeconds: Int) {
         routingTranslator.downloadMlKitLanguagePair(sourceLang, targetLang, timeoutSeconds)
@@ -402,6 +389,7 @@ class SettingsViewModel @Inject constructor(
 
     @Suppress("LongParameterList")
     suspend fun save(
+        controls: Settings,
         baseUrl: String,
         apiKey: String,
         model: String,
@@ -415,6 +403,13 @@ class SettingsViewModel @Inject constructor(
         textSize: Int,
         overlayTextStyle: OverlayTextStyle,
         alpha: Float,
+        captureRegionBorderEnabled: Boolean,
+        captureRegionHideOnCapture: Boolean,
+        captureRegionAdjustmentEnabled: Boolean,
+        wordSelectPreciseAdjust: Boolean,
+        wordSelectCardMode: Boolean,
+        wordSelectExtractOnly: Boolean,
+        wordSelectRememberRegion: Boolean,
         loopMs: Long,
         loopTriggerMode: com.gameocr.app.data.LoopTriggerMode,
         loopTextStableDurationMs: Long,
@@ -428,7 +423,6 @@ class SettingsViewModel @Inject constructor(
         ocrScreenshotSavingEnabled: Boolean,
         disableTranslationCache: Boolean,
         hideOcrNoTextHint: Boolean,
-        batchCumulativeCompletionTimeEnabled: Boolean,
         shareEntireScreen: Boolean,
         ocrRedBoxModeEnabled: Boolean,
         ocrRedBoxShowSourceText: Boolean,
@@ -468,8 +462,8 @@ class SettingsViewModel @Inject constructor(
         ttsMimoVoiceDesignPrompt: String,
         ttsMimoVoiceCloneInstruction: String,
         ttsMimoVoiceSampleUri: String,
+        ttsDeepSeekVoice: com.gameocr.app.data.DeepSeekTtsVoice,
         renderMode: RenderMode,
-        translationBlockInteractionMode: TranslationBlockInteractionMode,
         placement: OverlayPlacement,
         overlayStyleMode: com.gameocr.app.data.OverlayStyleMode,
         overlayTheme: OverlayTheme,
@@ -488,6 +482,7 @@ class SettingsViewModel @Inject constructor(
         umiOcrBaseUrl: String,
         lunaOcrBaseUrl: String,
         paddleAiStudioToken: String,
+        deepSeekToolsApiKey: String,
         tencentId: String,
         tencentKey: String,
         tencentRegion: String,
@@ -498,8 +493,10 @@ class SettingsViewModel @Inject constructor(
         floatingButtonSizeDp: Int,
         floatingButtonAlpha: Float,
         floatingButtonSnapToEdge: Boolean,
+        floatingButtonAccessibilityOverlay: Boolean,
         floatingButtonAutoDock: Boolean,
         floatingButtonDockInsetDp: Int,
+        floatingWindowAutoCloseSeconds: Int,
         allowWrap: Boolean,
         avoidCollision: Boolean,
         apiTimeoutSeconds: Int,
@@ -533,7 +530,8 @@ class SettingsViewModel @Inject constructor(
         asrCredentialDraft: com.gameocr.app.data.AsrCredentialDraft? = null,
     ) {
         repo.update {
-            (asrCredentialDraft?.applyTo(it, normalize = true) ?: it).copy(
+            val current = asrCredentialDraft?.applyTo(it, normalize = true) ?: it
+            current.withFormControls(controls).copy(
                 baseUrl = baseUrl.trim(),
                 apiKey = apiKey.trim(),
                 model = model.trim(),
@@ -547,6 +545,13 @@ class SettingsViewModel @Inject constructor(
                 overlayTextSizeSp = textSize.coerceIn(10, 28),
                 overlayTextStyle = overlayTextStyle.normalized(),
                 overlayAlpha = alpha.coerceIn(0.3f, 1f),
+                captureRegionBorderEnabled = captureRegionBorderEnabled,
+                captureRegionHideOnCapture = captureRegionHideOnCapture,
+                captureRegionAdjustmentEnabled = captureRegionAdjustmentEnabled,
+                wordSelectPreciseAdjust = wordSelectPreciseAdjust,
+                wordSelectCardMode = wordSelectCardMode,
+                wordSelectExtractOnly = wordSelectExtractOnly,
+                wordSelectRememberRegion = wordSelectRememberRegion,
                 captureLoopIntervalMs = loopMs.coerceAtLeast(200),
                 loopTriggerMode = loopTriggerMode,
                 loopTextStableDurationMs = loopTextStableDurationMs.coerceIn(100L, 2000L),
@@ -560,7 +565,6 @@ class SettingsViewModel @Inject constructor(
                 ocrScreenshotSavingEnabled = ocrScreenshotSavingEnabled,
                 disableTranslationCache = disableTranslationCache,
                 hideOcrNoTextHint = hideOcrNoTextHint,
-                batchCumulativeCompletionTimeEnabled = batchCumulativeCompletionTimeEnabled,
                 shareEntireScreen = shareEntireScreen,
                 ocrRedBoxModeEnabled = ocrRedBoxModeEnabled,
                 ocrRedBoxShowSourceText = ocrRedBoxShowSourceText,
@@ -605,8 +609,8 @@ class SettingsViewModel @Inject constructor(
                 ttsMimoVoiceDesignPrompt = ttsMimoVoiceDesignPrompt.trim(),
                 ttsMimoVoiceCloneInstruction = ttsMimoVoiceCloneInstruction.trim(),
                 ttsMimoVoiceSampleUri = ttsMimoVoiceSampleUri.trim(),
+                ttsDeepSeekVoice = ttsDeepSeekVoice,
                 renderMode = renderMode,
-                translationBlockInteractionMode = translationBlockInteractionMode,
                 overlayPlacement = placement,
                 overlayStyleMode = overlayStyleMode,
                 overlayTheme = overlayTheme,
@@ -625,6 +629,7 @@ class SettingsViewModel @Inject constructor(
                 umiOcrBaseUrl = umiOcrBaseUrl.trim(),
                 lunaOcrBaseUrl = lunaOcrBaseUrl.trim(),
                 paddleAiStudioToken = paddleAiStudioToken.trim(),
+                deepSeekToolsApiKey = deepSeekToolsApiKey.trim(),
                 tencentSecretId = tencentId.trim(),
                 tencentSecretKey = tencentKey.trim(),
                 tencentRegion = tencentRegion.trim().ifBlank { "ap-guangzhou" },
@@ -635,8 +640,10 @@ class SettingsViewModel @Inject constructor(
                 floatingButtonSizeDp = floatingButtonSizeDp.coerceIn(32, 96),
                 floatingButtonAlpha = normalizedFloatingButtonAlpha(floatingButtonAlpha),
                 floatingButtonSnapToEdge = floatingButtonSnapToEdge,
+                floatingButtonAccessibilityOverlay = floatingButtonAccessibilityOverlay,
                 floatingButtonAutoDock = floatingButtonAutoDock,
                 floatingButtonDockInsetDp = floatingButtonDockInsetDp.coerceIn(0, 40),
+                floatingWindowAutoCloseSeconds = floatingWindowAutoCloseSeconds.coerceAtLeast(0),
                 overlayAllowWrap = allowWrap,
                 overlayAvoidCollision = avoidCollision,
                 apiTimeoutSeconds = apiTimeoutSeconds.coerceIn(5, 300),
@@ -654,7 +661,7 @@ class SettingsViewModel @Inject constructor(
                 ),
                 translatorEngine = translatorEngine,
                 openAiProvider = openAiProvider,
-                localModelId = localModelId.takeIf { translatorEngine == TranslatorEngine.LOCAL_QWEN3 },
+                localModelId = localModelId.takeIf { translatorEngine == TranslatorEngine.LOCAL_GGUF },
                 deeplApiKey = deeplKey.trim(),
                 deeplPro = deeplPro,
                 deeplProtocol = deeplProtocol,
@@ -679,10 +686,6 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    suspend fun setActiveTranslationPreset(id: String) {
-        repo.update { it.copy(activeTranslationPresetId = id) }
-    }
-
     suspend fun savePaddleModelVersion(version: com.gameocr.app.data.PaddleModelVersion) {
         repo.update { it.copy(paddleModelVersion = version) }
     }
@@ -690,24 +693,6 @@ class SettingsViewModel @Inject constructor(
     /** 悬浮窗口内容形态（原文+译文 / 仅译文）。立即落盘 + 即时生效，不走 [save] 流程。 */
     suspend fun saveFloatingWindowContentMode(mode: com.gameocr.app.data.FloatingWindowContentMode) {
         repo.update { it.copy(floatingWindowContentMode = mode) }
-    }
-
-    /** 悬浮窗口锁定开关：锁定后禁用拖拽 / resize。 */
-    suspend fun saveFloatingWindowLocked(locked: Boolean) {
-        repo.update { it.copy(floatingWindowLocked = locked) }
-    }
-
-    /** CUSTOM 主题的边框样式（SOLID / DASHED / DOTTED / DOUBLE / GROOVE），立即生效。 */
-    suspend fun saveCustomBorderStyle(style: com.gameocr.app.data.BorderStyle) {
-        repo.update { it.copy(customBorderStyle = style) }
-    }
-
-    suspend fun saveCaptureRegionBorderEnabled(enabled: Boolean) {
-        repo.update { it.copy(captureRegionBorderEnabled = enabled) }
-    }
-
-    suspend fun saveCaptureRegionHideOnCapture(enabled: Boolean) {
-        repo.update { it.copy(captureRegionHideOnCapture = enabled) }
     }
 
     suspend fun saveCaptureRegionBorderColor(color: Int) {
@@ -720,34 +705,6 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    suspend fun saveCaptureRegionBorderStyle(style: CaptureRegionBorderStyle) {
-        repo.update { it.copy(captureRegionBorderStyle = style) }
-    }
-
-    suspend fun saveCaptureRegionAdjustmentEnabled(enabled: Boolean) {
-        repo.update { it.copy(captureRegionAdjustmentEnabled = enabled) }
-    }
-
-    suspend fun saveWordSelectPreciseAdjust(enabled: Boolean) {
-        repo.update { it.copy(wordSelectPreciseAdjust = enabled) }
-    }
-
-    suspend fun saveWordSelectCardMode(enabled: Boolean) {
-        repo.update { it.copy(wordSelectCardMode = enabled) }
-    }
-
-    suspend fun saveWordSelectExtractOnly(enabled: Boolean) {
-        repo.update { it.copy(wordSelectExtractOnly = enabled) }
-    }
-
-    suspend fun saveWordSelectRememberRegion(enabled: Boolean) {
-        repo.update { it.copy(wordSelectRememberRegion = enabled) }
-    }
-
-    suspend fun saveFloatingWindowAutoHideWhenObstructing(enabled: Boolean) {
-        repo.update { it.copy(floatingWindowAutoHideWhenObstructing = enabled) }
-    }
-
     /** 弧菜单按钮顺序：拖拽完即时落盘 + 生效，不走主 [save] 流程的 dirty 判定。 */
     suspend fun saveArcMenuOrder(order: List<com.gameocr.app.data.MenuItemId>) {
         repo.update { it.copy(floatingMenuItemOrder = FloatingMenu.normalizeOrder(order)) }
@@ -757,40 +714,19 @@ class SettingsViewModel @Inject constructor(
         repo.update { it.copy(arcMenuPageSize = FloatingMenu.coercePageSize(size)) }
     }
 
-    private val quickPanelSettingsSaver by lazy {
-        QuickPanelSettingsSaver(viewModelScope) { enabled ->
-            withContext(Dispatchers.IO) { repo.update { it.copy(quickPanelEnabled = enabled) } }
+    private val quickPanelModeSaver by lazy {
+        QuickPanelSettingsSaver<List<com.gameocr.app.data.FloatingSkill?>>(viewModelScope) { slots ->
+            withContext(Dispatchers.IO) { repo.update { it.copy(quickPanelModeSlots = slots) } }
         }
     }
 
-    internal fun saveQuickPanelEnabled(enabled: Boolean) = quickPanelSettingsSaver.save(enabled)
+    internal fun saveQuickPanelModeSlots(slots: List<com.gameocr.app.data.FloatingSkill?>) =
+        quickPanelModeSaver.save(com.gameocr.app.data.QuickPanelModes.normalize(slots))
 
     // —— Speech recognition ——
 
-    /** Speech settings save immediately, like other floating-ball options; only these fields change. */
     internal suspend fun saveAsrSettings(transform: (Settings) -> Settings) {
-        withContext(Dispatchers.IO) {
-            repo.update { current ->
-                transform(current).let { next ->
-                    current.copy(
-                        asrEngine = next.asrEngine,
-                        asrWhisperVariant = next.asrWhisperVariant,
-                        asrCloudModel = next.asrCloudModel,
-                        asrCloudProvider = next.asrCloudProvider,
-                        asrCloudConnections = current.asrCloudConnections.copy(
-                            tencentModel = next.asrCloudConnections.tencentModel,
-                            volcResource = next.asrCloudConnections.volcResource,
-                            openAiTransport = next.asrCloudConnections.openAiTransport,
-                        ),
-                        asrLanguage = next.asrLanguage,
-                        asrSegmentation = next.asrSegmentation.normalized(),
-                        asrHints = current.asrHints.copy(useGlossary = next.asrHints.useGlossary,
-                            openAiMode = next.asrHints.openAiMode),
-                        asrMaxDisplayedRecords = next.asrMaxDisplayedRecords,
-                    )
-                }
-            }
-        }
+        repo.update { current -> current.withImmediateSpeechOptions(transform(current)) }
     }
 
     internal fun asrModelReady(model: com.gameocr.app.asr.AsrModelId): Boolean =
@@ -841,10 +777,6 @@ class SettingsViewModel @Inject constructor(
         )
     }
 
-    suspend fun saveGlobalGestureEnabled(enabled: Boolean) {
-        repo.update { it.copy(gestureGlobalEnabled = enabled) }
-    }
-
     suspend fun saveGestureBinding(
         gesture: com.gameocr.app.data.PresetGesture,
         action: com.gameocr.app.data.GestureAction,
@@ -852,23 +784,15 @@ class SettingsViewModel @Inject constructor(
         repo.update { it.copy(gestureBindings = it.gestureBindings + (gesture to action)) }
     }
 
-    suspend fun saveGestureEdge(enabled: Boolean, right: Boolean, height: Int) {
-        repo.update { it.copy(
-            gestureEdgeEnabled = enabled,
-            gestureEdgeRight = right,
-            gestureEdgeHeightPercent = height.coerceIn(10, 40),
-        ) }
+    suspend fun saveGestureEdgeHeight(height: Int) {
+        repo.update { it.copy(gestureEdgeHeightPercent = height.coerceIn(10, 40)) }
     }
 
-    suspend fun saveGestureMotion(twist: Boolean, enabled: Boolean, sensitivity: Int, action: com.gameocr.app.data.GestureAction?) {
+    suspend fun saveGestureMotion(twist: Boolean, sensitivity: Int, action: com.gameocr.app.data.GestureAction?) {
         repo.update {
-            if (twist) it.copy(gestureTwistEnabled = enabled, gestureTwistSensitivity = sensitivity.coerceIn(1, 5), gestureTwistAction = action)
-            else it.copy(gestureTiltEnabled = enabled, gestureTiltSensitivity = sensitivity.coerceIn(1, 5), gestureTiltAction = action)
+            if (twist) it.copy(gestureTwistSensitivity = sensitivity.coerceIn(1, 5), gestureTwistAction = action)
+            else it.copy(gestureTiltSensitivity = sensitivity.coerceIn(1, 5), gestureTiltAction = action)
         }
-    }
-
-    suspend fun saveInputTranslationDoubleAction(action: InputTranslationDoubleAction) {
-        repo.update { it.copy(inputTranslationDoubleAction = action) }
     }
 
     suspend fun createTranslationPresetFromCurrent(
@@ -890,7 +814,7 @@ class SettingsViewModel @Inject constructor(
         name: String,
         shortName: String
     ): TranslationPreset? {
-        val source = TranslationPresetCatalog.find(repo.get().translationPresets, id) ?: return null
+        val source = TranslationPresetCatalog.find(repo.get(), id) ?: return null
         return repo.duplicateTranslationPreset(
             id, name.trim().ifBlank { "${source.name} Copy" },
             shortName.trim().ifBlank { source.shortName },
@@ -901,13 +825,7 @@ class SettingsViewModel @Inject constructor(
         repo.saveTranslationPreset(preset, source)
 
     suspend fun deleteTranslationPreset(id: String) {
-        if (TranslationPresetCatalog.isBuiltIn(id)) return
-        repo.update { current ->
-            current.copy(
-                translationPresets = current.translationPresets.filterNot { it.id == id },
-                activeTranslationPresetId = current.activeTranslationPresetId.takeIf { it != id }.orEmpty()
-            )
-        }
+        repo.update { current -> TranslationPresetCatalog.delete(current, id) }
     }
 
     suspend fun importTranslationPresets(
@@ -920,13 +838,11 @@ class SettingsViewModel @Inject constructor(
                 imported = imported,
             )
             importResult = result
+            val importedSettings = current.copy(translationPresets = result.presets)
             val activeId = current.activeTranslationPresetId.takeIf { id ->
-                id.isNotBlank() && TranslationPresetCatalog.find(result.presets, id) != null
+                id.isNotBlank() && TranslationPresetCatalog.find(importedSettings, id) != null
             }.orEmpty()
-            current.copy(
-                translationPresets = result.presets,
-                activeTranslationPresetId = activeId,
-            )
+            importedSettings.copy(activeTranslationPresetId = activeId)
         }
         return requireNotNull(importResult)
     }
@@ -934,48 +850,6 @@ class SettingsViewModel @Inject constructor(
     suspend fun applyTranslationPreset(id: String): Settings? = repo.applyTranslationPreset(id)
 
     suspend fun matchingCredentialPresetIds(source: Settings): Set<String> = repo.matchingCredentialPresetIds(source)
-
-    /** 文本方向自动判别开关。立即落盘 + 即时生效，不走 [save] 流程的 dirty 判定。 */
-    suspend fun saveTextOrientationAutoDetect(enabled: Boolean) {
-        repo.update { it.copy(textOrientationAutoDetect = enabled) }
-    }
-
-    suspend fun saveCaptureContentOrientation(
-        orientation: com.gameocr.app.data.CaptureContentOrientation,
-    ) {
-        repo.update { it.copy(captureContentOrientation = orientation) }
-    }
-
-    /** 手动锁定文本方向（null = 解除锁定，走自动判别）。 */
-    suspend fun saveManualTextOrientation(orient: com.gameocr.app.ocr.TextOrientation?) {
-        repo.update { it.copy(manualTextOrientation = orient) }
-    }
-
-    suspend fun saveTranslationOutputLayout(layout: com.gameocr.app.data.TranslationOutputLayout) {
-        repo.update { it.copy(translationOutputLayout = layout) }
-    }
-
-    suspend fun saveTranslationOutputFollowRecognition(enabled: Boolean) {
-        repo.update { it.copy(translationOutputFollowRecognition = enabled) }
-    }
-
-    suspend fun saveTranslationOutputDirection(direction: com.gameocr.app.data.TranslationOutputDirection) {
-        repo.update { it.copy(translationOutputDirection = direction) }
-    }
-
-    suspend fun saveGlossarySettings(
-        enabled: Boolean,
-        detectionMode: com.gameocr.app.data.ForegroundAppDetectionMode,
-        sendAppName: Boolean,
-    ) {
-        repo.update {
-            it.copy(
-                translationGlossaryEnabled = enabled,
-                foregroundAppDetectionMode = detectionMode,
-                sendAppNameToTranslator = sendAppName,
-            )
-        }
-    }
 
     /** 重置悬浮窗口位置 / 大小到默认（X=Y=-1 居中，W/H 回默认）。 */
     suspend fun resetFloatingWindowGeometry() {
@@ -1022,12 +896,12 @@ class SettingsViewModel @Inject constructor(
         return if (readiness.installed) {
             val total = readiness.totalBytes / 1024
             DownloadableModelUiState(
-                status = appContext.getString(R.string.settings_paddle_status_ready_format, total.toInt()),
+                status = appContext.appString(R.string.settings_paddle_status_ready_format, total.toInt()),
                 ready = true,
             )
         } else {
             DownloadableModelUiState(
-                status = appContext.getString(R.string.settings_paddle_status_missing_hint),
+                status = appContext.appString(R.string.settings_paddle_status_missing_hint),
                 ready = false,
             )
         }
@@ -1059,6 +933,12 @@ class SettingsViewModel @Inject constructor(
     fun isPaddleInstalled(version: com.gameocr.app.data.PaddleModelVersion): Boolean =
         paddleModelUiState(version).ready
 
+    suspend fun recommendOcr(settings: Settings) = withContext(Dispatchers.IO) {
+        // A download or deletion can happen while the settings page is open.
+        val ready = PaddleModelVersion.entries.filterTo(mutableSetOf()) { isPaddleInstalled(it) }
+        OcrLanguageCapability.recommendFor(settings.sourceLang, settings, ready)
+    }
+
     // —— manga-ocr 端侧（日漫 OCR）——
     // 与 paddle 5 个方法严格对称。模型 ~160MB 比 paddle 大一个数量级，状态里用 MB 而非 KB。
 
@@ -1070,7 +950,7 @@ class SettingsViewModel @Inject constructor(
         val readiness = modelReadinessChecker.mangaOcr()
         return if (readiness.installed) {
             val totalMb = readiness.totalBytes / (1024 * 1024)
-            val ready = appContext.getString(R.string.settings_manga_ocr_status_ready_format, totalMb.toInt())
+            val ready = appContext.appString(R.string.settings_manga_ocr_status_ready_format, totalMb.toInt())
             DownloadableModelUiState(
                 status = ready,
                 ready = true,
@@ -1078,11 +958,19 @@ class SettingsViewModel @Inject constructor(
             )
         } else {
             DownloadableModelUiState(
-                status = appContext.getString(R.string.settings_manga_ocr_status_missing_hint),
+                status = appContext.appString(R.string.settings_manga_ocr_status_missing_hint),
                 ready = false,
             )
         }
     }
+
+    internal fun baberuOcrModelState() =
+        modelReadinessChecker.checkArtifact(ModelDownloadSpec.baberuOcr()) to modelReadinessChecker.baberuOcr().ready
+
+    internal suspend fun importBaberuOcrModels(uris: List<android.net.Uri>): Int =
+        baberuOcrInstaller.importFiles(uris)
+
+    internal suspend fun deleteBaberuOcrModels() = baberuOcrEngine.deleteModels()
 
     fun mangaOcrModelReady(): Boolean = mangaOcrModelUiState().ready
 
@@ -1107,7 +995,7 @@ class SettingsViewModel @Inject constructor(
         val readiness = modelReadinessChecker.orientation()
         return if (readiness.installed) {
             DownloadableModelUiState(
-                status = appContext.getString(
+                status = appContext.appString(
                     R.string.settings_orientation_model_status_ready_format,
                     (readiness.totalBytes / 1024).toInt()
                 ),
@@ -1115,7 +1003,7 @@ class SettingsViewModel @Inject constructor(
             )
         } else {
             DownloadableModelUiState(
-                status = appContext.getString(R.string.settings_orientation_model_status_missing_hint),
+                status = appContext.appString(R.string.settings_orientation_model_status_missing_hint),
                 ready = false,
             )
         }
@@ -1148,12 +1036,12 @@ class SettingsViewModel @Inject constructor(
         return if (readiness.installed) {
             val mb = (readiness.totalBytes / 1024 / 1024).toInt()
             LlmModelUiState(
-                status = appContext.getString(R.string.llm_status_ready, "${kind.displayName} $mb"),
+                status = appContext.appString(R.string.llm_status_ready, "${kind.displayName} $mb"),
                 ready = true,
             )
         } else {
             LlmModelUiState(
-                status = appContext.getString(R.string.llm_status_missing),
+                status = appContext.appString(R.string.llm_status_missing),
                 ready = false,
             )
         }
@@ -1189,10 +1077,6 @@ class SettingsViewModel @Inject constructor(
 
     suspend fun saveLlmMirror(choice: com.gameocr.app.data.LlmMirrorChoice, customUrl: String) {
         repo.update { it.copy(localLlmMirror = choice, localLlmMirrorUrl = customUrl.trim()) }
-    }
-
-    suspend fun savePaddleDetectionProfile(profile: com.gameocr.app.data.PaddleDetectionProfile) {
-        repo.update { it.copy(paddleDetectionProfile = profile) }
     }
 
     /**
@@ -1231,27 +1115,8 @@ class SettingsViewModel @Inject constructor(
         defaultKind: LlmModelKind,
     ): Int = llmInstaller.importFromLocal(uris, defaultKind)
 
-    /** List models using the current speech form draft, without saving or probing chat. */
-    suspend fun fetchAsrModels(settings: Settings): TestResult {
-        val connection = settings.asrCloudConnections
-        if (connection.openAiApiKey.isBlank()) {
-            return TestResult(false, appContext.getString(R.string.err_openai_no_api_key))
-        }
-        val url = OpenAiAsrProtocol.modelsEndpoint(connection.openAiBaseUrl, connection.openAiTransport)
-            ?: return TestResult(false, IllegalArgumentException::class.java.simpleName)
-        return try {
-            val models = modelListClient.fetch(url, connection.openAiApiKey, settings.apiTimeoutSeconds)
-            TestResult(
-                true,
-                appContext.getString(R.string.settings_test_ok_openai_models_format, models.size),
-                models = models,
-            )
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            TestResult(false, if (error is OpenAiModelListHttpException) "HTTP ${error.status}" else error.javaClass.simpleName)
-        }
-    }
+    suspend fun fetchAsrModels(settings: Settings): TestResult =
+        openAiAsrModelTester.fetch(settings.asrCloudConnections, settings.apiTimeoutSeconds)
 
     /**
      * 测试当前 UI 上未保存的翻译引擎配置是否可用。基于已存档的 Settings，把用户在设置页
@@ -1353,3 +1218,47 @@ internal fun cleartextHostsWithLocalOcrUrls(
     ))
         .distinctBy { it.lowercase() }
 }
+
+/** Merge the form's switches and choices without replacing service-owned settings or credentials. */
+internal fun Settings.withFormControls(draft: Settings): Settings = AsrChoiceDraft.from(draft).applyTo(this).copy(
+    skipFreeTextTranslation = draft.skipFreeTextTranslation,
+    translationSwitchButtonEnabled = draft.translationSwitchButtonEnabled,
+    bubbleZoomEnabled = draft.bubbleZoomEnabled,
+    translationBlockInteractionMode = draft.translationBlockInteractionMode,
+    floatingWindowLocked = draft.floatingWindowLocked,
+    floatingWindowAutoHideWhenObstructing = draft.floatingWindowAutoHideWhenObstructing,
+    captureRegionBorderStyle = draft.captureRegionBorderStyle,
+    inputTranslationDoubleAction = draft.inputTranslationDoubleAction,
+    quickPanelEnabled = draft.quickPanelEnabled,
+    gestureGlobalEnabled = draft.gestureGlobalEnabled,
+    gestureEdgeEnabled = draft.gestureEdgeEnabled,
+    gestureEdgeRight = draft.gestureEdgeRight,
+    gestureTwistEnabled = draft.gestureTwistEnabled,
+    gestureTiltEnabled = draft.gestureTiltEnabled,
+    customBorderStyle = draft.customBorderStyle,
+    paddleDetectionProfile = draft.paddleDetectionProfile,
+    textOrientationAutoDetect = draft.textOrientationAutoDetect,
+    captureContentOrientation = draft.captureContentOrientation,
+    manualTextOrientation = draft.manualTextOrientation,
+    translationOutputFollowRecognition = draft.translationOutputFollowRecognition,
+    translationOutputLayout = draft.translationOutputLayout,
+    translationOutputDirection = draft.translationOutputDirection,
+    translationGlossaryEnabled = draft.translationGlossaryEnabled,
+    sendAppNameToTranslator = draft.sendAppNameToTranslator,
+    foregroundAppDetectionMode = draft.foregroundAppDetectionMode,
+)
+
+/** Speech dropdowns and sliders must leave pending choices and credential edits alone. */
+internal fun Settings.withImmediateSpeechOptions(next: Settings): Settings = copy(
+    asrEngine = next.asrEngine,
+    asrCloudModel = next.asrCloudModel,
+    asrCloudProvider = next.asrCloudProvider,
+    asrCloudConnections = asrCloudConnections.copy(
+        tencentModel = next.asrCloudConnections.tencentModel,
+        volcResource = next.asrCloudConnections.volcResource,
+    ),
+    asrLanguage = next.asrLanguage,
+    asrSegmentation = next.asrSegmentation.normalized(),
+    asrHints = asrHints.copy(openAiMode = next.asrHints.openAiMode),
+    asrMaxDisplayedRecords = next.asrMaxDisplayedRecords,
+)

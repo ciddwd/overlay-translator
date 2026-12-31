@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.IntentCompat
+import com.gameocr.app.GameOcrApp
 import com.gameocr.app.gallery.GalleryImportPolicy
 import com.gameocr.app.gallery.GalleryImportSource
 import com.gameocr.app.gallery.GalleryTranslationWorkPolicy
@@ -90,6 +91,11 @@ class MainActivity : ComponentActivity() {
         acceptLaunchIntent(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        (application as GameOcrApp).logRepository.pruneRuntimeLogs()
+    }
+
     private fun acceptLaunchIntent(intent: Intent?) {
         val sharedUris = sharedGalleryImageUris(intent)
         if (sharedUris.isNotEmpty()) {
@@ -136,6 +142,7 @@ private enum class Route {
     Settings,
     ModelManagement,
     Glossary,
+    TextProcessing,
     DictionaryLibrary,
     Logs,
     LegalNotices,
@@ -270,12 +277,14 @@ private fun AppRoot(
             Route.Settings -> SettingsScreen(
                 onBack = { routeName = Route.Main.name },
                 onOpenGlossary = { routeName = Route.Glossary.name },
+                onOpenTextProcessing = { routeName = Route.TextProcessing.name },
                 onOpenDictionaryLibrary = { routeName = Route.DictionaryLibrary.name },
                 listState = settingsListState,
                 initialSectionKey = settingsInitialSection,
                 onInitialSectionHandled = { settingsInitialSection = null },
             )
             Route.Glossary -> GlossaryScreen(onBack = { routeName = Route.Settings.name })
+            Route.TextProcessing -> TextProcessingScreen(onBack = { routeName = Route.Settings.name })
             Route.ModelManagement -> ModelManagementScreen(onBack = { routeName = Route.Settings.name })
             Route.DictionaryLibrary -> DictionaryLibraryScreen(
                 onBack = { routeName = Route.Settings.name }

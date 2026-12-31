@@ -2,10 +2,79 @@ package com.gameocr.app.overlay
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BoundedTranslationLayoutTest {
+    @Test fun probeCacheReusesGeometryOnlyWhenItAnswersTheCurrentFitCheck() {
+        val cache = HorizontalLayoutProbes<Int>(capacity = 2)
+        val geometry = HorizontalLayoutProbe(height = 40, lineCount = 3)
+        cache.put(1, geometry)
+        data class Case(val limits: HorizontalLayoutFitLimits?, val canReuse: Boolean)
+        listOf(
+            Case(null, true),
+            Case(HorizontalLayoutFitLimits(height = 39, maxLines = 3), true),
+            Case(HorizontalLayoutFitLimits(height = 40, maxLines = 2), true),
+            Case(HorizontalLayoutFitLimits(height = 40, maxLines = 3), false),
+            Case(HorizontalLayoutFitLimits(height = 41, maxLines = 4), false),
+        ).forEach { case ->
+            assertEquals(case.toString(), case.canReuse, cache.get(1, case.limits) != null)
+        }
+        val complete = geometry.copy(linesFitWidth = false)
+        cache.put(1, complete)
+        cache.put(2, geometry)
+        assertEquals(complete, cache.get(1, HorizontalLayoutFitLimits(40, 3)))
+        cache.put(3, geometry)
+        assertNull(cache.get(2, null))
+        assertEquals(complete, cache.get(1, null))
+    }
+
+    @Test fun onlyStableTextWithAnInteriorHardBreakSkipsTheSingleLineProbe() {
+        data class Case(val text: String, val stableSpans: Boolean, val canProbe: Boolean)
+        listOf(
+            Case("", true, true),
+            Case("短句", true, true),
+            Case("第一行\n第二行", true, false),
+            Case("\n第二行", true, false),
+            Case("末尾\n", true, true),
+            Case("第一行\n第二行", false, true),
+        ).forEach { case ->
+            assertEquals(case.toString(), case.canProbe, canProbeSingleLine(case.text, case.stableSpans))
+        }
+    }
+
+    @Test fun horizontalFitMatchesTheTwoPassPolicyWithoutMeasuringAnySizeTwice() {
+        data class Case(val preferSingle: Boolean, val maxLines: Int, val lineCounts: Map<Int, Int>)
+        val range = TranslationGlyphSizeRange(minPx = 5, targetPx = 10)
+        val cases = listOf(
+            Case(true, 3, mapOf(10 to 3, 8 to 2, 7 to 1)),
+            Case(true, 3, mapOf(10 to 4, 9 to 3, 7 to 2)),
+            Case(true, 1, mapOf(10 to 2, 9 to 3, 5 to 1)),
+            Case(true, 0, mapOf(6 to 1)),
+            Case(true, 1, emptyMap()),
+            Case(false, 3, mapOf(10 to 5, 8 to 2, 7 to 4, 6 to 1)),
+            Case(false, 1, mapOf(10 to 2, 5 to 2)),
+        )
+        cases.forEach { case ->
+            fun fits(size: Int, lines: Int) = case.lineCounts[size]?.let { it <= lines } == true
+            val single = if (case.preferSingle) adaptiveLargestFittingTextSizePx(
+                range.minPx, range.targetPx,
+            ) { fits(it, 1) } else null
+            val expected = single?.takeIf { fits(it.sizePx, 1) } ?: adaptiveLargestFittingTextSizePx(
+                range.minPx, range.targetPx,
+            ) { fits(it, case.maxLines) }
+            val measured = mutableListOf<Int>()
+            val actual = adaptiveHorizontalFittingTextSizePx(range, case.maxLines, case.preferSingle) {
+                measured += it
+                case.lineCounts[it]
+            }
+            assertEquals(case.toString(), expected.sizePx, actual)
+            assertEquals(case.toString(), measured.distinct(), measured)
+            assertEquals(case.toString(), measured.sortedDescending(), measured)
+        }
+    }
+
     @Test fun mangaFallbackUsesTheLargestFontInsideItsOwnBounds_tableDriven() {
         data class Case(val text: String, val width: Int, val height: Int, val source: Float, val expected: Int, val fits: Boolean)
         // Geometry and translations from the overflowing page, plus short/empty/tiny slots.

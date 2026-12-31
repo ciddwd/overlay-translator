@@ -595,7 +595,7 @@ class NiuTransTranslator @Inject constructor(
         elapsedMs: Long,
         responseSample: String,
     ) {
-        if (!BuildConfig.DEBUG) return
+        if (!BuildConfig.DEV_BUILD) return
         val summary = buildString {
             append("outcome=").append(outcome)
             append(" contentType=").append(contentType ?: "unknown")

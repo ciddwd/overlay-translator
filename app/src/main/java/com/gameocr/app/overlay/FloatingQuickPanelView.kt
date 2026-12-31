@@ -2,7 +2,6 @@ package com.gameocr.app.overlay
 
 import android.content.Context
 import android.content.res.ColorStateList
-import android.content.res.Configuration
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -14,18 +13,15 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.compose.ui.graphics.toArgb
 import com.gameocr.app.R
-import com.gameocr.app.data.ThemeModePrefs
 import com.gameocr.app.ui.theme.ThemeMode
-import com.gameocr.app.ui.theme.SlateDark
-import com.gameocr.app.ui.theme.SlateLight
 
 /** Six labeled modes using the app's surfaces and existing menu callbacks. */
 internal object FloatingQuickPanelView {
-    val panelColor = SlateLight.surface.toArgb()
-    val actionColor = SlateLight.surfaceVariant.toArgb()
-    val selectedColor = 0xFF403F46.toInt()
+    private val lightColors = FloatingPanelPalette.colors(ThemeMode.LIGHT, systemDark = false)
+    val panelColor = lightColors.surface
+    val actionColor = lightColors.actionSurface
+    val selectedColor = lightColors.selectedSurface
 
     fun create(
         context: Context,
@@ -36,18 +32,13 @@ internal object FloatingQuickPanelView {
         languagePair: Pair<String, String>,
         sideBySide: Boolean,
     ): ScrollView {
-        val dark = when (ThemeModePrefs.read(context)) {
-            ThemeMode.LIGHT -> false
-            ThemeMode.DARK -> true
-            else -> context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        }
-        val colors = if (dark) SlateDark else SlateLight
-        val panelColor = colors.surface.toArgb()
-        val actionColor = colors.surfaceVariant.toArgb()
-        val selectedColor = if (dark) colors.primary.toArgb() else this.selectedColor
-        val textColor = colors.onSurface.toArgb()
-        val secondaryColor = colors.onSurfaceVariant.toArgb()
-        val selectedForeground = if (dark) this.selectedColor else colors.onPrimary.toArgb()
+        val colors = FloatingPanelPalette.colors(context)
+        val panelColor = colors.surface
+        val actionColor = colors.actionSurface
+        val selectedColor = colors.selectedSurface
+        val textColor = colors.text
+        val secondaryColor = colors.secondaryText
+        val selectedForeground = colors.selectedText
         fun dp(value: Int) = (value * context.resources.displayMetrics.density).toInt()
         fun surface(color: Int, radius: Int) = GradientDrawable().apply {
             setColor(color)
@@ -75,7 +66,7 @@ internal object FloatingQuickPanelView {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), dp(10), dp(10), dp(10))
         }
-        modeItems.withIndex().chunked(3).forEachIndexed { rowIndex, items ->
+        modeItems.withIndex().chunked(FloatingQuickPanelPolicy.MODE_COLUMNS).forEachIndexed { rowIndex, items ->
             content.addView(LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 isBaselineAligned = false
@@ -128,7 +119,7 @@ internal object FloatingQuickPanelView {
                 }, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginStart = dp(6) })
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         }
-        content.addView(View(context).apply { setBackgroundColor(colors.outlineVariant.toArgb()) },
+        content.addView(View(context).apply { setBackgroundColor(colors.border) },
             LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(8); bottomMargin = dp(4) })
         val shortcuts = actionItems.filter { it.labelRes != R.string.menu_language_pair } + home
         shortcuts.chunked(if (sideBySide) 4 else 2).forEachIndexed { rowIndex, items ->

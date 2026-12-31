@@ -72,7 +72,9 @@ class PresetCredentialPolicyTest {
     fun credentialRegistryCoversEveryCredentialAndPreservesRuntimeContext() {
         assertEquals(
             SettingsFieldPolicy.rules.filter { it.portability == SettingsPortability.CREDENTIAL }
-                .map { it.name }.toSet() - setOf("asrCloudConnections", "asrDashScopeApiKey"),
+                .map { it.name }.toSet() - setOf("asrCloudConnections", "asrDashScopeApiKey",
+                    // App-level key shared by DeepSeek ASR and TTS; deliberately survives preset switches.
+                    "deepSeekToolsApiKey"),
             PresetCredentialPolicy.credentialFields,
         )
         val source = Settings(apiKey = "secret", runtimeTranslationContext = "history", runtimeTranslationScopePackage = "app.test", runtimeTranslationScopeLabel = "label")

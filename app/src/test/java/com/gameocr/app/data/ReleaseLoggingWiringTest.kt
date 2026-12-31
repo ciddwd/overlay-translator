@@ -15,7 +15,7 @@ class ReleaseLoggingWiringTest {
             Case(
                 "release plants no Timber tree",
                 "src/main/java/com/gameocr/app/GameOcrApp.kt",
-                "if (BuildConfig.DEBUG)",
+                "if (BuildConfig.DEV_BUILD)",
             ),
             Case(
                 "settings keep the in-app log channel separate",
@@ -59,7 +59,7 @@ class ReleaseLoggingWiringTest {
         val module = source("src/main/java/com/gameocr/app/di/AppModule.kt")
         assertTrue(
             "HTTP bodies remain Debug-only",
-            module.substringAfter("if (BuildConfig.DEBUG) {").substringBefore("}")
+            module.substringAfter("if (BuildConfig.DEV_BUILD) {").substringBefore("}")
                 .contains("addInterceptor(DebugHttpWireLoggingInterceptor())"),
         )
     }

@@ -20,6 +20,15 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class StructuredContextBatchTranslationTest {
+    @Test fun changingPreTranslationEncodingPreservesOtherOptionsAndIsExclusive() {
+        val base = OpenAiRequestOptions(userMessageTemplate = "test {text}")
+        val b64 = base.withSourceEncoding(StructuredSourceEncoding.BASE64_UTF8)
+        assertEquals(base.copy(encodeUserTextBase64 = true), b64)
+        val unicode = b64.withSourceEncoding(StructuredSourceEncoding.UNICODE_ESCAPES)
+        assertEquals(base.copy(encodeUserTextUnicode = true), unicode)
+        assertEquals(base, unicode.withSourceEncoding(StructuredSourceEncoding.PLAIN))
+    }
+
     private val json = Json { ignoreUnknownKeys = true }
 
     @Test
@@ -208,6 +217,32 @@ class StructuredContextBatchTranslationTest {
                 emptyList(),
             ),
             Case(
+                "repeated result arrays with distinct ids are combined",
+                """{"translations":[{"id":3,"translation":"C"}],"translations":[{"id":1,"translation":"A"},{"id":2,"translation":"B"}]}""",
+                mapOf(0 to "A", 1 to "B", 2 to "C"),
+                emptyList(),
+            ),
+            Case(
+                "duplicate ids across repeated arrays remain ambiguous",
+                """{"translations":[{"id":2,"translation":"old"}],"translations":[{"id":1,"translation":"A"},{"id":2,"translation":"B"},{"id":3,"translation":"C"}]}""",
+                emptyMap(),
+                listOf(0, 1, 2),
+                duplicates = setOf(2),
+            ),
+            Case(
+                "a non-array result field cannot be hidden by a later valid array",
+                """{"translations":null,"translations":[{"id":1,"translation":"A"},{"id":2,"translation":"B"},{"id":3,"translation":"C"}]}""",
+                emptyMap(),
+                listOf(0, 1, 2),
+                structured = false,
+            ),
+            Case(
+                "separate response objects are not combined",
+                """{"translations":[{"id":1,"translation":"A"}]} {"translations":[{"id":2,"translation":"B"},{"id":3,"translation":"C"}]}""",
+                emptyMap(),
+                listOf(0, 1, 2),
+            ),
+            Case(
                 "third item field is rejected",
                 """{"translations":[{"id":1,"translation":"A"},{"id":2,"source":"B","confidence":0.9},{"id":3,"translation":"C"}]}""",
                 emptyMap(),
@@ -286,6 +321,35 @@ class StructuredContextBatchTranslationTest {
             assertEquals(case.name, case.unknown, actual.unknownIds)
             assertEquals(case.name, case.structured, actual.structuredPayloadFound)
         }
+    }
+
+    @Test
+    fun runner_observedBilibiliRepeatedArrays_recoversAllNineteenResultsWithoutRetry() = runBlocking {
+        val raw = requireNotNull(javaClass.getResource("/translate/bilibili-duplicate-translations.json"))
+            .readText()
+        val updates = mutableListOf<BatchTranslationUpdate>()
+        var requests = 0
+        val result = StructuredBatchTranslationRunner.translate(
+            sources = (1..19).map { "source $it" },
+            json = json,
+            retryEnabled = false,
+            onUpdate = updates::add,
+        ) {
+            requests++
+            raw
+        }
+        assertEquals(1, requests)
+        assertEquals(
+            listOf(
+                "总督", "□共享中", "4", "\"cket.shonenmagazine.com\"",
+                "真是让人感动得想哭啊……！", "急急忙忙地", "这个收银员", "……？",
+                "哎呀，老师您怎么了……突然把钱包……", "难……难道说……", "钱", "不够吗！？",
+                "骗人的吧！？弱弱的老师连经济能力也这么弱……！！？（太失礼了）", "正在拼命计算中……",
+                "啊：……", "太好了，看来是够的……", "——移动", "日本女子读法", "一通常",
+            ),
+            result,
+        )
+        assertEquals((0 until 19).toList(), updates.map(BatchTranslationUpdate::index))
     }
 
     @Test

@@ -1,10 +1,83 @@
 package com.gameocr.app.data
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class LogRepositoryTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    @Test
+    fun coordinateDiagnosticsKeepTheirTaskAfterLayoutAndBypassVerboseFiltering() = runBlocking {
+        for (kind in listOf(null, LogRepository.TaskKind.SCREEN, LogRepository.TaskKind.WORD_SELECT)) {
+            val repo = LogRepository().apply { verboseEnabled = false }
+            val report = if (kind == null) {
+                repo.coordinateDiagnosticReporter()
+            } else {
+                repo.withTask(kind) { repo.coordinateDiagnosticReporter() }
+            }
+            report("CoordinateDiag overlay laidOut=1080x2376")
+
+            val entry = repo.entries.value.single()
+            assertEquals(kind, entry.task?.kind)
+            assertEquals(LogRepository.Category.CAPTURE, entry.category)
+            assertEquals("CoordinateDiag overlay laidOut=1080x2376", entry.message)
+            assertNull(entry.source)
+        }
+    }
+
+    @Test
+    fun crashHistorySurvivesLogTrafficAndRepeatedProcessRestores() {
+        val dir = temp.newFolder()
+        val store = CrashLogStore(dir)
+        store.save("100", 100, "java.lang.IllegalStateException: original stack")
+        val repo = LogRepository()
+        repo.restoreCrashes(store)
+        val originalId = repo.entries.value.single().id
+        repeat(250) { repo.info(LogRepository.Category.OCR, "temporary result $it") }
+        repo.restoreCrashes(store)
+        assertEquals(251, repo.entries.value.size)
+        assertEquals(originalId, repo.entries.value.single { it.crashKey != null }.id)
+
+        repeat(3) {
+            val restarted = LogRepository()
+            restarted.restoreCrashes(CrashLogStore(dir))
+            assertEquals("[CRASH] java.lang.IllegalStateException: original stack", restarted.entries.value.single().message)
+        }
+    }
+
+    @Test
+    fun clearRemovesDurableHistoryAsWellAsTransientEntries() {
+        val dir = temp.newFolder()
+        val store = CrashLogStore(dir)
+        store.save("100", 100, "old crash")
+        val repo = LogRepository()
+        repo.restoreCrashes(store)
+        repo.info(LogRepository.Category.OCR, "result")
+        repo.clear()
+        assertTrue(repo.entries.value.isEmpty())
+        val restarted = LogRepository()
+        restarted.restoreCrashes(CrashLogStore(dir))
+        assertTrue(restarted.entries.value.isEmpty())
+    }
+
+    @Test
+    fun failedDurableClearLeavesVisibleHistoryIntact() {
+        val dir = temp.newFolder()
+        val store = CrashLogStore(dir)
+        store.save("100", 100, "keep me")
+        val repo = LogRepository()
+        repo.restoreCrashes(store)
+        val before = repo.entries.value
+        java.io.File(dir, "cleared-at.tmp").mkdir()
+        repo.clear()
+        assertEquals(before, repo.entries.value)
+        assertEquals("[CRASH] keep me", CrashLogStore(dir).read().single().message)
+    }
 
     @Test
     fun releaseAndDebug_tableDriven_keepOcrTranslationTimingsAndFailureDetails() {

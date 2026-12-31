@@ -22,8 +22,8 @@ class ModelTrialPolicyTest {
             Case(LlmModelKind.SAKURA_1_5B_Q4, "en", "en", TranslatorEngine.LOCAL_SAKURA, "ja", "zh-CN", null),
             Case(LlmModelKind.HY_MT2_1_8B_Q4_K_M, "ko", "zh-CN", TranslatorEngine.LOCAL_HY_MT2, "ko", "zh-CN", null),
             Case(LlmModelKind.HY_MT2_1_8B_Q4_K_M, "auto", "zh-CN", TranslatorEngine.LOCAL_HY_MT2, "ja", "zh-CN", null),
-            Case(null, "fr", "ja", TranslatorEngine.LOCAL_QWEN3, "en", "ja", "imported:x"),
-            Case(null, "auto", "ja", TranslatorEngine.LOCAL_QWEN3, "en", "ja", "imported:x"),
+            Case(null, "fr", "ja", TranslatorEngine.LOCAL_GGUF, "en", "ja", "imported:x"),
+            Case(null, "auto", "ja", TranslatorEngine.LOCAL_GGUF, "en", "ja", "imported:x"),
         ).forEach { case ->
             val settings = ModelTrialPolicy.settings(
                 Settings(sourceLang = case.source, targetLang = case.target, translatorEngine = TranslatorEngine.OPENAI),

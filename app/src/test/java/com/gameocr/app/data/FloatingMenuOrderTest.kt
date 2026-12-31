@@ -13,13 +13,12 @@ class FloatingMenuOrderTest {
     fun allOrder_containsEveryKnownMenuItemOnce() {
         val all = FloatingMenu.ALL_ORDER
 
-        // The speech slot is runtime-only (inserted while speech recognition is enabled), never saved.
-        assertEquals(MenuItemId.entries.toSet() - MenuItemId.SPEECH_SKILL, all.toSet())
+        assertEquals(MenuItemId.entries.toSet(), all.toSet())
         assertEquals(all.toSet().size, all.size)
     }
 
     @Test
-    fun defaultOrder_placesLanguageThenPresetAfterAllModeSlots() {
+    fun defaultOrder_placesLanguageAfterSpeech() {
         assertEquals(
             listOf(
                 MenuItemId.LOOP,
@@ -27,10 +26,42 @@ class FloatingMenuOrderTest {
                 MenuItemId.FULL_SCREEN_SKILL,
                 MenuItemId.INPUT_TRANSLATE_SKILL,
                 MenuItemId.GESTURE_SKILL,
+                MenuItemId.SPEECH_SKILL,
                 MenuItemId.LANGUAGE_PAIR,
             ),
-            FloatingMenu.DEFAULT_ORDER.take(6)
+            FloatingMenu.DEFAULT_ORDER.take(7)
         )
+    }
+
+    @Test
+    fun savedOrder_preservesSpeechPosition() {
+        val custom = listOf(
+            MenuItemId.REGION, MenuItemId.SPEECH_SKILL, MenuItemId.LOOP, MenuItemId.HOME,
+            MenuItemId.FULL_SCREEN_SKILL, MenuItemId.INPUT_TRANSLATE_SKILL, MenuItemId.GESTURE_SKILL,
+            MenuItemId.SETTINGS, MenuItemId.LANGUAGE_PAIR, MenuItemId.PRESET_SWITCH,
+        )
+
+        val normalized = FloatingMenu.normalizeOrder(custom)
+
+        assertEquals(custom, normalized)
+    }
+
+    @Test
+    fun savedOrderWithoutSpeech_addsSpeech() {
+        val beforeSpeech = FloatingMenu.DEFAULT_ORDER - MenuItemId.SPEECH_SKILL
+
+        assertEquals(FloatingMenu.DEFAULT_ORDER, FloatingMenu.normalizeOrder(beforeSpeech))
+    }
+
+    @Test
+    fun legacyDefaultOrders_stillMigrateToTheCurrentDefault() {
+        listOf(
+            FloatingMenu.LEGACY_DEFAULT_ORDER_BEFORE_SKILL_SWAP,
+            FloatingMenu.LEGACY_DEFAULT_ORDER_BEFORE_PRESET_SKILL_SWAP,
+            FloatingMenu.LEGACY_DEFAULT_ORDER_BEFORE_PRESET_LANGUAGE_SWAP,
+        ).forEach { legacy ->
+            assertEquals(FloatingMenu.DEFAULT_ORDER, FloatingMenu.normalizeOrder(legacy))
+        }
     }
 
     @Test
@@ -57,7 +88,7 @@ class FloatingMenuOrderTest {
             normalized.indexOf(MenuItemId.FULL_SCREEN_SKILL) + 1,
             normalized.indexOf(MenuItemId.INPUT_TRANSLATE_SKILL),
         )
-        assertEquals(MenuItemId.entries.toSet() - MenuItemId.SPEECH_SKILL, normalized.toSet())
+        assertEquals(MenuItemId.entries.toSet(), normalized.toSet())
     }
 
     @Test
@@ -145,6 +176,7 @@ class FloatingMenuOrderTest {
                     R.string.menu_word_select,
                     R.string.menu_input_translate,
                     R.string.gesture_mode,
+                    R.string.menu_speech_recognition,
                 ),
             ),
             Case(
@@ -154,6 +186,7 @@ class FloatingMenuOrderTest {
                     R.string.menu_full_screen_skill,
                     R.string.menu_input_translate,
                     R.string.gesture_mode,
+                    R.string.menu_speech_recognition,
                 ),
             ),
             Case(
@@ -163,6 +196,7 @@ class FloatingMenuOrderTest {
                     R.string.menu_word_select,
                     R.string.menu_input_translate,
                     R.string.gesture_mode,
+                    R.string.menu_speech_recognition,
                 ),
             ),
             Case(
@@ -172,21 +206,22 @@ class FloatingMenuOrderTest {
                     R.string.menu_full_screen_skill,
                     R.string.menu_word_select,
                     R.string.gesture_mode,
+                    R.string.menu_speech_recognition,
                 ),
             ),
             Case(
                 FloatingSkill.GESTURE,
                 listOf(R.string.menu_loop_translate, R.string.menu_full_screen_skill,
-                    R.string.menu_input_translate, R.string.menu_word_select),
+                    R.string.menu_input_translate, R.string.menu_word_select, R.string.menu_speech_recognition),
+            ),
+            Case(
+                FloatingSkill.SPEECH,
+                listOf(R.string.menu_loop_translate, R.string.menu_full_screen_skill,
+                    R.string.menu_input_translate, R.string.gesture_mode, R.string.menu_word_select),
             ),
         ).forEach { case ->
             val items = MenuItemRegistry.build(
-                ids = listOf(
-                    MenuItemId.LOOP,
-                    MenuItemId.FULL_SCREEN_SKILL,
-                    MenuItemId.INPUT_TRANSLATE_SKILL,
-                    MenuItemId.GESTURE_SKILL,
-                ),
+                ids = FloatingMenu.MODE_SLOTS,
                 currentSkill = case.current,
                 callbacks = callbacks,
             )
@@ -228,12 +263,7 @@ class FloatingMenuOrderTest {
     @Test
     fun nonModeSlots_doNotReportASkillTarget() {
         MenuItemId.entries
-            .filterNot {
-                it == MenuItemId.LOOP ||
-                    it == MenuItemId.FULL_SCREEN_SKILL ||
-                    it == MenuItemId.INPUT_TRANSLATE_SKILL || it == MenuItemId.GESTURE_SKILL ||
-                    it == MenuItemId.SPEECH_SKILL
-            }
+            .filterNot { it in FloatingMenu.MODE_SLOTS }
             .forEach { id ->
                 FloatingSkill.entries.forEach { current ->
                     assertEquals("$id from $current", null, MenuItemRegistry.targetSkill(id, current))
@@ -242,7 +272,7 @@ class FloatingMenuOrderTest {
     }
 
     @Test
-    fun modeMenuCallbacksCanReachEveryOtherBallIncludingGesture() {
+    fun savedModeSlotsCanReachEveryOtherBallMode() {
         val selected = mutableListOf<FloatingSkill>()
         val callbacks = MenuItemRegistry.Callbacks(
             onSwitchToLoop = { selected += FloatingSkill.LOOP },
@@ -253,20 +283,11 @@ class FloatingMenuOrderTest {
             onSwitchToSpeech = { selected += FloatingSkill.SPEECH },
             onRegion = {}, onLanguagePair = {}, onOpenMain = {}, onOpenSettings = {}, onPresetSwitch = {},
         )
-        val savedSlots = listOf(MenuItemId.LOOP, MenuItemId.FULL_SCREEN_SKILL, MenuItemId.INPUT_TRANSLATE_SKILL, MenuItemId.GESTURE_SKILL)
-        // The four saved slots reach every other non-speech ball; with the runtime speech slot,
-        // which is always added, every other ball including speech is reachable.
-        data class Case(val slots: List<MenuItemId>, val reachable: Set<FloatingSkill>)
-        listOf(
-            Case(savedSlots, FloatingSkill.entries.toSet() - FloatingSkill.SPEECH),
-            Case(MenuItemRegistry.withSpeechSlot(savedSlots), FloatingSkill.entries.toSet()),
-        ).forEach { case ->
-            FloatingSkill.entries.filter { it in case.reachable }.forEach { current ->
-                selected.clear()
-                MenuItemRegistry.build(case.slots, current, callbacks).forEach { it.onTap() }
-                assertEquals("${case.slots.size} slots from $current", case.reachable - current, selected.toSet())
-                assertEquals(case.slots.size, selected.size)
-            }
+        FloatingSkill.entries.forEach { current ->
+            selected.clear()
+            MenuItemRegistry.build(FloatingMenu.DEFAULT_ORDER, current, callbacks).forEach { it.onTap() }
+            assertEquals("from $current", FloatingSkill.entries.toSet() - current, selected.toSet())
+            assertEquals(FloatingSkill.entries.size - 1, selected.size)
         }
     }
 

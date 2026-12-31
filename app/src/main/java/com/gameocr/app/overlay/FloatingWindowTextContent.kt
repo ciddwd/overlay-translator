@@ -21,12 +21,17 @@ internal data class FloatingWindowTextSegment(
 internal fun floatingWindowTextSegments(
     pairs: List<Pair<String, String>>,
     mode: FloatingWindowContentMode,
+    sourceOnly: Boolean = false,
 ): List<FloatingWindowTextSegment> = buildList {
     pairs.forEachIndexed { index, (source, translation) ->
-        if (mode == FloatingWindowContentMode.SRC_AND_DST) {
-            add(FloatingWindowTextSegment("・$source\n", FloatingWindowTextRole.SOURCE, index))
+        if (sourceOnly) {
+            add(FloatingWindowTextSegment(source, FloatingWindowTextRole.SOURCE, index))
+        } else {
+            if (mode == FloatingWindowContentMode.SRC_AND_DST) {
+                add(FloatingWindowTextSegment("・$source\n", FloatingWindowTextRole.SOURCE, index))
+            }
+            add(FloatingWindowTextSegment(translation, FloatingWindowTextRole.TRANSLATION, index))
         }
-        add(FloatingWindowTextSegment(translation, FloatingWindowTextRole.TRANSLATION, index))
         if (index < pairs.lastIndex) {
             add(FloatingWindowTextSegment("\n\n", FloatingWindowTextRole.SEPARATOR, index))
         }
@@ -39,10 +44,11 @@ internal fun styledFloatingWindowText(
     textSizeSp: Float,
     foregroundColor: Int,
     mutedColor: Int,
+    sourceOnly: Boolean = false,
 ): CharSequence {
     val result = SpannableStringBuilder()
     val sourceScale = (textSizeSp - 1f).coerceAtLeast(10f) / textSizeSp.coerceAtLeast(1f)
-    floatingWindowTextSegments(pairs, mode).forEach { segment ->
+    floatingWindowTextSegments(pairs, mode, sourceOnly).forEach { segment ->
         val start = result.length
         result.append(segment.text)
         val end = result.length
@@ -50,13 +56,13 @@ internal fun styledFloatingWindowText(
         when (segment.role) {
             FloatingWindowTextRole.SOURCE -> {
                 result.setSpan(
-                    ForegroundColorSpan(mutedColor),
+                    ForegroundColorSpan(if (sourceOnly) foregroundColor else mutedColor),
                     start,
                     end,
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
                 )
                 result.setSpan(
-                    RelativeSizeSpan(sourceScale),
+                    RelativeSizeSpan(if (sourceOnly) 1f else sourceScale),
                     start,
                     end,
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
@@ -72,7 +78,7 @@ internal fun styledFloatingWindowText(
             }
             FloatingWindowTextRole.SEPARATOR -> {
                 result.setSpan(
-                    ForegroundColorSpan(mutedColor),
+                    ForegroundColorSpan(if (sourceOnly) foregroundColor else mutedColor),
                     start,
                     end,
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
@@ -88,13 +94,14 @@ internal fun floatingWindowTranslationIndexForSelection(
     mode: FloatingWindowContentMode,
     selectionStart: Int,
     selectionEnd: Int,
+    sourceOnly: Boolean = false,
 ): Int? {
     if (selectionStart < 0 || selectionEnd < 0 || selectionStart == selectionEnd) return null
     val start = minOf(selectionStart, selectionEnd)
     val end = maxOf(selectionStart, selectionEnd)
     var offset = 0
     val touched = mutableListOf<FloatingWindowTextSegment>()
-    floatingWindowTextSegments(pairs, mode).forEach { segment ->
+    floatingWindowTextSegments(pairs, mode, sourceOnly).forEach { segment ->
         val segmentStart = offset
         val segmentEnd = offset + segment.text.length
         if (start < segmentEnd && end > segmentStart) touched += segment
@@ -108,8 +115,9 @@ internal fun floatingWindowTranslationIndexForSelection(
 internal fun hasSelectableFloatingWindowContent(
     pairs: List<Pair<String, String>>,
     mode: FloatingWindowContentMode,
+    sourceOnly: Boolean = false,
 ): Boolean = pairs.any { (source, translation) ->
-    (mode == FloatingWindowContentMode.SRC_AND_DST &&
+    ((sourceOnly || mode == FloatingWindowContentMode.SRC_AND_DST) &&
         isTranslationBlockTextActionable(source)) ||
-        isTranslationBlockTextActionable(translation)
+        (!sourceOnly && isTranslationBlockTextActionable(translation))
 }
