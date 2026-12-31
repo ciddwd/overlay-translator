@@ -447,11 +447,11 @@ abstract class LocalLlamaTranslator(
                     } ?: performanceDiagnostics.recordLlmInference(
                             firstTokenMs = null,
                             totalMs = InferenceTiming.elapsedMs(startedAt, finishedAt),
-                            inputTokens = systemPromptTokens + plan.decodedPromptTokens,
+                            inputTokens = systemPromptTokens.toLong() + plan.decodedPromptTokens,
                             outputTokens = outputs.sumOf { output ->
                                 LlamaPromptMetrics.countTextTokens(
                                     output.replace(LlamaMultiSequence.TOKEN_LIMIT_SENTINEL, "")
-                                ).coerceAtLeast(0)
+                                ).coerceAtLeast(0).toLong()
                             },
                             initMs = requestModelReadyMs.toDouble(),
                         )
@@ -737,12 +737,12 @@ abstract class LocalLlamaTranslator(
                 } ?: performanceDiagnostics.recordLlmInference(
                         firstTokenMs = null,
                         totalMs = InferenceTiming.elapsedMs(startedAt, finishedAt),
-                        inputTokens = LlamaPromptMetrics.systemPromptTokens() +
+                        inputTokens = LlamaPromptMetrics.systemPromptTokens().toLong() +
                             LlamaPromptMetrics.effectiveUserPromptBatchTokens(prompts.toTypedArray()),
                         outputTokens = outputs.sumOf { output ->
                             LlamaPromptMetrics.countTextTokens(
                                 output.replace(LlamaMultiSequence.TOKEN_LIMIT_SENTINEL, "")
-                            ).coerceAtLeast(0)
+                            ).coerceAtLeast(0).toLong()
                         },
                         initMs = InferenceTiming.elapsedMs(modelReadyStartedAt, sessionReadyAt).toDouble(),
                     )
@@ -1189,8 +1189,8 @@ abstract class LocalLlamaTranslator(
             performanceDiagnostics.recordLlmInference(
                 firstTokenMs = timing.firstOutputMs,
                 totalMs = timing.totalMs,
-                inputTokens = inputTokens,
-                outputTokens = outputTokens,
+                inputTokens = inputTokens.toLong(),
+                outputTokens = outputTokens.toLong(),
                 initMs = modelReadyMs.toDouble(),
             )
         }

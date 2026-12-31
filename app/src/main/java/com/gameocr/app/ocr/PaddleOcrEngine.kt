@@ -414,7 +414,6 @@ class PaddleOcrEngine @Inject constructor(
     @ApplicationContext private val context: Context,
     private val modelInstaller: PaddleModelInstaller,
     private val settingsRepository: com.gameocr.app.data.SettingsRepository,
-    private val logRepository: com.gameocr.app.data.LogRepository,
     private val shapeAwareSessionStore: ShapeAwareBubbleSessionStore,
 ) : OcrEngine {
 
@@ -896,22 +895,6 @@ class PaddleOcrEngine @Inject constructor(
             quads.size - indexedResults.size,
             joined,
         )
-        if (logRepository.verboseEnabled) {
-            logRepository.info(
-                com.gameocr.app.data.LogRepository.Category.OCR,
-                "[%s/%s] det=%dms rec=%dms total=%dms %d quads→%d results %dx%d".format(
-                    ver,
-                    profile.name,
-                    tDet,
-                    tRec,
-                    tTotal,
-                    quads.size,
-                    resultsWithColumns.size,
-                    bitmap.width,
-                    bitmap.height,
-                ),
-            )
-        }
         trace?.record("paddle.summaryLog", summaryStartNs)
         resultsWithColumns
     }

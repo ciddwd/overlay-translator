@@ -1,5 +1,7 @@
 package com.gameocr.app.data
 
+import com.gameocr.app.ui.withFormControls
+import com.gameocr.app.ui.withImmediateSpeechOptions
 import kotlinx.coroutines.async
 
 import android.content.Context
@@ -393,13 +395,16 @@ class SettingsRepositoryBehaviorTest {
     }
 
     @Test
-    fun floatingButtonAutoSavePersistsOnlyItsFiveFields_tableDriven() = runBlocking {
+    fun floatingButtonSliderSaveLeavesSwitchesAlone_tableDriven() = runBlocking {
         val repository = fileBackedRepository(Files.createTempDirectory("floating-button-save-test").toFile())
-        repository.update { it.copy(promptTemplate = "keep prompt", apiTimeoutSeconds = 43, floatingButtonX = 101) }
+        repository.update { it.copy(
+            promptTemplate = "keep prompt", apiTimeoutSeconds = 43, floatingButtonX = 101,
+            floatingButtonSnapToEdge = false, floatingButtonAutoDock = true,
+        ) }
         val values = listOf(
-            com.gameocr.app.ui.FloatingButtonSettings(32, 0.1f, false, true, 0),
-            com.gameocr.app.ui.FloatingButtonSettings(64, 0.55f, true, false, 22),
-            com.gameocr.app.ui.FloatingButtonSettings(96, 1f, true, true, 40),
+            com.gameocr.app.ui.FloatingButtonSettings(32, 0.1f, 0),
+            com.gameocr.app.ui.FloatingButtonSettings(64, 0.55f, 22),
+            com.gameocr.app.ui.FloatingButtonSettings(96, 1f, 40),
         )
         val saver = com.gameocr.app.ui.FloatingButtonSettingsSaver(this) { value -> repository.update(value::applyTo) }
         for (value in values) {
@@ -409,7 +414,31 @@ class SettingsRepositoryBehaviorTest {
             assertEquals("keep prompt", repository.get().promptTemplate)
             assertEquals(43, repository.get().apiTimeoutSeconds)
             assertEquals(101, repository.get().floatingButtonX)
+            assertEquals(false, repository.get().floatingButtonSnapToEdge)
+            assertEquals(true, repository.get().floatingButtonAutoDock)
         }
+    }
+
+    @Test
+    fun speechAndGestureDraftsDoNotLeakIntoOtherWrites() = runBlocking {
+        val repository = fileBackedRepository(Files.createTempDirectory("settings-controls").toFile())
+        val initial = repository.get()
+        val draft = initial.copy(
+            asrAudioSource = AsrAudioSource.MICROPHONE,
+            asrTranscriptionOnly = !initial.asrTranscriptionOnly,
+            asrHints = initial.asrHints.copy(useGlossary = !initial.asrHints.useGlossary),
+            gestureGlobalEnabled = !initial.gestureGlobalEnabled,
+            gestureEdgeRight = !initial.gestureEdgeRight,
+            quickPanelEnabled = !initial.quickPanelEnabled,
+            translationOutputFollowRecognition = !initial.translationOutputFollowRecognition,
+        )
+        repository.update {
+            it.withImmediateSpeechOptions(draft).copy(gestureEdgeHeightPercent = 34, apiKey = "keep")
+        }
+        val beforeSave = repository.get()
+        assertEquals(initial.copy(gestureEdgeHeightPercent = 34, apiKey = "keep"), beforeSave)
+        repository.update { it.withFormControls(draft) }
+        assertEquals(draft.copy(gestureEdgeHeightPercent = 34, apiKey = "keep"), repository.get())
     }
 
     @Test

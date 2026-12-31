@@ -1009,7 +1009,7 @@
     <string name="settings_search_item_paddle_ai_studio">PP-OCRv6 在线 / AI Studio Token</string>
     <string name="settings_search_item_paddle_download">PaddleOCR 模型下载</string>
     <string name="settings_search_item_manga_ocr_download">日漫 OCR 模型下载</string>
-    <string name="settings_search_item_manual_orientation">手动锁定文本方向</string>
+    <string name="settings_search_item_manual_orientation">@string/settings_orient_manual_label</string>
     <string name="settings_search_item_orientation_model">文本方向模型下载</string>
     <string name="settings_search_item_umi_ocr">Umi-OCR 本机 HTTP 地址</string>
     <string name="settings_search_item_luna_ocr">LunaTranslator 本机 HTTP 地址</string>
@@ -1019,7 +1019,7 @@
     <string name="settings_search_item_invert">颜色反转</string>
     <string name="settings_search_item_binarize">Otsu 二值化</string>
     <string name="settings_search_item_render_mode">显示模式</string>
-    <string name="settings_search_item_translation_block_interaction">译文块复制方式</string>
+    <string name="settings_search_item_translation_block_interaction">@string/settings_translation_block_interaction_label</string>
     <string name="settings_search_item_placement">译文位置</string>
     <string name="settings_search_item_offset">水平 / 垂直微调</string>
     <string name="settings_search_item_overlay_theme">译文配色主题</string>
@@ -2681,6 +2681,9 @@
     <string name="billing_previous_period">上一时段</string>
     <string name="billing_next_period">下一时段</string>
     <string name="billing_estimated_cost">预估费用</string>
+    <string name="billing_cloud_estimated_cost">云端预估费用</string>
+    <string name="billing_cloud_estimated_cost_format">云端预估费用（%1$s）</string>
+    <string name="billing_cloud_cached_input">云端缓存命中</string>
     <string name="billing_also_format">另有 %s</string>
     <string name="billing_bucket_tokens_format">Token 数：%1$s</string>
     <string name="billing_tokens">Token 数</string>

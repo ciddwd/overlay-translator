@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -97,7 +96,7 @@ internal fun LogBillingTab(viewModel: BillingViewModel) {
     val context = LocalContext.current
     val language = ConfigurationCompat.getLocales(LocalConfiguration.current)[0]?.language
     val periods = if (language == "zh") BillingPeriod.entries.asReversed() else BillingPeriod.entries
-    var grouping by rememberSaveable { mutableStateOf(BillingGrouping.ENDPOINT) }
+    var selectedGrouping by rememberSaveable { mutableStateOf<BillingGrouping?>(null) }
     var selectedOrder by rememberSaveable { mutableStateOf<BillingOrder?>(null) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -144,77 +143,29 @@ internal fun LogBillingTab(viewModel: BillingViewModel) {
             }
             return@LazyColumn
         }
-        usageItems(current.usage, current.range)
         val views = current.views
-        val view = views.firstOrNull { it.currency == selection.currency } ?: views.firstOrNull() ?: return@LazyColumn
-        item(key = "cloud-summary") {
-            if (current.usage.mixedSources) {
-                LogSectionHeader(stringResource(R.string.billing_cloud_models))
-                Spacer(Modifier.height(8.dp))
-            }
+        val view = views.firstOrNull { it.currency == selection.currency } ?: views.firstOrNull()
+        val mixed = current.usage.mixedSources
+        val hasLocal = view == null || mixed
+        item(key = "summary") {
             BillingCard {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Row(verticalAlignment = Alignment.Top) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                stringResource(R.string.billing_estimated_cost),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                view.currency?.let { BillingFormat.cost(view.costNanos, it) }
-                                    ?: stringResource(R.string.billing_unpriced),
-                                style = if (view.currency != null) {
-                                    MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold)
-                                } else {
-                                    MaterialTheme.typography.titleLarge
-                                },
-                            )
-                            val others = views.filter { it !== view && it.currency != null }
-                            if (others.isNotEmpty()) {
-                                Text(
-                                    stringResource(
-                                        R.string.billing_also_format,
-                                        others.joinToString(", ") { BillingFormat.cost(it.costNanos, it.currency!!) },
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        if (views.size == 1 && view.currency != null) {
-                            Text(view.currency, style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                    if (view != null) {
+                        CloudCostHeader(view, views, mixed, viewModel::selectCurrency)
                     }
-                    if (views.size > 1) {
-                        SettingsChoiceRow(Modifier.fillMaxWidth()) {
-                            views.mapNotNull { it.currency }.forEach { code ->
-                                SettingsChoiceButton(
-                                    selected = code == view.currency,
-                                    onClick = { viewModel.selectCurrency(code) },
-                                ) { Text(code) }
-                            }
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Stat(stringResource(R.string.billing_tokens), BillingFormat.tokens(view.totalTokens), Modifier.weight(1f))
-                        Stat(
-                            stringResource(R.string.billing_input_output),
-                            BillingFormat.tokens(view.inputTokens) + " / " + BillingFormat.tokens(view.outputTokens),
-                            Modifier.weight(1.3f),
-                        )
-                        Stat(
-                            stringResource(R.string.billing_cached_input),
-                            if (view.inputTokens > 0) "${view.cachedInputTokens * 100 / view.inputTokens}%" else "0%",
-                            Modifier.weight(1f),
-                        )
-                    }
-                    if (view.currency != null && view.bars.any { it > 0L }) {
-                        BillingChart(context, current.range, view.bars, view.currency)
+                    if (mixed) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    if (hasLocal) {
+                        UsageSummary(current.usage, current.range)
+                    } else {
+                        CloudStats(view, current.range)
                     }
                 }
             }
+        }
+        if (hasLocal) usageModelItems(current.usage)
+        if (view == null) return@LazyColumn
+        if (mixed) {
+            item(key = "cloud-details") { LogSectionHeader(stringResource(R.string.billing_cloud_models)) }
         }
         if (view.showRates) {
             item(key = "rates") {
@@ -226,6 +177,7 @@ internal fun LogBillingTab(viewModel: BillingViewModel) {
         }
         item(key = "models") {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val grouping = selectedGrouping ?: if (mixed) BillingGrouping.ENDPOINT else BillingGrouping.MODEL
                 val order = selectedOrder ?: if (view.currency == null) BillingOrder.TOKENS else BillingOrder.COST
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -233,11 +185,92 @@ internal fun LogBillingTab(viewModel: BillingViewModel) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Box(Modifier.weight(1f)) { LogSectionHeader(stringResource(grouping.labelRes())) }
-                    BillingBreakdownMenu(grouping, order, onGrouping = { grouping = it }, onOrder = { selectedOrder = it })
+                    BillingBreakdownMenu(grouping, order, onGrouping = { selectedGrouping = it }, onOrder = { selectedOrder = it })
                 }
                 BillingCard(padded = false) { ModelList(view, grouping, order) }
             }
         }
+    }
+}
+
+@Composable
+private fun CloudCostHeader(
+    view: BillingView,
+    views: List<BillingView>,
+    mixed: Boolean,
+    onCurrencySelected: (String) -> Unit,
+) {
+    val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+    val label = MaterialTheme.typography.labelMedium
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val title = when {
+                !mixed -> stringResource(R.string.billing_estimated_cost)
+                view.currency == null -> stringResource(R.string.billing_cloud_estimated_cost)
+                else -> stringResource(R.string.billing_cloud_estimated_cost_format, view.currency)
+            }
+            Text(title, style = label, color = secondary)
+            val amount = view.currency?.let { BillingFormat.cost(view.costNanos, it) }
+            Text(
+                amount ?: stringResource(R.string.billing_unpriced),
+                style = when {
+                    amount == null -> MaterialTheme.typography.titleLarge
+                    mixed && amount.length > 8 -> MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
+                    else -> MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold)
+                },
+            )
+            val others = views.filter { it !== view && it.currency != null }
+            if (others.isNotEmpty()) {
+                Text(
+                    stringResource(
+                        R.string.billing_also_format,
+                        others.joinToString(", ") { BillingFormat.cost(it.costNanos, it.currency!!) },
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = secondary,
+                )
+            }
+        }
+        if (mixed) {
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.billing_cloud_cached_input), style = label, color = secondary)
+                Text(view.cacheHitRate(), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            }
+        } else if (views.size == 1 && view.currency != null) {
+            Text(view.currency, style = label, color = secondary)
+        }
+    }
+    if (views.size > 1) {
+        SettingsChoiceRow(Modifier.fillMaxWidth()) {
+            views.mapNotNull { it.currency }.forEach { code ->
+                SettingsChoiceButton(
+                    selected = code == view.currency,
+                    onClick = { onCurrencySelected(code) },
+                ) { Text(code) }
+            }
+        }
+    }
+}
+
+private fun BillingView.cacheHitRate(): String {
+    if (inputTokens <= 0L) return "0%"
+    val percent = cachedInputTokens.toBigInteger() * 100.toBigInteger() / inputTokens.toBigInteger()
+    return "$percent%"
+}
+
+@Composable
+private fun CloudStats(view: BillingView, range: BillingRange) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Stat(stringResource(R.string.billing_tokens), BillingFormat.tokens(view.totalTokens), Modifier.weight(1f))
+        Stat(
+            stringResource(R.string.billing_input_output),
+            BillingFormat.tokens(view.inputTokens) + " / " + BillingFormat.tokens(view.outputTokens),
+            Modifier.weight(1.3f),
+        )
+        Stat(stringResource(R.string.billing_cached_input), view.cacheHitRate(), Modifier.weight(1f))
+    }
+    if (view.bars.any { it > 0L }) {
+        BillingChart(LocalContext.current, range, view.bars, view.currency)
     }
 }
 

@@ -43,6 +43,43 @@ class TokenUsageParsingTest {
     }
 
     @Test
+    fun `openai and deepseek keep 64 bit token counts in full and streamed responses`() {
+        val response = json.decodeFromString<ChatResponse>(
+            """{"choices":[],"usage":{"prompt_tokens":16000000000,"completion_tokens":4000000000,
+                "total_tokens":20000000000,"prompt_tokens_details":{"cached_tokens":5000000000}}}"""
+        )
+        val expected = TokenUsage(16_000_000_000L, 5_000_000_000L, 4_000_000_000L)
+        assertEquals(20_000_000_000L, response.usage?.totalTokens)
+        assertEquals(expected, response.usage?.toTokenUsage())
+        val event = parseOpenAiStreamLine(
+            """data: {"choices":[],"usage":{"prompt_tokens":16000000000,"completion_tokens":4000000000,"prompt_cache_hit_tokens":5000000000}}""",
+            json,
+        ) as OpenAiStreamEvent.Data
+        assertEquals(expected, event.usage?.toTokenUsage())
+    }
+
+    @Test
+    fun `anthropic combines large streamed input cache and output counters`() {
+        val start = parseAnthropicStreamEvent(
+            """{"type":"message_start","message":{"usage":{"input_tokens":6000000000,
+                "cache_read_input_tokens":5000000000,"cache_creation_input_tokens":5000000000}}}""", json,
+        ) as AnthropicStreamEvent.Metrics
+        val end = parseAnthropicStreamEvent(
+            """{"type":"message_delta","usage":{"output_tokens":4000000000}}""", json,
+        ) as AnthropicStreamEvent.Metrics
+        val usage = mergeAnthropicUsage(start.usage, end.usage)
+        assertEquals(TokenUsage(16_000_000_000L, 5_000_000_000L, 4_000_000_000L), usage.toTokenUsage())
+    }
+
+    @Test
+    fun `invalid counters cannot wrap into negative usage`() {
+        assertEquals(TokenUsage(0, 0, 4), ChatUsage(promptTokens = -1, completionTokens = 4).toTokenUsage())
+        assertNull(ChatUsage(promptTokens = Long.MAX_VALUE, completionTokens = 1).toTokenUsage())
+        assertNull(AnthropicUsage(inputTokens = Long.MAX_VALUE, cacheReadInputTokens = 1).toTokenUsage())
+        assertNull(AnthropicUsage(inputTokens = 1, cacheCreationInputTokens = Long.MAX_VALUE).toTokenUsage())
+    }
+
+    @Test
     fun `empty usage is not recorded`() {
         assertNull(ChatUsage().toTokenUsage())
         assertNull(AnthropicUsage().toTokenUsage())

@@ -64,13 +64,16 @@ class TokenUsageRecorder @Inject constructor(
             zone: ZoneId,
         ): TokenUsageEntity {
             val local = Instant.ofEpochMilli(startedAtMs).atZone(zone)
-            val pricing = if (provider == TokenUsageProviders.LOCAL) null else TokenPricingResolver.resolve(
+            val resolved = if (provider == TokenUsageProviders.LOCAL) null else TokenPricingResolver.resolve(
                 config = config,
                 model = model,
                 startedAtMs = startedAtMs,
                 promptTokens = usage.inputTokens,
                 fallbackCurrency = fallbackCurrency,
             )
+            val cost = resolved?.let { TokenPricingResolver.costNanos(usage, it.price) }
+            // Preserve token counts as an unpriced request if the amount cannot be represented.
+            val pricing = resolved?.takeIf { cost != null }
             return TokenUsageEntity(
                 startedAtMs = startedAtMs,
                 localEpochDay = LocalDate.from(local).toEpochDay(),
@@ -85,7 +88,7 @@ class TokenUsageRecorder @Inject constructor(
                 inputPriceMicros = pricing?.price?.inputMicros ?: 0L,
                 cachedInputPriceMicros = pricing?.price?.let { it.cachedInputMicros ?: it.inputMicros } ?: 0L,
                 outputPriceMicros = pricing?.price?.outputMicros ?: 0L,
-                costNanos = pricing?.let { TokenPricingResolver.costNanos(usage, it.price) } ?: 0L,
+                costNanos = cost ?: 0L,
             )
         }
     }

@@ -3,6 +3,9 @@ package com.gameocr.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,30 +47,51 @@ import java.text.NumberFormat
 
 private fun formatUsageCount(value: Long): String = NumberFormat.getIntegerInstance().format(value)
 
-internal fun LazyListScope.usageItems(usage: PeriodUsage, range: BillingRange) {
-    item(key = "usage-summary") {
-        BillingCard {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Column {
-                    Text(stringResource(R.string.billing_total_tokens), style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    val count = formatUsageCount(usage.totalTokens)
-                    Text(count, fontWeight = FontWeight.Bold, style = if (count.length <= 8)
-                        MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineSmall)
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    UsageStat(R.string.price_input, usage.inputTokens, Modifier.weight(1.2f), MaterialTheme.colorScheme.onSurface)
-                    UsageStat(R.string.price_output, usage.outputTokens, Modifier.weight(1.2f), MaterialTheme.colorScheme.outline)
-                    UsageStat(R.string.billing_requests, usage.requests, Modifier.weight(1f))
-                }
-                val bars = remember(usage) { usage.inputBars.zip(usage.outputBars, Long::plus) }
-                // A rolled-up day has totals, but no hourly distribution to draw.
-                if (bars.any { it > 0L }) {
-                    BillingChart(LocalContext.current, range, bars, outputBars = usage.outputBars)
-                }
-            }
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun UsageSummary(usage: PeriodUsage, range: BillingRange) {
+    if (!usage.mixedSources) {
+        Column {
+            Text(stringResource(R.string.billing_total_tokens), style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val count = formatUsageCount(usage.totalTokens)
+            Text(count, fontWeight = FontWeight.Bold, style = if (count.length <= 8)
+                MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineSmall)
         }
     }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Keep exact counts readable when the phone is narrow or the period covers billions of tokens.
+        val longest = formatUsageCount(maxOf(usage.totalTokens, usage.requests)).length
+        val cellWidth = maxOf(62, longest * 9).dp * LocalDensity.current.fontScale
+        val columns = if (usage.mixedSources) 4 else 3
+        val perRow = when {
+            maxWidth >= cellWidth * columns + 6.dp * (columns - 1) -> columns
+            maxWidth >= cellWidth * 2 + 6.dp -> 2
+            else -> 1
+        }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            maxItemsInEachRow = perRow,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (usage.mixedSources) {
+                UsageStat(R.string.billing_total_tokens, usage.totalTokens, Modifier.weight(1f))
+            }
+            val tokenWeight = if (usage.mixedSources) 1f else 1.2f
+            UsageStat(R.string.price_input, usage.inputTokens, Modifier.weight(tokenWeight), MaterialTheme.colorScheme.onSurface)
+            UsageStat(R.string.price_output, usage.outputTokens, Modifier.weight(tokenWeight), MaterialTheme.colorScheme.outline)
+            UsageStat(R.string.billing_requests, usage.requests, Modifier.weight(1f))
+        }
+    }
+    val bars = remember(usage) { usage.inputBars.zip(usage.outputBars, Long::plus) }
+    // A rolled-up day has totals, but no hourly distribution to draw.
+    if (bars.any { it > 0L }) {
+        BillingChart(LocalContext.current, range, bars, outputBars = usage.outputBars)
+    }
+}
+
+internal fun LazyListScope.usageModelItems(usage: PeriodUsage) {
     item(key = "usage-models") {
         var order by rememberSaveable { mutableStateOf(BillingOrder.TOKENS) }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

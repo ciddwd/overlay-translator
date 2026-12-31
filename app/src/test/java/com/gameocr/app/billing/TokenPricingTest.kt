@@ -54,6 +54,33 @@ class TokenPricingTest {
     }
 
     @Test
+    fun `large products and sums are divided only after adding all token charges`() {
+        val price = TokenPrice(500_000_000L, 2_000_000_000L, 100_000_000L)
+        assertEquals(10_000_000_000_000_000L,
+            TokenPricingResolver.costNanos(TokenUsage(20_000_000_000L, 0, 0), price))
+        assertEquals(14_400_000_000_000_000L,
+            TokenPricingResolver.costNanos(TokenUsage(16_000_000_000L, 4_000_000_000L, 4_000_000_000L), price))
+        assertEquals(1L, TokenPricingResolver.costNanos(TokenUsage(2, 1, 1), TokenPrice(400, 400, 400)))
+    }
+
+    @Test
+    fun `only unrepresentable charges become unpriced and tokens are retained`() {
+        val price = TokenPrice(Long.MAX_VALUE, 0)
+        assertEquals(Long.MAX_VALUE, TokenPricingResolver.costNanos(TokenUsage(1_000, 0, 0), price))
+        val usage = TokenUsage(20_000_000_000L, 10_000_000_000L, 500)
+        assertNull(TokenPricingResolver.costNanos(usage, price))
+        val record = TokenUsageRecorder.buildRecord(
+            "example.com", "large-model", usage, 0L, TokenPricingConfig(defaultPrice = price), "CNY", ZoneOffset.UTC,
+        )
+        assertEquals(usage.inputTokens, record.inputTokens)
+        assertEquals(usage.cachedInputTokens, record.cachedInputTokens)
+        assertEquals(usage.outputTokens, record.outputTokens)
+        assertEquals("", record.currency)
+        assertEquals("", record.tier)
+        assertEquals(0L, record.costNanos)
+    }
+
+    @Test
     fun `haiku preset switches to long prompt price above 100K tokens`() {
         val config = TokenPricingConfig()
         val short = TokenPricingResolver.resolve(config, "claude-haiku-5-5", 0, 100_000, "CNY")!!

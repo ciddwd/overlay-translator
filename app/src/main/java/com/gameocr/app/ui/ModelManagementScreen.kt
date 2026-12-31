@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -117,6 +118,7 @@ internal fun ModelManagementScreen(
     onModelSelected: (Settings) -> Unit = {},
     /** Opens directly on this model's settings; leaving them then returns to the caller, not the list. */
     initialDetailsId: String? = null,
+    openInitialization: Boolean = false,
     viewModel: ModelManagementViewModel = hiltViewModel(),
 ) {
     val models by viewModel.models.collectAsState()
@@ -169,6 +171,7 @@ internal fun ModelManagementScreen(
     if (detail != null) {
         ModelDetailScreen(
             entry = detail,
+            openInitialization = openInitialization,
             settings = settings,
             busy = busy || importing || detail.kind?.let { it in queued || it in activeDownloads } == true,
             operationBusy = busy,
@@ -634,6 +637,7 @@ internal fun insertModelPromptVariable(value: TextFieldValue, variable: String):
 @Composable
 private fun ModelDetailScreen(
     entry: LocalModelEntry,
+    openInitialization: Boolean,
     settings: Settings,
     busy: Boolean,
     operationBusy: Boolean,
@@ -665,7 +669,9 @@ private fun ModelDetailScreen(
     // Follows the draft, so unlocking shows the prompt tab before saving.
     val locked = entry.specialized && !draft.unlocked
     val tabs = remember(locked) { ModelDetailTab.forModel(locked) }
-    var selectedTab by rememberSaveable(entry.id) { mutableStateOf(tabs.first()) }
+    var selectedTab by rememberSaveable(entry.id) {
+        mutableStateOf(if (openInitialization) ModelDetailTab.LOADING else tabs.first())
+    }
     LaunchedEffect(tabs) { if (selectedTab !in tabs) selectedTab = tabs.first() }
     val config = draft.parse()
     val changed = config?.normalized() != entry.config.normalized()
@@ -756,6 +762,8 @@ private fun ModelDetailScreen(
         Column(Modifier.fillMaxSize().padding(padding)) {
             ModelTabs(tabs, selectedTab) { selectedTab = it }
             LazyColumn(
+                // The loading tab has memory usage and memory options before initialization.
+                state = rememberLazyListState(initialFirstVisibleItemIndex = if (openInitialization) 2 else 0),
                 modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {

@@ -1013,7 +1013,7 @@
     <string name="settings_search_item_paddle_ai_studio">PP-OCRv6 Online / AI Studio token</string>
     <string name="settings_search_item_paddle_download">PaddleOCR model download</string>
     <string name="settings_search_item_manga_ocr_download">Manga OCR model download</string>
-    <string name="settings_search_item_manual_orientation">Manual text orientation lock</string>
+    <string name="settings_search_item_manual_orientation">@string/settings_orient_manual_label</string>
     <string name="settings_search_item_orientation_model">Text orientation model download</string>
     <string name="settings_search_item_umi_ocr">Umi-OCR local HTTP URL</string>
     <string name="settings_search_item_luna_ocr">LunaTranslator local HTTP URL</string>
@@ -1023,7 +1023,7 @@
     <string name="settings_search_item_invert">Invert colors</string>
     <string name="settings_search_item_binarize">Otsu binarize</string>
     <string name="settings_search_item_render_mode">Display mode</string>
-    <string name="settings_search_item_translation_block_interaction">Translation block copy</string>
+    <string name="settings_search_item_translation_block_interaction">@string/settings_translation_block_interaction_label</string>
     <string name="settings_search_item_placement">Overlay placement</string>
     <string name="settings_search_item_offset">Horizontal / vertical offset</string>
     <string name="settings_search_item_overlay_theme">Overlay color theme</string>
@@ -2690,6 +2690,9 @@
     <string name="billing_previous_period">Previous period</string>
     <string name="billing_next_period">Next period</string>
     <string name="billing_estimated_cost">Estimated cost</string>
+    <string name="billing_cloud_estimated_cost">Estimated cloud cost</string>
+    <string name="billing_cloud_estimated_cost_format">Estimated cloud cost (%1$s)</string>
+    <string name="billing_cloud_cached_input">Cloud cache hits</string>
     <string name="billing_also_format">Also %s</string>
     <string name="billing_bucket_tokens_format">Tokens: %1$s</string>
     <string name="billing_tokens">Tokens</string>

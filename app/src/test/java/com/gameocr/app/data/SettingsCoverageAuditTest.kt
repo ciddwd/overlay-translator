@@ -88,11 +88,11 @@ class SettingsCoverageAuditTest {
     }
 
     @Test
-    fun settingsScreenPresetSnapshot_includesImmediatePresetOnlySettings() {
+    fun settingsScreenPresetSnapshot_includesFormAndPresetSettings() {
         val settingsScreenSource = sourceFile("src/main/java/com/gameocr/app/ui/SettingsScreen.kt").readText()
         val snapshotSource = slice(
             settingsScreenSource,
-            startMarker = "fun buildTranslationPresetSnapshot()",
+            startMarker = "fun buildSnapshot()",
             endMarker = "fun currentTranslationPresetHash()",
         )
 
@@ -126,11 +126,11 @@ class SettingsCoverageAuditTest {
     }
 
     @Test
-    fun settingsScreenTransferSnapshot_includesImmediatePortableSettings() {
+    fun settingsScreenExport_includesPortableSettings() {
         val settingsScreenSource = sourceFile("src/main/java/com/gameocr/app/ui/SettingsScreen.kt").readText()
         val snapshotSource = slice(
             settingsScreenSource,
-            startMarker = "fun buildSettingsTransferSnapshot()",
+            startMarker = "fun buildSnapshot()",
             endMarker = "fun currentTranslationPresetHash()",
         )
         val exportSource = slice(
@@ -143,7 +143,7 @@ class SettingsCoverageAuditTest {
         val missing = fields.filterNot { field ->
             Regex("""\b${Regex.escape(field)}\s*=""").containsMatchIn(snapshotSource)
         }
-        assertTrue("buildSettingsTransferSnapshot missing fields: $missing", missing.isEmpty())
+        assertTrue("Export snapshot missing fields: $missing", missing.isEmpty())
         assertTrue(
             "buildSnapshot must overlay UI drafts on the complete persisted Settings value",
             settingsScreenSource.contains("fun buildSnapshot(): Settings = (initialSettings ?: Settings()).copy("),
@@ -157,8 +157,9 @@ class SettingsCoverageAuditTest {
             settingsScreenSource.contains("initialSettings = s"),
         )
         assertTrue(
-            "Settings export must use buildSettingsTransferSnapshot",
-            exportSource.contains("pendingSettingsExport = buildSettingsTransferSnapshot()"),
+            "Settings export must include the complete form and preset fields",
+            exportSource.contains("pendingSettingsExport = buildTranslationPresetSnapshot()") &&
+                snapshotSource.contains("fun buildTranslationPresetSnapshot(): Settings = buildSnapshot().copy("),
         )
     }
 

@@ -1,6 +1,7 @@
 package com.gameocr.app.ui
 
 import com.gameocr.app.R
+import com.gameocr.app.data.SettingsFieldPolicy
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -9,6 +10,52 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsLazyLayoutTest {
+
+    @Test
+    fun searchIndex_coversAllSearchableFieldsAndHasRegisteredTargets() {
+        val indexed = settingsSearchEntryIds()
+        assertEquals(settingsSearchEntryCount(), indexed.size)
+        assertEquals(emptySet<String>(), SettingsFieldPolicy.searchEntryIds - indexed)
+        assertEquals(emptySet<Int>(), settingsSearchTargetResIds() - SETTINGS_SEARCH_TARGET_RES_IDS)
+        assertFalse(R.string.pricing_title in settingsSearchItemLabelResIds())
+        assertFalse(R.string.log_tab_billing in settingsSearchItemLabelResIds())
+        assertTrue(settingsSearchSectionKeys().all { settingsSectionIndex(it) != null })
+    }
+
+    @Test
+    fun searchResults_matchBilingualAliasesAndRouteConditionalSettings() {
+        fun targets(query: String, panel: Boolean = true, deepSeekTts: Boolean = false) =
+            settingsSearchResults(query, emptyMap(), panel, deepSeekTts) { id ->
+                when (id) {
+                    R.string.settings_quick_panel_hidden_modes -> "未显示的模式"
+                    R.string.text_processing_rule_case -> "区分大小写"
+                    R.string.settings_tts_deepseek_voice_stella -> "stella"
+                    else -> ""
+                }
+            }.map { it.targetId }
+
+        listOf(
+            "原文切换" to R.string.settings_translation_switch_button,
+            "tap to zoom" to R.string.settings_bubble_zoom,
+            "DeepSeek API Key" to R.string.settings_search_item_deepseek_tools,
+            "stella" to R.string.settings_search_item_tts_provider,
+            "Baberu OCR" to R.string.settings_search_item_ocr_switch,
+            "Hy-MT3" to R.string.settings_search_item_local_llm_model,
+            "手动锁定文本方向" to R.string.settings_search_item_manual_orientation,
+            "纵向堆叠" to R.string.settings_search_item_manual_orientation,
+            "translation order" to R.string.settings_translation_output_direction_label,
+            "复制面板" to R.string.settings_search_item_translation_block_interaction,
+            "自动适配画面" to R.string.settings_overlay_style_adaptive,
+            "vertical offset" to R.string.settings_search_item_offset,
+            "自定义 Lua" to R.string.settings_text_processing,
+            "区分大小写" to R.string.settings_text_processing,
+            "麦克风声音" to R.string.settings_asr_audio_source,
+            "Adreno OpenCL" to R.string.model_init_gpu_backend,
+        ).forEach { (query, target) -> assertTrue(query, target in targets(query)) }
+        assertEquals(listOf(R.string.settings_quick_panel_title), targets("未显示的模式"))
+        assertEquals(listOf(R.string.settings_quick_panel_enabled), targets("未显示的模式", panel = false))
+        assertTrue(R.string.settings_search_item_tts_provider in targets("DeepSeek API Key", deepSeekTts = true))
+    }
 
     @Test
     fun llmRequestOptions_areSearchableByEveryVisibleControl_tableDriven() {

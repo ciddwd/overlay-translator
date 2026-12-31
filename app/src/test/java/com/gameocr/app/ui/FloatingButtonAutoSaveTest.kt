@@ -12,9 +12,9 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FloatingButtonAutoSaveTest {
-    private val defaults = FloatingButtonSettings(40, 1f, true, true, 10)
+    private val defaults = FloatingButtonSettings(40, 1f, 10)
 
-    @Test fun boundsAndIndependentSwitches_tableDriven() {
+    @Test fun sliderBounds_tableDriven() {
         data class Case(val input: FloatingButtonSettings, val expected: FloatingButtonSettings)
         listOf(
             Case(defaults, defaults),
@@ -22,15 +22,13 @@ class FloatingButtonAutoSaveTest {
             Case(defaults.copy(sizeDp = 200, alpha = 2f, dockInsetDp = 90), defaults.copy(sizeDp = 96, alpha = 1f, dockInsetDp = 40)),
             Case(defaults.copy(alpha = Float.NaN), defaults),
             Case(defaults.copy(alpha = Float.POSITIVE_INFINITY), defaults),
-            Case(defaults.copy(snapToEdge = false), defaults.copy(snapToEdge = false)),
-            Case(defaults.copy(autoDock = false), defaults.copy(autoDock = false)),
         ).forEach { assertEquals(it.expected, it.input.normalized()) }
     }
 
     @Test fun savedFieldsOnlyPatchDirtyBaselineAndLatestStorage() {
         val initial = Settings(promptTemplate = "saved", floatingButtonX = 125, floatingButtonY = 230)
         val draft = initial.copy(promptTemplate = "unsaved")
-        val selected = FloatingButtonSettings(64, 0.45f, false, true, 22)
+        val selected = FloatingButtonSettings(64, 0.45f, 22)
         val baseline = selected.applyTo(initial)
         val currentDraft = selected.applyTo(draft)
         assertNotEquals(baseline, currentDraft)
@@ -49,7 +47,7 @@ class FloatingButtonAutoSaveTest {
             if (writes.isEmpty()) release.await()
             writes += value
         }
-        val values = listOf(defaults, defaults.copy(alpha = 0.5f), defaults.copy(alpha = 0.5f, snapToEdge = false))
+        val values = listOf(defaults, defaults.copy(alpha = 0.5f), defaults.copy(alpha = 0.5f, dockInsetDp = 20))
         val saves = values.map(saver::save)
         val uiAwaiter = async { saves.last().await() }
         uiAwaiter.cancelAndJoin()
@@ -71,11 +69,11 @@ class FloatingButtonAutoSaveTest {
         supervisor.cancelAndJoin()
     }
 
-    @Test fun uiCommitsSlidersOnReleaseAndBothSwitchesImmediately() {
+    @Test fun uiCommitsOnlySlidersOnRelease() {
         val ui = File("src/main/java/com/gameocr/app/ui/SettingsScreen.kt").readText()
         val card = ui.substringAfter("val floatingAppearanceContent:").substringBefore("val floatingMenuContent:")
         assertTrue(card.contains("onValueChangeFinished = ::autoSaveFloatingButtonSettings"))
-        assertTrue(card.contains("autoSaveFloatingButtonSettings()"))
+        assertFalse(card.contains("autoSaveFloatingButtonSettings()"))
         val helper = ui.substringAfter("fun autoSaveFloatingButtonSettings()").substringBefore("var showUnsavedDialog")
         assertTrue(helper.contains("if (initialSettings == null) return"))
         assertTrue(helper.contains("initialSettings = initialSettings?.let(saved::applyTo)"))

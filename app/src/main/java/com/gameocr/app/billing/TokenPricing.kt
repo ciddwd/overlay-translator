@@ -248,14 +248,19 @@ object TokenPricingResolver {
         RateTier.OFF_PEAK, RateTier.FLAT -> pricing.offPeak
     }
 
-    /** Cost in nano-units of the currency. */
-    fun costNanos(usage: TokenUsage, price: TokenPrice): Long {
-        val cached = usage.cachedInputTokens.coerceIn(0L, usage.inputTokens.coerceAtLeast(0L))
-        val uncached = (usage.inputTokens - cached).coerceAtLeast(0L)
+    /** Null means the charge cannot be stored as a non-negative 64-bit nano-unit amount. */
+    fun costNanos(usage: TokenUsage, price: TokenPrice): Long? {
+        val input = usage.inputTokens.coerceAtLeast(0L)
+        val cached = usage.cachedInputTokens.coerceIn(0L, input)
+        val uncached = input - cached
         val cachedPrice = price.cachedInputMicros ?: price.inputMicros
-        // tokens * micros-per-1M / 1e6 = micros; * 1e3 = nanos.
-        return (uncached * price.inputMicros + cached * cachedPrice +
-            usage.outputTokens.coerceAtLeast(0L) * price.outputMicros) / 1_000L
+        if (price.inputMicros < 0 || cachedPrice < 0 || price.outputMicros < 0) return null
+        // The products can exceed Long even when the result fits. Truncate only the combined charge.
+        val total = uncached.toBigInteger() * price.inputMicros.toBigInteger() +
+            cached.toBigInteger() * cachedPrice.toBigInteger() +
+            usage.outputTokens.coerceAtLeast(0L).toBigInteger() * price.outputMicros.toBigInteger()
+        val nanos = total / 1_000L.toBigInteger()
+        return nanos.takeIf { it.bitLength() <= 63 }?.toLong()
     }
 
     private fun RateWindows.covers(date: LocalDate, minute: Int): Boolean = windows.any { window ->

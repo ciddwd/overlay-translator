@@ -874,23 +874,6 @@ class SettingsRepository internal constructor(
         updateWithPreferences { current, _ -> transform(current) }
     }
 
-    internal suspend fun selectBubbleZoom(enabled: Boolean): Settings =
-        updateWithPreferences { current, _ ->
-            current.copy(
-                bubbleZoomEnabled = enabled,
-                translationBlockInteractionMode = if (enabled) {
-                    TranslationBlockInteractionMode.COPY_BUTTON
-                } else {
-                    current.translationBlockInteractionMode
-                },
-            )
-        }
-
-    internal suspend fun selectTranslationBlockInteraction(mode: TranslationBlockInteractionMode): Settings =
-        updateWithPreferences { current, _ ->
-            current.copy(translationBlockInteractionMode = mode)
-        }
-
     /** Best-effort background persistence; callers must check success before confirming a save. */
     internal suspend fun tryUpdate(transform: (Settings) -> Settings): Boolean = try {
         update(transform)

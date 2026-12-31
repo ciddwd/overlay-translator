@@ -9,12 +9,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** Only these five fields are auto-saved; unrelated settings drafts remain untouched. */
+/** Slider releases must never commit the pending snap and dock switches. */
 internal data class FloatingButtonSettings(
     val sizeDp: Int,
     val alpha: Float,
-    val snapToEdge: Boolean,
-    val autoDock: Boolean,
     val dockInsetDp: Int,
 ) {
     fun normalized() = copy(
@@ -26,8 +24,6 @@ internal data class FloatingButtonSettings(
     fun applyTo(settings: Settings): Settings = settings.copy(
         floatingButtonSizeDp = sizeDp,
         floatingButtonAlpha = alpha,
-        floatingButtonSnapToEdge = snapToEdge,
-        floatingButtonAutoDock = autoDock,
         floatingButtonDockInsetDp = dockInsetDp,
     )
 }

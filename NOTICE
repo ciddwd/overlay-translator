@@ -16,7 +16,7 @@ Third-party runtime software
 
 The Android release runtime dependency graph and the native code built into the
 application include the principal projects below. Version numbers refer to the
-v0.4.8 build configuration. Transitive modules belonging to the same project
+v0.4.9 build configuration. Transitive modules belonging to the same project
 family are grouped together.
 
 Apache License 2.0
@@ -56,6 +56,9 @@ Apache License 2.0
   https://github.com/JakeWharton/timber
 - Vulkan-Headers 1.3.275, used by the bundled llama.cpp Vulkan backend
   https://github.com/KhronosGroup/Vulkan-Headers
+- OpenCL-Headers v2025.07.22, used to build the llama.cpp OpenCL backend.
+  The OpenCL runtime is supplied by the device.
+  https://github.com/KhronosGroup/OpenCL-Headers/blob/v2025.07.22/LICENSE
 - sherpa-onnx 1.13.8 (Java API and arm64-v8a JNI library), used for on-device
   speech recognition
   https://github.com/k2-fsa/sherpa-onnx
@@ -76,8 +79,8 @@ MIT License
 - Silero VAD model (silero_vad.onnx, bundled for speech segmentation) —
   Copyright (c) 2020-present Silero Team
   https://github.com/snakers4/silero-vad/blob/master/LICENSE
-- llama.cpp v0.7.0 — Copyright (c) 2023-2026 The ggml authors
-  https://github.com/ggml-org/llama.cpp/tree/v0.7.0
+- llama.cpp v0.9.0 — Copyright (c) 2023-2026 The ggml authors
+  https://github.com/ggml-org/llama.cpp/tree/v0.9.0
 - nlohmann/json — Copyright (c) 2013-2026 Niels Lohmann
   https://github.com/nlohmann/json
 - cpp-httplib — Copyright (c) 2017 yhirose
@@ -198,7 +201,9 @@ to downloading, using, modifying and redistributing those weights.
   Copyright (C) 2026 Tencent. All rights reserved.
   https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF
 - Tencent Hy-MT3-1.8B-GGUF is licensed under Apache License 2.0.
+  Copyright (C) 2026 Tencent. All rights reserved.
   https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF
+  https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/blob/main/LICENSE.txt
 - Sakura-1.5B-Qwen2.5-v1.0 is published by the SakuraLLM project under Creative
   Commons Attribution-NonCommercial-ShareAlike 4.0 International
   (CC BY-NC-SA 4.0). The application downloads an unmodified Q5_K_S GGUF
@@ -219,6 +224,15 @@ to downloading, using, modifying and redistributing those weights.
   https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx
   https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx
   https://huggingface.co/PaddlePaddle/eslav_PP-OCRv5_mobile_rec_onnx
+- Baberu OCR v1.2 by genshiai-daichi (Apache License 2.0).
+  The decoder models and vocabulary come from the upstream project. The app
+  also supports importing the original INT4 vision encoder.
+  https://huggingface.co/genshiai-daichi/baberu-ocr
+  For the default download, the overlay-translator project converted the
+  FP16 vision encoder to FP32 and applied per-channel dynamic INT8
+  quantization for CPU inference.
+  https://huggingface.co/ciddwd/baberu-ocr-v1.2-vision-int8-pc
+  https://huggingface.co/ciddwd/baberu-ocr-v1.2-vision-int8-pc/blob/bbb2d06aa3f8e69d758dffa573668ed308e36235/NOTICE
 - The current manga-ocr ONNX download source does not declare license metadata
   on its model card as of July 21, 2026. It must not be described as open-source
   or redistributed without separate permission or an upstream license update.
@@ -258,6 +272,17 @@ and indexed for local lookup; their original data licenses still apply.
   not covered by that text-data license and are not included in our packs.
   https://github.com/spellcheck-ko/korean-dict-nikl
   https://creativecommons.org/licenses/by-sa/2.0/kr/
+
+Community icons
+===============
+
+The community dialog uses Android vector drawables converted from the
+official QQ and Telegram logos to identify the respective services.
+
+- Tencent QQ
+  https://www.tencent.com/wp-content/uploads/2022/12/qq-1-1.svg
+- Telegram
+  https://telegram.org/tour/screenshots
 
 General notices
 ===============

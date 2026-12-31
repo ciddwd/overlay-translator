@@ -14,6 +14,7 @@ class InputTranslationSettingsUiTest {
         val end = source.indexOf("item(key = SectionKeys.TRIGGER)", start)
         val card = source.substring(start, end)
 
+        assertTrue("double action stays in the form", !card.contains("viewModel.saveInputTranslationDoubleAction"))
         assertTrue("input translation card must be before loop settings", start in 0 until trigger)
 
         listOf(
@@ -21,7 +22,7 @@ class InputTranslationSettingsUiTest {
             "SettingsChoiceRow(",
             "InputTranslationDoubleAction.FULL_SCREEN",
             "InputTranslationDoubleAction.WORD_SELECT",
-            "viewModel.saveInputTranslationDoubleAction(action)",
+            "inputTranslationDoubleAction = action",
             "AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS",
             "enabled = !accessibilityServiceEnabled",
             "R.string.settings_btn_a11y_enabled",

@@ -306,7 +306,7 @@ private enum class LanguageSwapRequestOrigin {
 }
 
 @OptIn(ExperimentalFoundationApi::class)
-private class SettingsSearchTargetRegistry {
+internal class SettingsSearchTargetRegistry {
     private val requesters = mutableMapOf<Int, LinkedHashSet<BringIntoViewRequester>>()
 
     fun register(targetIds: Set<Int>, requester: BringIntoViewRequester) {
@@ -329,7 +329,7 @@ private class SettingsSearchTargetRegistry {
 
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
-private fun SettingsSearchTarget(
+internal fun SettingsSearchTarget(
     registry: SettingsSearchTargetRegistry,
     vararg targetIds: Int,
     content: @Composable () -> Unit,
@@ -414,6 +414,7 @@ private class FloatingButtonDraft {
     val snapEdge = mutableStateOf(true)
     val compatibility = mutableStateOf(false)
     val autoDock = mutableStateOf(false)
+    var quickPanelEnabled by mutableStateOf(false)
     val dockInset = mutableStateOf(0f)
 }
 
@@ -444,6 +445,8 @@ fun SettingsScreen(
     val accessibilityServiceEnabled = rememberAccessibilityServiceEnabled(context)
     val defaultTtsTestText = stringResource(R.string.settings_tts_test_text_default)
     val scope = rememberCoroutineScope()
+    val themeController = com.gameocr.app.ui.theme.LocalThemeMode.current
+    var themeMode by remember(themeController.mode) { mutableIntStateOf(themeController.mode) }
     val snackbarHostState = remember { SnackbarHostState() }
     fun launchSettingsWrite(write: suspend () -> Unit) = scope.launch {
         runSettingsWrite(
@@ -550,6 +553,7 @@ fun SettingsScreen(
 
     var baseUrl by remember { mutableStateOf("") }
     var apiKey by remember { mutableStateOf("") }
+    var asrChoices by remember { mutableStateOf<AsrChoiceDraft?>(null) }
     var asrCredentialDraft by remember { mutableStateOf<com.gameocr.app.data.AsrCredentialDraft?>(null) }
     var model by remember { mutableStateOf("") }
     var anthropicBaseUrl by remember { mutableStateOf("") }
@@ -718,6 +722,7 @@ fun SettingsScreen(
     var autoOcr by remember { mutableStateOf(com.gameocr.app.data.AutoOcrSettings()) }
     var showAutoOcrSettings by rememberSaveable { mutableStateOf(false) }
     var showModelManagement by rememberSaveable { mutableStateOf(false) }
+    var openModelInitialization by rememberSaveable { mutableStateOf(false) }
     // Non-null opens the manager directly on that model's settings page.
     var modelManagementDetailsId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedLocalModel by remember { mutableStateOf<com.gameocr.app.llm.LocalModelEntry?>(null) }
@@ -822,7 +827,6 @@ fun SettingsScreen(
     var translationContextMode by remember {
         mutableStateOf(TranslationContextMode.FAST_PER_SEGMENT)
     }
-    // 文本方向自动判别：默认关；改动后即时落盘（走 viewModel.saveTextOrientationAutoDetect），不进 buildSnapshot
     var textOrientAutoDetect by remember { mutableStateOf(false) }
     var captureContentOrientation by remember {
         mutableStateOf(CaptureContentOrientation.AUTO)
@@ -886,15 +890,6 @@ fun SettingsScreen(
     // 现在用 data class equals 自动覆盖所有字段——加字段只改 buildSnapshot() 一处。
     var initialSettings by remember { mutableStateOf<Settings?>(null) }
 
-    fun saveTranslationBlockGesture(save: suspend () -> Settings) {
-        launchSettingsWrite {
-            val saved = save()
-            initialSettings = initialSettings?.copy(
-                bubbleZoomEnabled = saved.bubbleZoomEnabled,
-                translationBlockInteractionMode = saved.translationBlockInteractionMode,
-            )
-        }
-    }
     fun availableTranslationPresets(customPresets: List<TranslationPreset> = translationPresets) =
         TranslationPresetCatalog.all(customPresets, initialSettings?.builtInMangaPresetDeleted == true)
     fun autoSaveFloatingButtonSettings() {
@@ -903,8 +898,6 @@ fun SettingsScreen(
             FloatingButtonSettings(
                 sizeDp = floatingSize.toInt(),
                 alpha = floatingAlpha,
-                snapToEdge = floatingSnapEdge,
-                autoDock = floatingAutoDock,
                 dockInsetDp = floatingDockInset.toInt(),
             )
         )
@@ -1139,9 +1132,10 @@ fun SettingsScreen(
     }
 
     fun applyPresetSettingsToUi(s: Settings) {
-        // Speech controls read the baseline; discard any draft belonging to the prior preset.
+        // A new preset replaces the pending speech choices and credentials together.
         initialSettings = s
         asrCredentialDraft = null
+        asrChoices = null
         baseUrl = s.baseUrl
         apiKey = s.apiKey
         model = s.model
@@ -1255,8 +1249,10 @@ fun SettingsScreen(
         arcMenuPageSize = s.arcMenuPageSize.toFloat()
         currentSkill = s.floatingButtonSkill
         gestureUi.load(s)
+        floatingDraft.quickPanelEnabled = s.quickPanelEnabled
         inputTranslationDoubleAction = s.inputTranslationDoubleAction
         selectionDraft.load(s)
+        captureRegionBorderStyle = s.captureRegionBorderStyle
         floatingWindowAutoHideWhenObstructing = s.floatingWindowAutoHideWhenObstructing
         apiTimeoutSec = s.apiTimeoutSeconds.toFloat()
         mergeAdjacent = s.mergeAdjacentBlocks
@@ -1509,11 +1505,6 @@ fun SettingsScreen(
     // 导出会把预设、固定语言、悬浮窗状态和本地 LLM 参数等非当前表单字段静默重置。
     // 类型转换跟 doSave 保持一致（textSize.toInt() / loopInterval.toLongOrNull() 等）。
     fun buildSnapshot(): Settings = (initialSettings ?: Settings()).copy(
-        asrCloudConnections = asrCredentialDraft?.applyTo(initialSettings ?: Settings())?.asrCloudConnections
-            ?: initialSettings?.asrCloudConnections ?: com.gameocr.app.data.AsrCloudConnections(),
-        asrDashScopeApiKey = asrCredentialDraft?.dashScopeApiKey ?: initialSettings?.asrDashScopeApiKey.orEmpty(),
-        asrHints = asrCredentialDraft?.applyTo(initialSettings ?: Settings())?.asrHints
-            ?: initialSettings?.asrHints ?: com.gameocr.app.data.AsrHintSettings(),
         localModelId = localModelId.takeIf { translatorEngine == TranslatorEngine.LOCAL_GGUF },
         captureRegionBorderEnabled = selectionDraft.captureRegionBorderEnabled,
         captureRegionHideOnCapture = selectionDraft.captureRegionHideOnCapture,
@@ -1649,20 +1640,17 @@ fun SettingsScreen(
         mergeAdjacentBlocks = mergeAdjacent,
         mergeStrength = mergeStrength,
         translationContextMode = translationContextMode,
-        cleartextAllowedHosts = cleartextHostsWithLocalOcrUrls(
-            parseCleartextHosts(cleartextHostsText),
-            umiOcrBaseUrl,
-            lunaOcrBaseUrl,
-            ttsHttpBaseUrl
-        )
-    )
-
-    fun buildTranslationPresetSnapshot(): Settings = buildSnapshot().copy(
+        floatingWindowLocked = floatingWindowLocked,
+        floatingWindowAutoHideWhenObstructing = floatingWindowAutoHideWhenObstructing,
+        captureRegionBorderStyle = captureRegionBorderStyle,
+        inputTranslationDoubleAction = inputTranslationDoubleAction,
+        quickPanelEnabled = floatingDraft.quickPanelEnabled,
+        gestureGlobalEnabled = gestureUi.globalEnabled,
+        gestureEdgeEnabled = gestureUi.edgeEnabled,
+        gestureEdgeRight = gestureUi.edgeRight,
+        gestureTwistEnabled = gestureUi.twistEnabled,
+        gestureTiltEnabled = gestureUi.tiltEnabled,
         customBorderStyle = customBorderStyle,
-        overlayFontFileName = overlayFontFileName,
-        overlayFontDisplayName = overlayFontDisplayName,
-        dictionaryPrompt = dictionaryPrompt,
-        paddleModelVersion = paddleModelVersion,
         paddleDetectionProfile = paddleDetectionProfile,
         textOrientationAutoDetect = textOrientAutoDetect,
         captureContentOrientation = captureContentOrientation,
@@ -1672,16 +1660,28 @@ fun SettingsScreen(
         translationOutputDirection = translationOutputDirection,
         translationGlossaryEnabled = translationGlossaryEnabled,
         sendAppNameToTranslator = sendAppNameToTranslator,
+        foregroundAppDetectionMode = foregroundAppDetectionMode,
+        cleartextAllowedHosts = cleartextHostsWithLocalOcrUrls(
+            parseCleartextHosts(cleartextHostsText),
+            umiOcrBaseUrl,
+            lunaOcrBaseUrl,
+            ttsHttpBaseUrl
+        )
+    ).let(selectionDraft::applyBlockOptionsTo)
+        .let { asrCredentialDraft?.applyTo(it) ?: it }
+        .let { asrChoices?.applyTo(it) ?: it }
+
+    fun buildTranslationPresetSnapshot(): Settings = buildSnapshot().copy(
+        overlayFontFileName = overlayFontFileName,
+        overlayFontDisplayName = overlayFontDisplayName,
+        dictionaryPrompt = dictionaryPrompt,
+        paddleModelVersion = paddleModelVersion,
         dbnetProbThresh = dbnetProb,
         dbnetBoxScoreThresh = dbnetScore,
         dbnetUnclipRatio = dbnetUnclip,
         mangaOcrDbnetUnclipRatio = mangaOcrDbnetUnclip,
         bubbleClusterGap = MangaOcrAdvancedSettingsPolicy.BUBBLE_CLUSTER_GAP,
         mangaOcrCropPaddingPx = MangaOcrAdvancedSettingsPolicy.CROP_PADDING_PX
-    )
-
-    fun buildSettingsTransferSnapshot(): Settings = buildTranslationPresetSnapshot().copy(
-        foregroundAppDetectionMode = foregroundAppDetectionMode,
     )
 
     fun currentTranslationPresetHash(): String =
@@ -1756,10 +1756,10 @@ fun SettingsScreen(
     }
 
     // derivedStateOf 让 lambda 在依赖 state 变化时才重新计算 equals
-    val dirty by remember {
+    val dirty by remember(themeController.mode) {
         derivedStateOf {
             val initial = initialSettings ?: return@derivedStateOf false
-            initial != buildSnapshot() || !cleartextHostsValidation.isValid
+            initial != buildSnapshot() || themeMode != themeController.mode || !cleartextHostsValidation.isValid
         }
     }
 
@@ -1789,7 +1789,10 @@ fun SettingsScreen(
     }
 
     val doSave: suspend () -> Unit = {
+        val snapshot = buildSnapshot()
+        val selectedTheme = themeMode
         viewModel.save(
+            controls = snapshot,
             asrCredentialDraft = asrCredentialDraft,
             autoOcr = autoOcr,
             captureRegionBorderEnabled = selectionDraft.captureRegionBorderEnabled,
@@ -1917,6 +1920,8 @@ fun SettingsScreen(
             overlayFonts = overlayFontEntries,
             activeTranslationPresetId = currentMatchingTranslationPresetId(),
         )
+        initialSettings = snapshot
+        if (selectedTheme != themeController.mode) themeController.setMode(selectedTheme)
     }
 
     val modelDownloadBusy = backgroundModelDownloadActive || downloadingPresetId != null ||
@@ -1962,7 +1967,7 @@ fun SettingsScreen(
                 modelDownloading = modelDownloadBusy,
                 downloadingPresetId = downloadingPresetId ?: backgroundModelDownloadOwnerPresetId,
                 onExport = {
-                    pendingSettingsExport = buildSettingsTransferSnapshot()
+                    pendingSettingsExport = buildTranslationPresetSnapshot()
                     presetExportLauncher.launch(SettingsBundleTransfer.DEFAULT_FILE_NAME)
                 },
                 onImport = {
@@ -1982,7 +1987,6 @@ fun SettingsScreen(
                         val saved = viewModel.saveTranslationPreset(preset, buildTranslationPresetSnapshot())
                         translationPresets = TranslationPresetCatalog.upsertCustom(translationPresets, saved)
                         activeTranslationPresetId = saved.id
-                        initialSettings = buildSnapshot()
                         presetMessage = context.getString(
                             R.string.settings_translation_preset_saved_format,
                             saved.name
@@ -2064,26 +2068,27 @@ fun SettingsScreen(
             ) { selected ->
                 if (captureContentOrientation != selected) {
                     captureContentOrientation = selected
-                    launchSettingsWrite { viewModel.saveCaptureContentOrientation(selected) }
                 }
             }
             HorizontalDivider()
-            SwitchRow(
-                stringResource(R.string.settings_orient_auto_detect_title),
-                textOrientAutoDetect,
-                helpText = stringResource(R.string.settings_orient_auto_detect_summary)
-            ) { enabled ->
-                textOrientAutoDetect = enabled
-                launchSettingsWrite { viewModel.saveTextOrientationAutoDetect(enabled) }
+            SettingsSearchTarget(searchTargetRegistry, R.string.settings_orient_auto_detect_title, R.string.settings_search_item_manual_orientation) {
+                SwitchRow(
+                    stringResource(R.string.settings_orient_auto_detect_title),
+                    textOrientAutoDetect,
+                    helpText = stringResource(R.string.settings_orient_auto_detect_summary)
+                ) { enabled ->
+                    textOrientAutoDetect = enabled
+                }
             }
             if (textOrientAutoDetect) {
-                TextOrientationPicker(
-                    current = manualTextOrient,
-                    targetLang = targetLang,
-                ) { selected ->
-                    if (manualTextOrient != selected) {
-                        manualTextOrient = selected
-                        launchSettingsWrite { viewModel.saveManualTextOrientation(selected) }
+                SettingsSearchTarget(searchTargetRegistry, R.string.settings_search_item_manual_orientation) {
+                    TextOrientationPicker(
+                        current = manualTextOrient,
+                        targetLang = targetLang,
+                    ) { selected ->
+                        if (manualTextOrient != selected) {
+                            manualTextOrient = selected
+                        }
                     }
                 }
                 if (manualTextOrient != null) {
@@ -2153,7 +2158,7 @@ fun SettingsScreen(
             }
             }
             HorizontalDivider()
-            SettingsSearchTarget(searchTargetRegistry, R.string.settings_translation_output_follow_title) {
+            SettingsSearchTarget(searchTargetRegistry, *SEARCH_TARGET_ORIENTATION_OUTPUT) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SwitchRow(
                 stringResource(R.string.settings_translation_output_follow_title),
@@ -2161,10 +2166,13 @@ fun SettingsScreen(
                 helpText = stringResource(R.string.settings_translation_output_follow_summary),
             ) { enabled ->
                 translationOutputFollowRecognition = enabled
-                launchSettingsWrite { viewModel.saveTranslationOutputFollowRecognition(enabled) }
             }
             if (!translationOutputFollowRecognition) {
-                SettingsSearchTarget(searchTargetRegistry, R.string.settings_translation_output_layout_label) {
+                SettingsSearchTarget(
+                    searchTargetRegistry,
+                    R.string.settings_translation_output_layout_label,
+                    R.string.settings_translation_output_direction_label,
+                ) {
                     TranslationOutputPicker(
                         layout = translationOutputLayout,
                         direction = translationOutputDirection,
@@ -2172,13 +2180,11 @@ fun SettingsScreen(
                         onLayout = { selected ->
                             if (translationOutputLayout != selected) {
                                 translationOutputLayout = selected
-                                launchSettingsWrite { viewModel.saveTranslationOutputLayout(selected) }
                             }
                         },
                         onDirection = { selected ->
                             if (translationOutputDirection != selected) {
                                 translationOutputDirection = selected
-                                launchSettingsWrite { viewModel.saveTranslationOutputDirection(selected) }
                             }
                         },
                     )
@@ -2204,26 +2210,6 @@ fun SettingsScreen(
             showAutoOcrSettings -> showAutoOcrSettings = false
             overlayRenderingOpen -> overlayRenderingOpen = false
             else -> tryBack()
-        }
-    }
-
-    val currentTranslationPresetHash = currentTranslationPresetHash()
-    val matchingTranslationPresetId = currentMatchingTranslationPresetId(currentTranslationPresetHash)
-    LaunchedEffect(
-        initialSettings,
-        activeTranslationPresetId,
-        translationPresets,
-        currentTranslationPresetHash,
-        credentialMatchSnapshot,
-        credentialMatchedPresetIds,
-    ) {
-        if (initialSettings == null) return@LaunchedEffect
-        if (credentialMatchSnapshot != credentialFormSnapshot) return@LaunchedEffect
-        if (activeTranslationPresetId != matchingTranslationPresetId) {
-            activeTranslationPresetId = matchingTranslationPresetId
-            runSettingsWrite(
-                onFailure = { snackbarHostState.showSnackbar(context.getString(R.string.settings_storage_save_failed)) },
-            ) { viewModel.setActiveTranslationPreset(matchingTranslationPresetId) }
         }
     }
 
@@ -3025,6 +3011,7 @@ fun SettingsScreen(
             arcMenuPageSize = s.arcMenuPageSize.toFloat()
             currentSkill = s.floatingButtonSkill
             gestureUi.load(s)
+            floatingDraft.quickPanelEnabled = s.quickPanelEnabled
             inputTranslationDoubleAction = s.inputTranslationDoubleAction
             floatingWindowAutoHideWhenObstructing = s.floatingWindowAutoHideWhenObstructing
             dictionaryPrompt = s.dictionaryPrompt
@@ -3279,7 +3266,6 @@ fun SettingsScreen(
                                 selected = customBorderStyle == style,
                                 onClick = {
                                     customBorderStyle = style
-                                    launchSettingsWrite { viewModel.saveCustomBorderStyle(style) }
                                 },
                                 label = { Text(stringResource(labelRes)) },
                             )
@@ -3475,9 +3461,11 @@ fun SettingsScreen(
     if (showModelManagement) {
         ModelManagementScreen(
             initialDetailsId = modelManagementDetailsId,
+            openInitialization = openModelInitialization,
             onBack = {
                 showModelManagement = false
                 modelManagementDetailsId = null
+                openModelInitialization = false
             },
             onModelSelected = { saved ->
                 // Only explicit model selection changes the outer draft; inspecting the list does not.
@@ -3491,6 +3479,7 @@ fun SettingsScreen(
                     !supportsSakuraLanguagePair(sourceLang, targetLang)) {
                     showModelManagement = false
                     modelManagementDetailsId = null
+                    openModelInitialization = false
                 }
             },
         )
@@ -3588,7 +3577,6 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SwitchRow(stringResource(R.string.settings_floating_snap_edge_label), floatingSnapEdge) {
                     floatingSnapEdge = it
-                    autoSaveFloatingButtonSettings()
                 }
                 Text(
                     stringResource(R.string.settings_floating_snap_edge_hint),
@@ -3606,7 +3594,6 @@ fun SettingsScreen(
                     enabled = floatingSnapEdge
                 ) {
                     floatingAutoDock = it
-                    autoSaveFloatingButtonSettings()
                 }
                 Text(
                     stringResource(R.string.settings_floating_auto_dock_hint),
@@ -3703,7 +3690,7 @@ fun SettingsScreen(
             }
 
     }
-    val quickPanelEnabled = initialSettings?.quickPanelEnabled == true
+    val quickPanelEnabled = floatingDraft.quickPanelEnabled
     var savingQuickPanelModes by remember { mutableStateOf(false) }
     val floatingSettingsLoaded = initialSettings != null
     LaunchedEffect(floatingSettingsPage, quickPanelEnabled, floatingSettingsLoaded) {
@@ -3914,7 +3901,7 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                         )
-                        ThemeModeSelector()
+                        ThemeModeSelector(themeMode) { themeMode = it }
                     }
                 }
             }
@@ -4705,35 +4692,14 @@ fun SettingsScreen(
                     glossaryEnabled = translationGlossaryEnabled,
                     onGlossaryEnabledChange = { enabled ->
                         translationGlossaryEnabled = enabled
-                        launchSettingsWrite {
-                            viewModel.saveGlossarySettings(
-                                enabled,
-                                foregroundAppDetectionMode,
-                                sendAppNameToTranslator,
-                            )
-                        }
                     },
                     foregroundAppDetectionMode = foregroundAppDetectionMode,
                     onForegroundAppDetectionModeChange = { mode ->
                         foregroundAppDetectionMode = mode
-                        launchSettingsWrite {
-                            viewModel.saveGlossarySettings(
-                                translationGlossaryEnabled,
-                                mode,
-                                sendAppNameToTranslator,
-                            )
-                        }
                     },
                     sendAppName = sendAppNameToTranslator,
                     onSendAppNameChange = { enabled ->
                         sendAppNameToTranslator = enabled
-                        launchSettingsWrite {
-                            viewModel.saveGlossarySettings(
-                                translationGlossaryEnabled,
-                                foregroundAppDetectionMode,
-                                enabled,
-                            )
-                        }
                     },
                     usageAccessGranted = usageAccessGranted,
                     onOpenUsageAccess = {
@@ -4790,6 +4756,7 @@ fun SettingsScreen(
                 SettingsSearchTarget(searchTargetRegistry, *SEARCH_TARGET_TTS) {
                     SectionCard(title = stringResource(R.string.settings_section_tts)) {
                         TtsSettings(
+                            searchTargetRegistry = searchTargetRegistry,
                             enabled = ttsEnabled,
                             onEnabledChange = { ttsEnabled = it },
                             provider = ttsProvider,
@@ -5455,9 +5422,6 @@ fun SettingsScreen(
                                 onClick = {
                                     if (paddleDetectionProfile != profile) {
                                         paddleDetectionProfile = profile
-                                        launchSettingsWrite {
-                                            viewModel.savePaddleDetectionProfile(profile)
-                                        }
                                     }
                                 },
                                 label = { Text(stringResource(profile.labelRes)) },
@@ -5677,6 +5641,7 @@ fun SettingsScreen(
             item(key = SectionKeys.ASR) {
                 SettingsSearchTarget(searchTargetRegistry, *SEARCH_TARGET_ASR) {
                 AsrSettingsSection(
+                    searchTargetRegistry = searchTargetRegistry,
                     advancedExpanded = asrAdvancedExpanded,
                     onAdvancedExpandedChange = { asrAdvancedExpanded = it },
                     settings = initialSettings?.let { buildSnapshot() },
@@ -5684,6 +5649,9 @@ fun SettingsScreen(
                     snackbarHostState = snackbarHostState,
                     requestModelDownload = ::requestModelDownload,
                     savedDeepSeekToolsApiKey = initialSettings?.deepSeekToolsApiKey.orEmpty(),
+                    onChoicesEdited = { transform ->
+                        asrChoices = AsrChoiceDraft.from(transform(buildSnapshot()))
+                    },
                     onCredentialsEdited = { transform ->
                         initialSettings?.let {
                             val next = transform(buildSnapshot())
@@ -5694,25 +5662,7 @@ fun SettingsScreen(
                         }
                     },
                     onSaved = { next ->
-                        // Update only speech fields in the baseline, preserving unrelated unsaved drafts.
-                        initialSettings = initialSettings?.copy(
-                            asrAudioSource = next.asrAudioSource,
-                            asrTranscriptionOnly = next.asrTranscriptionOnly,
-                            asrEngine = next.asrEngine,
-                            asrWhisperVariant = next.asrWhisperVariant,
-                            asrCloudModel = next.asrCloudModel,
-                            asrCloudProvider = next.asrCloudProvider,
-                            asrCloudConnections = initialSettings?.asrCloudConnections?.copy(
-                                tencentModel = next.asrCloudConnections.tencentModel,
-                                volcResource = next.asrCloudConnections.volcResource,
-                                openAiTransport = next.asrCloudConnections.openAiTransport,
-                            ) ?: next.asrCloudConnections,
-                            asrLanguage = next.asrLanguage,
-                            asrSegmentation = next.asrSegmentation.normalized(),
-                            asrHints = initialSettings!!.asrHints.copy(useGlossary = next.asrHints.useGlossary,
-                                openAiMode = next.asrHints.openAiMode),
-                            asrMaxDisplayedRecords = next.asrMaxDisplayedRecords,
-                        )
+                        initialSettings = initialSettings?.withImmediateSpeechOptions(next)
                     },
                 )
                 }
@@ -5751,27 +5701,26 @@ fun SettingsScreen(
                         onSelect = { mode -> if (renderMode != mode) renderMode = mode },
                     )
                     SettingsSearchTarget(searchTargetRegistry, R.string.settings_skip_free_text_title) {
-                        SkipFreeTextTranslationSwitch(viewModel)
+                        SwitchRow(
+                            label = stringResource(R.string.settings_skip_free_text_title),
+                            checked = selectionDraft.skipFreeTextTranslation,
+                            helpText = stringResource(R.string.settings_skip_free_text_desc),
+                        ) { selectionDraft.skipFreeTextTranslation = it }
                     }
                     if (renderMode == RenderMode.BLOCKS) {
-                        // Auto-saved straight into the baseline: no extra screen-level state, which
-                        // would push the settings lambdas past the dex argument-register limit.
-                        TranslationSwitchButtonRow(
-                            checked = initialSettings?.translationSwitchButtonEnabled ?: false,
-                        ) { enabled ->
-                            launchSettingsWrite {
-                                viewModel.saveTranslationSwitchButtonEnabled(enabled)
-                                initialSettings = initialSettings?.copy(translationSwitchButtonEnabled = enabled)
-                            }
+                        SettingsSearchTarget(searchTargetRegistry, R.string.settings_translation_switch_button) {
+                            TranslationSwitchButtonRow(
+                                checked = selectionDraft.translationSwitchButtonEnabled,
+                            ) { selectionDraft.translationSwitchButtonEnabled = it }
                         }
-                        SwitchRow(
-                            label = stringResource(R.string.settings_bubble_zoom),
-                            checked = initialSettings?.bubbleZoomEnabled ?: false,
-                            helpText = stringResource(R.string.settings_bubble_zoom_desc),
-                            onChange = { enabled ->
-                                saveTranslationBlockGesture { viewModel.saveBubbleZoomEnabled(enabled) }
-                            },
-                        )
+                        SettingsSearchTarget(searchTargetRegistry, R.string.settings_bubble_zoom) {
+                            SwitchRow(
+                                label = stringResource(R.string.settings_bubble_zoom),
+                                checked = selectionDraft.bubbleZoomEnabled,
+                                helpText = stringResource(R.string.settings_bubble_zoom_desc),
+                                onChange = selectionDraft::selectBubbleZoom,
+                            )
+                        }
                     }
                     if (renderMode == RenderMode.FLOATING_WINDOW) {
                         Text(
@@ -5807,21 +5756,22 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 val layoutControlsEnabled =
                     manualOverlayLayoutControlsEnabled(overlayStyleMode, renderMode)
-                AdaptiveScreenToggle(
-                    checked = overlayStyleMode == OverlayStyleMode.ADAPTIVE,
-                    enabled = renderMode == RenderMode.BLOCKS,
-                ) { enabled ->
-                    overlayStyleMode = if (enabled) {
-                        OverlayStyleMode.ADAPTIVE
-                    } else {
-                        OverlayStyleMode.FIXED
+                SettingsSearchTarget(searchTargetRegistry, R.string.settings_overlay_style_adaptive) {
+                    AdaptiveScreenToggle(
+                        checked = overlayStyleMode == OverlayStyleMode.ADAPTIVE,
+                        enabled = renderMode == RenderMode.BLOCKS,
+                    ) { enabled ->
+                        overlayStyleMode = if (enabled) {
+                            OverlayStyleMode.ADAPTIVE
+                        } else {
+                            OverlayStyleMode.FIXED
+                        }
                     }
                 }
 
                 if (renderMode == RenderMode.FLOATING_WINDOW) {
                     SwitchRow(stringResource(R.string.settings_floating_window_locked), floatingWindowLocked) {
                         floatingWindowLocked = it
-                        launchSettingsWrite { viewModel.saveFloatingWindowLocked(it) }
                     }
                     Text(
                         stringResource(R.string.settings_floating_window_locked_hint),
@@ -5841,13 +5791,12 @@ fun SettingsScreen(
                 if (renderMode == RenderMode.BLOCKS) {
                     val adaptiveLocksLayout = !layoutControlsEnabled
                     OverlaySubsectionDivider()
-                    TranslationBlockCopyOptions(
-                        selected = initialSettings?.translationBlockInteractionMode
-                            ?: TranslationBlockInteractionMode.COPY_BUTTON,
-                        onSelect = { mode ->
-                            saveTranslationBlockGesture { viewModel.saveTranslationBlockInteraction(mode) }
-                        },
-                    )
+                    SettingsSearchTarget(searchTargetRegistry, R.string.settings_search_item_translation_block_interaction) {
+                        TranslationBlockCopyOptions(
+                            selected = selectionDraft.translationBlockInteractionMode,
+                            onSelect = selectionDraft::selectBlockInteraction,
+                        )
+                    }
 
                     OverlaySubsectionDivider()
                     OverlaySubsectionLabel(
@@ -5862,16 +5811,18 @@ fun SettingsScreen(
                         )
                     } else {
                         OverlayPlacementCards(selected = placement, onSelect = { option -> placement = option })
-                        Text(
-                            stringResource(R.string.settings_offset_x_format, offsetX.toInt()),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                        Slider(value = offsetX, onValueChange = { offsetX = it }, valueRange = -200f..200f)
-                        Text(
-                            stringResource(R.string.settings_offset_y_format, offsetY.toInt()),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                        Slider(value = offsetY, onValueChange = { offsetY = it }, valueRange = -100f..100f)
+                        SettingsSearchTarget(searchTargetRegistry, R.string.settings_search_item_offset) {
+                            Text(
+                                stringResource(R.string.settings_offset_x_format, offsetX.toInt()),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            Slider(value = offsetX, onValueChange = { offsetX = it }, valueRange = -200f..200f)
+                            Text(
+                                stringResource(R.string.settings_offset_y_format, offsetY.toInt()),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            Slider(value = offsetY, onValueChange = { offsetY = it }, valueRange = -100f..100f)
+                        }
                     }
                 }
                 if (layoutControlsEnabled) {
@@ -5981,7 +5932,6 @@ fun SettingsScreen(
                     helpText = stringResource(R.string.settings_floating_window_auto_hide_help)
                 ) {
                     floatingWindowAutoHideWhenObstructing = it
-                    launchSettingsWrite { viewModel.saveFloatingWindowAutoHideWhenObstructing(it) }
                 }
             }
             }
@@ -6075,7 +6025,6 @@ fun SettingsScreen(
                                 selected = captureRegionBorderStyle == style,
                                 onClick = {
                                     captureRegionBorderStyle = style
-                                    launchSettingsWrite { viewModel.saveCaptureRegionBorderStyle(style) }
                                 },
                                 label = { Text(stringResource(labelRes)) },
                             )
@@ -6108,9 +6057,6 @@ fun SettingsScreen(
                             selected = inputTranslationDoubleAction == action,
                             onClick = {
                                 inputTranslationDoubleAction = action
-                                launchSettingsWrite {
-                                    viewModel.saveInputTranslationDoubleAction(action)
-                                }
                             },
                             label = {
                                 Text(
@@ -6381,13 +6327,7 @@ fun SettingsScreen(
                 SettingsSearchTarget(searchTargetRegistry, *SEARCH_TARGET_GESTURES) {
                     GestureSettingsOverview(
                         globalGesturesEnabled = gestureUi.globalEnabled,
-                        onGlobalGesturesChange = { enabled ->
-                            launchSettingsWrite {
-                                viewModel.saveGlobalGestureEnabled(enabled)
-                                gestureUi.globalEnabled = enabled
-                                initialSettings = initialSettings?.copy(gestureGlobalEnabled = enabled)
-                            }
-                        },
+                        onGlobalGesturesChange = { gestureUi.globalEnabled = it },
                         onOpen = { page -> floatingSettingsPage = page },
                     )
                 }
@@ -6400,9 +6340,9 @@ fun SettingsScreen(
                         menuMode = {
                             SettingsSearchTarget(searchTargetRegistry, R.string.settings_quick_panel_enabled) {
                                 QuickPanelSettingsControl(
-                                    settings = initialSettings, viewModel = viewModel,
-                                    snackbarHostState = snackbarHostState,
-                                    onSaved = { enabled -> initialSettings = initialSettings?.copy(quickPanelEnabled = enabled) },
+                                    enabled = quickPanelEnabled,
+                                    loaded = settingsLoaded,
+                                    onChange = { floatingDraft.quickPanelEnabled = it },
                                 )
                             }
                         },
@@ -6701,8 +6641,8 @@ fun SettingsScreen(
                     settingsSearchEntryId(R.string.settings_search_item_source_lang) to sourceLang,
                     settingsSearchEntryId(R.string.settings_search_item_target_lang) to targetLang,
                     settingsSearchEntryId(R.string.settings_search_item_ocr_switch) to ocrEngine.name,
-                    settingsSearchEntryId(R.string.settings_translation_output_layout_label) to
-                        "${translationOutputLayout.name} ${translationOutputDirection.name}",
+                    settingsSearchEntryId(R.string.settings_translation_output_layout_label) to translationOutputLayout.name,
+                    settingsSearchEntryId(R.string.settings_translation_output_direction_label) to translationOutputDirection.name,
                     settingsSearchEntryId(R.string.settings_search_item_render_mode) to renderMode.name,
                     settingsSearchEntryId(R.string.settings_search_item_placement) to placement.name,
                     settingsSearchEntryId(R.string.settings_search_item_overlay_theme) to overlayTheme.name,
@@ -6710,15 +6650,9 @@ fun SettingsScreen(
                     settingsSearchEntryId(R.string.settings_search_item_loop_region) to loopTextRegionMode.name,
                     settingsSearchEntryId(R.string.settings_search_item_llm_mirror) to llmMirrorChoice.name,
                 )
-                val matches = remember(searchQuery, searchCurrentValues, quickPanelEnabled) {
-                    SETTING_ITEMS.mapNotNull { entry ->
-                        if (!isMenuSettingsSearchTargetVisible(entry.targetId, quickPanelEnabled)) return@mapNotNull null
-                        entry.score(context, searchQuery, searchCurrentValues[entry.entryId])
-                            ?.let { score -> entry to score }
-                    }.sortedWith(
-                        compareByDescending<Pair<SearchEntry, Int>> { it.second }
-                            .thenBy { context.getString(it.first.itemLabelRes) }
-                    ).take(20).map { it.first }
+                val deepSeekTts = ttsEnabled && ttsProvider == TtsProvider.DEEPSEEK
+                val matches = remember(searchQuery, searchCurrentValues, quickPanelEnabled, deepSeekTts, context) {
+                    settingsSearchResults(searchQuery, searchCurrentValues, quickPanelEnabled, deepSeekTts, context::getString)
                 }
                 Card(
                     modifier = Modifier
@@ -6763,6 +6697,19 @@ fun SettingsScreen(
                                             textOrientationExpanded = true
                                         }
                                         closeSearch()
+                                        when (entry.targetId) {
+                                            R.string.settings_search_item_local_llm_model,
+                                            R.string.model_init_gpu_backend,
+                                            R.string.model_advanced_init -> if (localLlmDeviceCapable) {
+                                                openModelInitialization = entry.targetId != R.string.settings_search_item_local_llm_model
+                                                modelManagementDetailsId = selectedLocalModel?.takeIf {
+                                                    openModelInitialization && isLocalLlmEngine(translatorEngine) &&
+                                                        it.id == selectedLocalModelId(buildSnapshot())
+                                                }?.id
+                                                showModelManagement = true
+                                                return@clickable
+                                            }
+                                        }
                                         if (entry.targetId in OVERLAY_RENDERING_SEARCH_TARGET_RES_IDS) {
                                             pendingOverlayRenderingSearchTarget = entry.targetId
                                             overlayRenderingOpen = true
@@ -6841,6 +6788,7 @@ private fun ttsProviderLabelRes(provider: TtsProvider): Int = when (provider) {
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun TtsSettings(
+    searchTargetRegistry: SettingsSearchTargetRegistry,
     enabled: Boolean,
     onEnabledChange: (Boolean) -> Unit,
     provider: TtsProvider,
@@ -7132,7 +7080,9 @@ private fun TtsSettings(
             }
             // DeepSeek TTS has no speech rate or pitch parameters, so no controls are shown.
             TtsProvider.DEEPSEEK -> {
-                DeepSeekToolsKeyField(deepSeekApiKey, savedDeepSeekApiKey, onDeepSeekApiKeyChange)
+                SettingsSearchTarget(searchTargetRegistry, R.string.settings_search_item_tts_provider) {
+                    DeepSeekToolsKeyField(deepSeekApiKey, savedDeepSeekApiKey, onDeepSeekApiKeyChange)
+                }
                 SettingsOptionDropdown(
                     label = stringResource(R.string.settings_tts_voice),
                     value = deepSeekVoice,
@@ -8978,6 +8928,8 @@ private val SEARCH_TARGET_PRESETS = intArrayOf(
 private val SEARCH_TARGET_TRANSLATOR_ENGINE = intArrayOf(
     R.string.settings_search_item_translator_engine,
     R.string.settings_search_item_local_llm_model,
+    R.string.model_init_gpu_backend,
+    R.string.model_advanced_init,
 )
 private val SEARCH_TARGET_TRANSLATOR_PROVIDERS = intArrayOf(
     R.string.settings_search_item_base_url,
@@ -9019,6 +8971,7 @@ private val SEARCH_TARGET_TTS = intArrayOf(
     R.string.settings_search_item_tts_http,
 )
 private val SEARCH_TARGET_ASR = intArrayOf(
+    R.string.settings_search_item_deepseek_tools,
     R.string.settings_asr_audio_source,
     R.string.settings_asr_transcription_only,
     R.string.settings_asr_hint_mode,
@@ -9077,12 +9030,14 @@ private val SEARCH_TARGET_ORIENTATION_DETECTION = buildList {
 private val SEARCH_TARGET_ORIENTATION_OUTPUT = intArrayOf(
     R.string.settings_translation_output_follow_title,
     R.string.settings_translation_output_layout_label,
+    R.string.settings_translation_output_direction_label,
 )
 internal val ORIENTATION_SEARCH_TARGET_RES_IDS: Set<Int> = listOf(
     SEARCH_TARGET_ORIENTATION_DETECTION,
     SEARCH_TARGET_ORIENTATION_OUTPUT,
 ).flatMap { it.asIterable() }.toSet()
 private val SEARCH_TARGET_OVERLAY_DISPLAY = intArrayOf(
+    R.string.settings_overlay_style_adaptive,
     R.string.settings_search_item_translation_block_interaction,
     R.string.settings_search_item_placement,
     R.string.settings_search_item_offset,
@@ -9090,6 +9045,9 @@ private val SEARCH_TARGET_OVERLAY_DISPLAY = intArrayOf(
 private val SEARCH_TARGET_OVERLAY_MODE = intArrayOf(
     R.string.settings_search_item_render_mode,
     R.string.settings_search_item_floating_window_content,
+    R.string.settings_skip_free_text_title,
+    R.string.settings_translation_switch_button,
+    R.string.settings_bubble_zoom,
 )
 private val SEARCH_TARGET_OVERLAY_THEME = intArrayOf(
     R.string.settings_search_item_overlay_theme,
@@ -9203,7 +9161,7 @@ internal val SETTINGS_SEARCH_TARGET_RES_IDS: Set<Int> = listOf(
 private fun parseCleartextHosts(text: String): List<String> =
     CleartextHostPolicy.validateMultiline(text).hosts
 
-private data class SearchEntry(
+internal data class SearchEntry(
     val sectionKey: String,
     @androidx.annotation.StringRes val sectionLabelRes: Int,
     @androidx.annotation.StringRes val itemLabelRes: Int,
@@ -9213,17 +9171,41 @@ private data class SearchEntry(
     val optionLabelResIds: List<Int> = emptyList(),
     val requiredTranslatorEngine: TranslatorEngine? = null,
 ) {
-    fun score(context: android.content.Context, q: String, currentValue: String?): Int? {
+    fun score(label: (Int) -> String, q: String, currentValue: String?): Int? {
         return settingsSearchScore(
             query = q,
-            itemLabel = context.getString(itemLabelRes),
-            sectionLabel = context.getString(sectionLabelRes),
+            itemLabel = label(itemLabelRes),
+            sectionLabel = label(sectionLabelRes),
             keywords = keywords,
-            optionLabels = optionLabelResIds.map(context::getString),
+            optionLabels = optionLabelResIds.map(label),
             currentValue = currentValue,
         )
     }
 }
+
+internal fun settingsSearchResults(
+    query: String,
+    currentValues: Map<String, String>,
+    quickPanelEnabled: Boolean,
+    deepSeekTts: Boolean,
+    label: (Int) -> String,
+): List<SearchEntry> = SETTING_ITEMS.mapNotNull { item ->
+    if (!isMenuSettingsSearchTargetVisible(item.targetId, quickPanelEnabled)) return@mapNotNull null
+    val entry = when {
+        // ASR and TTS share a key. Only route to TTS when its key field is visible.
+        item.targetId == R.string.settings_search_item_deepseek_tools && deepSeekTts ->
+            item.copy(sectionKey = SectionKeys.TTS, sectionLabelRes = R.string.settings_section_tts,
+                targetId = R.string.settings_search_item_tts_provider)
+        // When the panel is off, let its options lead to the style selector.
+        item.targetId == R.string.settings_quick_panel_enabled && !quickPanelEnabled ->
+            item.copy(keywords = item.keywords + QUICK_PANEL_MODE_KEYWORDS, optionLabelResIds = QUICK_PANEL_MODE_LABELS)
+        else -> item
+    }
+    entry.score(label, query, currentValues[entry.entryId])?.let { score -> entry to score }
+}.sortedWith(
+    compareByDescending<Pair<SearchEntry, Int>> { it.second }
+        .thenBy { label(it.first.itemLabelRes) }
+).take(20).map { it.first }
 
 private val SETTINGS_SEARCH_SEPARATOR = Regex("[^\\p{L}\\p{N}]+")
 
@@ -9316,6 +9298,16 @@ internal val SETTINGS_SEARCH_FAILED_TRANSLATION_RETRY_KEYWORDS = listOf(
 internal val SETTINGS_SEARCH_TRANSLATION_BLOCK_INTERACTION_KEYWORDS = listOf(
     "translation block", "copy translation", "long press", "selection handles", "select text", "copy panel",
     "tap translation", "译文块", "复制译文", "长按", "选择把手", "选择文字", "选择复制", "点击译文",
+    "translation block copy", "copy text", "译文块复制方式", "复制文字", "复制面板", "点击弹出卡片",
+)
+
+private val QUICK_PANEL_MODE_KEYWORDS = listOf(
+    "quick panel", "visible modes", "hidden modes", "drag to reorder", "sort modes",
+    "快捷面板", "模式切换", "模式排序", "拖动排序", "拖拽排序", "显示模式", "隐藏模式", "面板中的模式", "未显示的模式",
+)
+private val QUICK_PANEL_MODE_LABELS = listOf(
+    R.string.settings_quick_panel_visible_modes,
+    R.string.settings_quick_panel_hidden_modes,
 )
 
 internal val SETTINGS_SEARCH_LOOP_SIMILARITY_KEYWORDS = listOf(
@@ -9363,15 +9355,21 @@ private val SETTING_ITEMS: List<SearchEntry> = listOfNotNull(
     SearchEntry(SectionKeys.ASR, R.string.settings_asr_title, R.string.settings_asr_whisper_variant,
         listOf("Whisper", "tiny", "base", "small", "模型规格")),
     SearchEntry(SectionKeys.ASR, R.string.settings_asr_title, R.string.settings_asr_group_cloud,
-        listOf("ASR", "OpenAI", "SiliconFlow", "DashScope", "Alibaba", "Tencent", "Volcengine", "在线识别", "云端服务", "硅基流动", "阿里", "腾讯", "火山", "API Key", "密钥", "Base URL", "接口地址")),
+        listOf("ASR", "OpenAI", "SiliconFlow", "DashScope", "Alibaba", "Tencent", "Volcengine", "DeepSeek", "在线识别", "云端服务", "硅基流动", "阿里", "腾讯", "火山", "API Key", "密钥", "Base URL", "接口地址")),
+    SearchEntry(
+        SectionKeys.ASR, R.string.settings_asr_title, R.string.settings_search_item_deepseek_tools,
+        listOf("DeepSeek", "API key", "apikey", "ASR", "TTS", "speech recognition", "speech synthesis",
+            "text to speech", "read aloud", "voice", "密钥", "语音识别", "语音合成", "朗读", "语音工具"),
+    ),
     SearchEntry(SectionKeys.ASR, R.string.settings_asr_title, R.string.settings_asr_cloud_model,
         listOf("ASR", "Paraformer", "Qwen", "FunASR", "云端模型", "在线模型")),
     SearchEntry(SectionKeys.ASR, R.string.settings_asr_title, R.string.settings_asr_protocol,
         listOf("Realtime", "WebSocket", "HTTP", "ASR", "protocol", "接口协议", "音频文件转写", "实时语音识别")),
     SearchEntry(SectionKeys.ASR, R.string.settings_asr_title, R.string.settings_asr_audio_source,
-        listOf("ASR", "microphone", "system audio", "麦克风", "系统内录", "音频来源")),
+        listOf("ASR", "microphone", "system audio", "audio source", "recording source", "麦克风声音", "系统内录", "音频来源", "录音来源"),
+        optionLabelResIds = listOf(R.string.settings_asr_microphone, R.string.settings_asr_system_audio)),
     SearchEntry(SectionKeys.ASR, R.string.settings_asr_title, R.string.settings_asr_transcription_only,
-        listOf("ASR", "transcription only", "仅音频转文字", "不翻译")),
+        listOf("ASR", "transcription only", "speech to text", "仅音频转文字", "语音转文字", "仅转写", "不翻译")),
     SearchEntry(SectionKeys.ASR, R.string.settings_asr_title, R.string.settings_asr_language,
         listOf("ASR", "speech language", "识别语言", "语音语言")),
     SearchEntry(SectionKeys.ASR, R.string.settings_asr_title, R.string.settings_asr_max_records,
@@ -9408,7 +9406,12 @@ private val SETTING_ITEMS: List<SearchEntry> = listOfNotNull(
         SectionKeys.TTS,
         R.string.settings_section_tts,
         R.string.settings_search_item_tts_provider,
-        listOf("system tts", "android tts", "generic http", "luna", "pc", "volcengine", "aliyun", "火山", "阿里", "音色", "情绪"),
+        listOf("system tts", "android tts", "generic http", "luna", "pc", "volcengine", "aliyun",
+            "DeepSeek", "speech synthesis", "read aloud", "voice", "火山", "阿里", "音色", "情绪", "语音合成", "朗读"),
+        optionLabelResIds = listOf(
+            R.string.settings_tts_provider_minimax, R.string.settings_tts_provider_mimo,
+            R.string.settings_tts_deepseek_voice_stella, R.string.settings_tts_deepseek_voice_tide,
+        ),
     ),
     SearchEntry(
         SectionKeys.TTS,
@@ -9480,7 +9483,17 @@ private val SETTING_ITEMS: List<SearchEntry> = listOfNotNull(
     SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_foreground_app_detection, listOf("app detection", "foreground app", "accessibility", "usage access", "应用识别", "前台应用")),
     SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_grant_usage_access, listOf("usage permission", "usage access", "permission", "使用情况权限", "使用情况访问", "授权")),
     SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_manage_glossary, listOf("translation library", "glossary", "terminology", "translation memory", "翻译库", "术语库", "翻译记忆", "专业名词")),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_text_processing, listOf("pre-processing", "post-processing", "string replacement", "regex", "lua", "script", "翻译前后处理", "预处理", "后处理", "替换", "正则", "脚本")),
+    SearchEntry(
+        SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_text_processing,
+        listOf("pre-processing", "post-processing", "before translation", "after translation",
+            "string replacement", "regex", "regular expression", "custom Lua", "script", "Unicode", "Base64",
+            "翻译前后处理", "翻译前处理", "翻译后处理", "预处理", "后处理", "字符串替换", "正则表达式", "自定义Lua", "脚本"),
+        optionLabelResIds = listOf(
+            R.string.text_processing_tab_pre, R.string.text_processing_tab_post,
+            R.string.text_processing_type_replace, R.string.text_processing_type_lua,
+            R.string.text_processing_rule_regex, R.string.text_processing_rule_case, R.string.text_processing_rule_exact,
+        ),
+    ),
     SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_manage_dictionary_library, listOf("dictionary library", "offline dictionary", "word definition", "词典库", "离线词典", "单词释义")),
     SearchEntry(
         SectionKeys.OCR,
@@ -9493,25 +9506,48 @@ private val SETTING_ITEMS: List<SearchEntry> = listOfNotNull(
         SectionKeys.OCR,
         R.string.settings_section_ocr,
         R.string.settings_translation_output_layout_label,
-        listOf("output direction", "translation layout", "writing mode", "译文方向", "译文排列"),
+        listOf("translation layout", "writing mode", "译文排列", "译文排版"),
         optionLabelResIds = listOf(
-            R.string.settings_translation_output_follow_title,
-            R.string.settings_translation_output_follow,
             R.string.settings_translation_output_horizontal,
             R.string.settings_translation_output_vertical,
-            R.string.settings_translation_output_ltr,
-            R.string.settings_translation_output_rtl,
         ),
     ),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_search_item_local_llm_model, listOf("local llm", "gguf", "hy-mt", "sakura", "model download", "model import", "端侧模型", "本地模型", "模型下载", "模型导入")),
+    SearchEntry(
+        SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_translation_output_direction_label,
+        listOf("output direction", "translation order", "left to right", "right to left", "LTR", "RTL",
+            "译文顺序", "译文方向", "从左到右", "从右到左"),
+        optionLabelResIds = listOf(R.string.settings_translation_output_ltr, R.string.settings_translation_output_rtl),
+    ),
+    SearchEntry(
+        SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_search_item_local_llm_model,
+        listOf("local llm", "gguf", "hy-mt", "hy-mt3", "hymt3", "hy mt 3", "sakura", "indextranslate",
+            "model download", "model import", "端侧模型", "本地模型", "模型下载", "模型导入", "混元"),
+        optionLabelResIds = listOf(R.string.model_manager_title),
+    ),
+    SearchEntry(
+        SectionKeys.TRANSLATE, R.string.model_manager_title, R.string.model_init_gpu_backend,
+        listOf("local model", "GPU backend", "GPU layers", "GPU acceleration", "Vulkan", "Adreno OpenCL",
+            "本地模型", "GPU后端", "GPU加速", "GPU层数", "显卡", "硬件加速"),
+        optionLabelResIds = listOf(R.string.model_init_gpu, R.string.model_init_gpu_layers),
+    ),
+    SearchEntry(
+        SectionKeys.TRANSLATE, R.string.model_manager_title, R.string.model_advanced_init,
+        listOf("local model", "model parameters", "KV cache", "Flash Attention", "本地模型", "模型参数", "初始化设置"),
+        optionLabelResIds = listOf(
+            R.string.model_tab_loading, R.string.model_init_header,
+            R.string.model_init_generation_threads, R.string.model_init_prompt_threads, R.string.model_init_batch,
+            R.string.model_init_micro_batch, R.string.model_init_cache_k, R.string.model_init_cache_v, R.string.model_init_flash,
+        ),
+    ),
 
     // —— OCR 引擎 ——
     SearchEntry(
         SectionKeys.OCR,
         R.string.settings_section_ocr,
         R.string.settings_search_item_ocr_switch,
-        listOf("ML Kit", "百度", "腾讯", "Paddle", "OCR engine"),
+        listOf("ML Kit", "百度", "腾讯", "Paddle", "OCR engine", "Baberu", "BaberuOCR"),
         optionLabelResIds = listOf(
+            R.string.settings_baberu_ocr_name,
             R.string.settings_ocr_chip_auto,
             R.string.settings_ocr_chip_japanese,
             R.string.settings_ocr_chip_korean,
@@ -9558,8 +9594,14 @@ private val SETTING_ITEMS: List<SearchEntry> = listOfNotNull(
             R.string.settings_capture_content_orientation_summary,
         ),
     ),
-    SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_orient_auto_detect_title, listOf("orientation", "text orientation", "direction", "vertical", "horizontal", "自动判别", "方向", "文本方向", "竖排", "横排")),
-    SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_manual_orientation, listOf("manual", "lock", "orientation", "vertical", "horizontal", "stacked", "手动", "锁定", "方向", "竖排", "横排", "逐字")),
+    SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_orient_auto_detect_title,
+        listOf("orientation", "text orientation", "direction", "vertical", "horizontal", "auto detect layout",
+            "自动判别排版方向", "排版方向增强", "文本方向", "竖排", "横排")),
+    SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_manual_orientation,
+        listOf("manual text orientation lock", "text layout", "vertical", "horizontal", "stacked", "logo",
+            "手动锁定文本方向", "手动锁定方向", "排版方式", "竖排", "横排", "纵向堆叠", "逐字"),
+        optionLabelResIds = listOf(R.string.settings_orient_manual_auto, R.string.settings_orient_horizontal_ltr,
+            R.string.settings_orient_vertical_rtl, R.string.settings_orient_stacked)),
     if (OrientationModelVisibilityPolicy.userManagementVisible) {
         SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_orientation_model, listOf("orientation model", "doc orientation", "direction model", "ONNX", "方向模型", "文本方向模型", "模型", "download", "下载", "本地导入", "local import", "导入", "delete", "删除"))
     } else {
@@ -9593,7 +9635,17 @@ private val SETTING_ITEMS: List<SearchEntry> = listOfNotNull(
         ),
     ),
     SearchEntry(SectionKeys.OVERLAY, R.string.settings_section_overlay, R.string.settings_skip_free_text_title, listOf("free text", "outside bubbles", "sound effect", "自由文本", "气泡外", "框外文字", "拟声词", "保持原样", "不翻译")),
-    SearchEntry(SectionKeys.OVERLAY, R.string.settings_section_overlay, R.string.settings_search_item_translation_block_interaction, SETTINGS_SEARCH_TRANSLATION_BLOCK_INTERACTION_KEYWORDS),
+    SearchEntry(SectionKeys.OVERLAY, R.string.settings_section_overlay, R.string.settings_translation_switch_button,
+        listOf("translation switch button", "show original", "toggle translation", "source text",
+            "译文原文切换按钮", "原文译文切换", "译文切换", "原文切换", "切换原文", "切换译文", "原文对照")),
+    SearchEntry(SectionKeys.OVERLAY, R.string.settings_section_overlay, R.string.settings_bubble_zoom,
+        listOf("tap to zoom", "bubble zoom", "magnify text", "单击放大", "点击放大", "气泡放大", "文字放大")),
+    SearchEntry(SectionKeys.OVERLAY, R.string.settings_section_overlay, R.string.settings_overlay_style_adaptive,
+        listOf("adapt to screen", "adaptive layout", "adaptive overlay", "自动适配画面", "自适应", "气泡形状", "自动匹配颜色")),
+    SearchEntry(SectionKeys.OVERLAY, R.string.settings_section_overlay, R.string.settings_search_item_translation_block_interaction,
+        SETTINGS_SEARCH_TRANSLATION_BLOCK_INTERACTION_KEYWORDS,
+        optionLabelResIds = listOf(R.string.settings_translation_block_interaction_copy_button,
+            R.string.settings_translation_block_interaction_open_panel, R.string.settings_translation_block_interaction_adaptive_title)),
     SearchEntry(
         SectionKeys.OVERLAY,
         R.string.settings_section_overlay,
@@ -9605,7 +9657,9 @@ private val SETTING_ITEMS: List<SearchEntry> = listOfNotNull(
             R.string.settings_placement_above_chip,
         ),
     ),
-    SearchEntry(SectionKeys.OVERLAY, R.string.settings_section_overlay, R.string.settings_search_item_offset, listOf("offset", "微调")),
+    SearchEntry(SectionKeys.OVERLAY, R.string.settings_section_overlay, R.string.settings_search_item_offset,
+        listOf("horizontal offset", "vertical offset", "水平微调", "垂直微调", "水平偏移", "垂直偏移"),
+        optionLabelResIds = listOf(R.string.settings_offset_x_label, R.string.settings_offset_y_label)),
     SearchEntry(
         SectionKeys.OVERLAY,
         R.string.settings_overlay_rendering_title,
@@ -9646,7 +9700,8 @@ private val SETTING_ITEMS: List<SearchEntry> = listOfNotNull(
 
     // —— 弧菜单按钮顺序 ——
     SearchEntry(SectionKeys.FLOATING, R.string.settings_quick_panel_title, R.string.settings_quick_panel_enabled, listOf("quick panel", "快捷面板", "模式切换", "快捷操作", "menu", "菜单")),
-    SearchEntry(SectionKeys.FLOATING, R.string.settings_section_floating, R.string.settings_quick_panel_title, listOf("quick panel", "快捷面板", "模式切换", "排序", "拖动")),
+    SearchEntry(SectionKeys.FLOATING, R.string.settings_section_floating, R.string.settings_quick_panel_title,
+        QUICK_PANEL_MODE_KEYWORDS, optionLabelResIds = QUICK_PANEL_MODE_LABELS),
     SearchEntry(SectionKeys.FLOATING, R.string.settings_section_arc_menu, R.string.settings_search_item_arc_menu_order, listOf("arc menu", "弧菜单", "弧形", "顺序", "order", "reorder", "排序", "拖动", "menu", "按钮", "page", "page size", "分页", "每页", "翻页", "loop", "region", "home", "skill", "技能", "划词", "language", "语言", "源语言", "目标语言")),
     SearchEntry(SectionKeys.GESTURES, R.string.gesture_motion_title, R.string.gesture_global_enabled, listOf("global gestures", "全局手势", "手势", "体感", "全局")),
     SearchEntry(SectionKeys.GESTURES, R.string.gesture_motion_title, R.string.gesture_mode, listOf("gesture", "手势", "体感", "主球", "绑定", "唤起", "侧滑", "旋转", "拧动", "倾斜", "灵敏度", "twist", "tilt", "sensitivity", "S", "O")),
@@ -10624,14 +10679,8 @@ private fun AppLanguageSelector() {
     )
 }
 
-/**
- * 主题模式（白天 / 夜间 / 跟随系统）。通过 [LocalThemeMode] 直接驱动 Compose 重组，
- * 不重建 Activity，瞬时生效。持久化由 [ThemeModeController.setMode] 内部完成。
- */
 @Composable
-private fun ThemeModeSelector() {
-    val controller = com.gameocr.app.ui.theme.LocalThemeMode.current
-    val mode = controller.mode
+private fun ThemeModeSelector(mode: Int, onSelect: (Int) -> Unit) {
     val themeOptions = listOf(
         com.gameocr.app.ui.theme.ThemeMode.FOLLOW_SYSTEM to R.string.settings_theme_follow_system,
         com.gameocr.app.ui.theme.ThemeMode.LIGHT to R.string.settings_theme_light,
@@ -10641,23 +10690,11 @@ private fun ThemeModeSelector() {
         themeOptions.forEach { (option, labelRes) ->
             SettingsChoiceButton(
                 selected = mode == option,
-                onClick = { controller.setMode(option) },
+                onClick = { onSelect(option) },
                 label = { Text(stringResource(labelRes)) },
             )
         }
     }
-}
-
-@Composable
-private fun SkipFreeTextTranslationSwitch(viewModel: SettingsViewModel) {
-    val skip by viewModel.skipFreeTextTranslation.collectAsState(initial = null)
-    val checked = skip ?: return
-    SwitchRow(
-        label = stringResource(R.string.settings_skip_free_text_title),
-        checked = checked,
-        helpText = stringResource(R.string.settings_skip_free_text_desc),
-        onChange = viewModel::saveSkipFreeTextTranslation,
-    )
 }
 
 @Composable
@@ -12353,7 +12390,31 @@ private fun ArcMenuOrderEditor(
     }
 }
 
-private class SelectionSettingsDraft {
+internal class SelectionSettingsDraft {
+    var skipFreeTextTranslation by mutableStateOf(false)
+    var translationSwitchButtonEnabled by mutableStateOf(false)
+    var bubbleZoomEnabled by mutableStateOf(false)
+        private set
+    var translationBlockInteractionMode by mutableStateOf(TranslationBlockInteractionMode.COPY_BUTTON)
+        private set
+
+    fun applyBlockOptionsTo(settings: Settings): Settings = settings.copy(
+        skipFreeTextTranslation = skipFreeTextTranslation,
+        translationSwitchButtonEnabled = translationSwitchButtonEnabled,
+        bubbleZoomEnabled = bubbleZoomEnabled,
+        translationBlockInteractionMode = translationBlockInteractionMode,
+    )
+
+    fun selectBubbleZoom(enabled: Boolean) {
+        bubbleZoomEnabled = enabled
+        if (enabled) translationBlockInteractionMode = TranslationBlockInteractionMode.COPY_BUTTON
+    }
+
+    fun selectBlockInteraction(mode: TranslationBlockInteractionMode) {
+        translationBlockInteractionMode = mode
+        if (mode == TranslationBlockInteractionMode.OPEN_COPY_PANEL) bubbleZoomEnabled = false
+    }
+
     var captureRegionBorderEnabled by mutableStateOf(true)
     var captureRegionHideOnCapture by mutableStateOf(true)
     var captureRegionAdjustmentEnabled by mutableStateOf(false)
@@ -12363,6 +12424,10 @@ private class SelectionSettingsDraft {
     var wordSelectRememberRegion by mutableStateOf(false)
 
     fun load(settings: Settings) {
+        skipFreeTextTranslation = settings.skipFreeTextTranslation
+        translationSwitchButtonEnabled = settings.translationSwitchButtonEnabled
+        bubbleZoomEnabled = settings.bubbleZoomEnabled
+        translationBlockInteractionMode = settings.translationBlockInteractionMode
         captureRegionBorderEnabled = settings.captureRegionBorderEnabled
         captureRegionHideOnCapture = settings.captureRegionHideOnCapture
         captureRegionAdjustmentEnabled = settings.captureRegionAdjustmentEnabled

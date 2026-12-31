@@ -115,20 +115,40 @@ internal object AsrModelUiPolicy {
 
 }
 
-/**
- * Speech recognition card: same structure as translation-engine settings (engine groups, then the
- * selected engine's configuration). Model choices save immediately; credentials use the parent
- * settings form's Save action. Speech mode on the ball is always
- * available; recording starts only from the ball.
- */
+/** Only the switches and segmented choices belong to the parent form. */
+internal data class AsrChoiceDraft(
+    val audioSource: AsrAudioSource,
+    val transcriptionOnly: Boolean,
+    val whisperVariant: AsrWhisperVariant,
+    val transport: OpenAiAsrTransport,
+    val useGlossary: Boolean,
+) {
+    fun applyTo(settings: Settings): Settings = settings.copy(
+        asrAudioSource = audioSource,
+        asrTranscriptionOnly = transcriptionOnly,
+        asrWhisperVariant = whisperVariant,
+        asrCloudConnections = settings.asrCloudConnections.copy(openAiTransport = transport),
+        asrHints = settings.asrHints.copy(useGlossary = useGlossary),
+    )
+
+    companion object {
+        fun from(settings: Settings) = AsrChoiceDraft(
+            settings.asrAudioSource, settings.asrTranscriptionOnly, settings.asrWhisperVariant,
+            settings.asrCloudConnections.openAiTransport, settings.asrHints.useGlossary,
+        )
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AsrSettingsSection(
+    searchTargetRegistry: SettingsSearchTargetRegistry,
     settings: Settings?,
     viewModel: SettingsViewModel,
     snackbarHostState: SnackbarHostState,
     requestModelDownload: (label: String, onConfirmed: () -> Unit) -> Unit,
     onSaved: (Settings) -> Unit,
+    onChoicesEdited: ((Settings) -> Settings) -> Unit,
     onCredentialsEdited: ((Settings) -> Settings) -> Unit,
     advancedExpanded: Boolean,
     savedDeepSeekToolsApiKey: String = "",
@@ -202,20 +222,22 @@ internal fun AsrSettingsSection(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            listOf(
-                AsrCloudProvider.ALIYUN to R.string.settings_asr_aliyun,
-                AsrCloudProvider.TENCENT to R.string.settings_ocr_tencent,
-                AsrCloudProvider.VOLCENGINE to R.string.settings_engine_volc,
-                AsrCloudProvider.DEEPSEEK to R.string.deepseek_provider_name,
-            ).forEach { (option, label) ->
-                EngineChip(provider, option, stringResource(label), enabled = settings != null,
-                    selected = engine.isCloud && provider == option) { picked ->
-                    save { it.copy(asrEngine = AsrEngineKind.PARAFORMER_CLOUD, asrCloudProvider = picked) }
+        SettingsSearchTarget(searchTargetRegistry, R.string.settings_asr_group_cloud, R.string.settings_search_item_deepseek_tools) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                listOf(
+                    AsrCloudProvider.ALIYUN to R.string.settings_asr_aliyun,
+                    AsrCloudProvider.TENCENT to R.string.settings_ocr_tencent,
+                    AsrCloudProvider.VOLCENGINE to R.string.settings_engine_volc,
+                    AsrCloudProvider.DEEPSEEK to R.string.deepseek_provider_name,
+                ).forEach { (option, label) ->
+                    EngineChip(provider, option, stringResource(label), enabled = settings != null,
+                        selected = engine.isCloud && provider == option) { picked ->
+                        save { it.copy(asrEngine = AsrEngineKind.PARAFORMER_CLOUD, asrCloudProvider = picked) }
+                    }
                 }
             }
         }
@@ -229,7 +251,7 @@ internal fun AsrSettingsSection(
                 viewModel = viewModel,
                 snackbarHostState = snackbarHostState,
                 requestModelDownload = requestModelDownload,
-                save = ::save,
+                onChoicesEdited = onChoicesEdited,
             )
         } else {
             CloudEngineSection(
@@ -237,26 +259,31 @@ internal fun AsrSettingsSection(
                 onFetchOpenAiModels = viewModel::fetchAsrModels,
                 save = ::save,
                 onCredentialsEdited = onCredentialsEdited,
+                onChoicesEdited = onChoicesEdited,
                 savedDeepSeekToolsApiKey = savedDeepSeekToolsApiKey,
             )
         }
 
-        Text(stringResource(R.string.settings_asr_audio_source), style = MaterialTheme.typography.labelLarge)
-        SettingsChoiceRow(Modifier.fillMaxWidth()) {
-            AsrAudioSource.entries.forEach { option ->
-                SettingsChoiceButton(
-                    selected = (settings?.asrAudioSource ?: AsrAudioSource.SYSTEM_AUDIO) == option,
-                    enabled = settings != null,
-                    onClick = { save { it.copy(asrAudioSource = option) } },
-                    label = { Text(stringResource(if (option == AsrAudioSource.SYSTEM_AUDIO)
-                        R.string.settings_asr_system_audio else R.string.settings_asr_microphone)) },
-                )
+        SettingsSearchTarget(searchTargetRegistry, R.string.settings_asr_audio_source) {
+            Text(stringResource(R.string.settings_asr_audio_source), style = MaterialTheme.typography.labelLarge)
+            SettingsChoiceRow(Modifier.fillMaxWidth()) {
+                AsrAudioSource.entries.forEach { option ->
+                    SettingsChoiceButton(
+                        selected = (settings?.asrAudioSource ?: AsrAudioSource.SYSTEM_AUDIO) == option,
+                        enabled = settings != null,
+                        onClick = { onChoicesEdited { it.copy(asrAudioSource = option) } },
+                        label = { Text(stringResource(if (option == AsrAudioSource.SYSTEM_AUDIO)
+                            R.string.settings_asr_system_audio else R.string.settings_asr_microphone)) },
+                    )
+                }
             }
         }
-        SwitchRow(label = stringResource(R.string.settings_asr_transcription_only),
-            checked = settings?.let(com.gameocr.app.data.AsrTranscriptionPolicy::enabled) == true,
-            enabled = settings?.let(com.gameocr.app.data.AsrTranscriptionPolicy::supported) == true,
-            onChange = { enabled -> save { it.copy(asrTranscriptionOnly = enabled) } })
+        SettingsSearchTarget(searchTargetRegistry, R.string.settings_asr_transcription_only) {
+            SwitchRow(label = stringResource(R.string.settings_asr_transcription_only),
+                checked = settings?.let(com.gameocr.app.data.AsrTranscriptionPolicy::enabled) == true,
+                enabled = settings?.let(com.gameocr.app.data.AsrTranscriptionPolicy::supported) == true,
+                onChange = { enabled -> onChoicesEdited { it.copy(asrTranscriptionOnly = enabled) } })
+        }
 
         val languageOptions = AsrLanguagePolicy.options(engine, cloudModel, provider, connections)
         if (languageOptions.isEmpty()) {
@@ -287,7 +314,7 @@ internal fun AsrSettingsSection(
         }
         if (advancedExpanded) {
             settings?.let { current ->
-                RecognitionHintRows(current, ::save, onCredentialsEdited)
+                RecognitionHintRows(current, ::save, onCredentialsEdited, onChoicesEdited)
                 AsrSegmentationPolicy.profile(current)?.let { profile ->
                     key(profile) { SegmentationRows(current, profile, ::save) }
                 }
@@ -306,7 +333,7 @@ private fun OnDeviceModelSection(
     viewModel: SettingsViewModel,
     snackbarHostState: SnackbarHostState,
     requestModelDownload: (label: String, onConfirmed: () -> Unit) -> Unit,
-    save: ((Settings) -> Settings) -> Unit,
+    onChoicesEdited: ((Settings) -> Settings) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val resources = LocalContext.current.resources
@@ -379,7 +406,7 @@ private fun OnDeviceModelSection(
                 SettingsChoiceButton(
                     selected = variant == option,
                     enabled = settings != null,
-                    onClick = { save { it.copy(asrWhisperVariant = option) } },
+                    onClick = { onChoicesEdited { it.copy(asrWhisperVariant = option) } },
                     label = { Text(label) },
                 )
             }
@@ -475,6 +502,7 @@ internal fun CloudEngineSection(
     save: ((Settings) -> Settings) -> Unit,
     onCredentialsEdited: ((Settings) -> Settings) -> Unit,
     savedDeepSeekToolsApiKey: String,
+    onChoicesEdited: ((Settings) -> Settings) -> Unit = save,
 ) {
     val provider = settings?.asrCloudProvider ?: AsrCloudProvider.ALIYUN
     if (provider != AsrCloudProvider.ALIYUN) {
@@ -532,7 +560,7 @@ internal fun CloudEngineSection(
                                 selected = connection.openAiTransport == option,
                                 enabled = settings != null,
                                 onClick = {
-                                    if (connection.openAiTransport != option) save {
+                                    if (connection.openAiTransport != option) onChoicesEdited {
                                         it.copy(asrCloudConnections = it.asrCloudConnections.copy(openAiTransport = option))
                                     }
                                 },
@@ -606,8 +634,12 @@ private fun AsrConnectionField(value: String, label: String, secret: Boolean = f
 }
 
 @Composable
-private fun RecognitionHintRows(settings: Settings, save: ((Settings) -> Settings) -> Unit,
-    onDraftEdited: ((Settings) -> Settings) -> Unit) {
+private fun RecognitionHintRows(
+    settings: Settings,
+    save: ((Settings) -> Settings) -> Unit,
+    onDraftEdited: ((Settings) -> Settings) -> Unit,
+    onChoicesEdited: ((Settings) -> Settings) -> Unit,
+) {
     val cap = AsrHintPolicy.capabilities(settings)
     val hints = settings.asrHints
     if (settings.asrEngine.isCloud && settings.asrCloudProvider == AsrCloudProvider.OPENAI_COMPATIBLE) {
@@ -631,7 +663,7 @@ private fun RecognitionHintRows(settings: Settings, save: ((Settings) -> Setting
             modifier = Modifier.fillMaxWidth(), singleLine = false, minLines = 3, maxLines = 6)
         SwitchRow(label = stringResource(R.string.settings_asr_use_glossary), checked = hints.useGlossary,
             helpText = stringResource(R.string.settings_asr_use_glossary_help)) { checked ->
-            save { it.copy(asrHints = it.asrHints.copy(useGlossary = checked)) }
+            onChoicesEdited { it.copy(asrHints = it.asrHints.copy(useGlossary = checked)) }
         }
     }
     if (cap.vocabulary) AsrConnectionField(hints.vocabularyIds[settings.asrCloudModel.modelId].orEmpty(),

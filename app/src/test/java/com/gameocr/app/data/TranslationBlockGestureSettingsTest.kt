@@ -10,6 +10,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.gameocr.app.data.TranslationBlockInteractionMode.COPY_BUTTON
 import com.gameocr.app.data.TranslationBlockInteractionMode.OPEN_COPY_PANEL
+import com.gameocr.app.ui.SelectionSettingsDraft
+import com.gameocr.app.ui.withFormControls
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
@@ -20,28 +22,34 @@ import org.junit.Test
 
 class TranslationBlockGestureSettingsTest {
     @Test
-    fun lastSelectionWinsAndSurvivesReadingFromSettingsStore() = runBlocking {
+    fun switchesAndCopyModeStayInDraftUntilExplicitSave() = runBlocking {
         val (repo, _) = fixture()
-        data class Selection(
-            val zoom: Boolean,
-            val copyMode: TranslationBlockInteractionMode,
-            val save: suspend () -> Settings,
-        )
-        for ((zoom, copyMode, save) in listOf(
-            Selection(false, OPEN_COPY_PANEL) { repo.selectTranslationBlockInteraction(OPEN_COPY_PANEL) },
-            Selection(true, COPY_BUTTON) { repo.selectBubbleZoom(true) },
-            Selection(false, OPEN_COPY_PANEL) { repo.selectTranslationBlockInteraction(OPEN_COPY_PANEL) },
-            Selection(false, OPEN_COPY_PANEL) { repo.selectBubbleZoom(false) },
-            Selection(false, COPY_BUTTON) { repo.selectTranslationBlockInteraction(COPY_BUTTON) },
-            Selection(true, COPY_BUTTON) { repo.selectBubbleZoom(true) },
-            Selection(true, COPY_BUTTON) { repo.selectTranslationBlockInteraction(COPY_BUTTON) },
-            Selection(false, COPY_BUTTON) { repo.selectBubbleZoom(false) },
-        )) {
-            val saved = save()
-            assertEquals(zoom to copyMode, saved.bubbleZoomEnabled to saved.translationBlockInteractionMode)
-            val stored = repo.get()
-            assertEquals(zoom to copyMode, stored.bubbleZoomEnabled to stored.translationBlockInteractionMode)
-        }
+        val initial = repo.get()
+        val draft = SelectionSettingsDraft().apply { load(initial) }
+        draft.skipFreeTextTranslation = true
+        draft.translationSwitchButtonEnabled = true
+        draft.selectBlockInteraction(OPEN_COPY_PANEL)
+        draft.selectBubbleZoom(true)
+        assertEquals(COPY_BUTTON, draft.translationBlockInteractionMode)
+        draft.selectBlockInteraction(OPEN_COPY_PANEL)
+        assertEquals(false, draft.bubbleZoomEnabled)
+        draft.selectBubbleZoom(false)
+        assertEquals(OPEN_COPY_PANEL, draft.translationBlockInteractionMode)
+        assertEquals(initial, repo.get())
+
+        draft.load(initial)
+        assertEquals(initial, draft.applyBlockOptionsTo(initial))
+        draft.skipFreeTextTranslation = true
+        draft.translationSwitchButtonEnabled = true
+        draft.selectBubbleZoom(true)
+        draft.selectBlockInteraction(COPY_BUTTON)
+        val snapshot = draft.applyBlockOptionsTo(initial)
+        repo.update { it.withFormControls(snapshot) }
+        val stored = repo.get()
+        assertEquals(true, stored.skipFreeTextTranslation)
+        assertEquals(true, stored.translationSwitchButtonEnabled)
+        assertEquals(true, stored.bubbleZoomEnabled)
+        assertEquals(COPY_BUTTON, stored.translationBlockInteractionMode)
     }
 
     @Test
@@ -57,8 +65,11 @@ class TranslationBlockGestureSettingsTest {
         val loaded = repo.get()
         assertEquals(false, loaded.bubbleZoomEnabled)
         assertEquals(OPEN_COPY_PANEL, loaded.translationBlockInteractionMode)
-        val saved = repo.selectTranslationBlockInteraction(COPY_BUTTON)
-        assertEquals(false, saved.bubbleZoomEnabled)
+        val draft = SelectionSettingsDraft().apply { load(loaded) }
+        draft.selectBlockInteraction(COPY_BUTTON)
+        val snapshot = draft.applyBlockOptionsTo(loaded)
+        repo.update { it.withFormControls(snapshot) }
+        assertEquals(false, repo.get().bubbleZoomEnabled)
         assertEquals(COPY_BUTTON, repo.get().translationBlockInteractionMode)
     }
 

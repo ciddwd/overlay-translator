@@ -86,29 +86,31 @@ internal data class ChatResponse(
 
 @Serializable
 internal data class ChatUsage(
-    @SerialName("prompt_tokens") val promptTokens: Int? = null,
-    @SerialName("completion_tokens") val completionTokens: Int? = null,
-    @SerialName("total_tokens") val totalTokens: Int? = null,
+    @SerialName("prompt_tokens") val promptTokens: Long? = null,
+    @SerialName("completion_tokens") val completionTokens: Long? = null,
+    @SerialName("total_tokens") val totalTokens: Long? = null,
     /** OpenAI: cached part of [promptTokens]. */
     @SerialName("prompt_tokens_details") val promptTokensDetails: ChatPromptTokensDetails? = null,
     /** DeepSeek: cache-hit part of [promptTokens]. */
-    @SerialName("prompt_cache_hit_tokens") val promptCacheHitTokens: Int? = null,
+    @SerialName("prompt_cache_hit_tokens") val promptCacheHitTokens: Long? = null,
 )
 
 @Serializable
 internal data class ChatPromptTokensDetails(
-    @SerialName("cached_tokens") val cachedTokens: Int? = null,
+    @SerialName("cached_tokens") val cachedTokens: Long? = null,
 )
 
 /** [com.gameocr.app.billing.TokenUsage] with input including the cached part, or null when nothing was reported. */
 internal fun ChatUsage.toTokenUsage(): com.gameocr.app.billing.TokenUsage? {
     if (promptTokens == null && completionTokens == null) return null
-    val input = (promptTokens ?: 0).toLong()
-    val cached = (promptTokensDetails?.cachedTokens ?: promptCacheHitTokens ?: 0).toLong()
+    val input = (promptTokens ?: 0L).coerceAtLeast(0L)
+    val output = (completionTokens ?: 0L).coerceAtLeast(0L)
+    if (input > Long.MAX_VALUE - output) return null
+    val cached = promptTokensDetails?.cachedTokens ?: promptCacheHitTokens ?: 0L
     return com.gameocr.app.billing.TokenUsage(
         inputTokens = input,
         cachedInputTokens = cached.coerceIn(0L, input),
-        outputTokens = (completionTokens ?: 0).toLong(),
+        outputTokens = output,
     )
 }
 
